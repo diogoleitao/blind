@@ -141,3 +141,12 @@ _Avoid_: Transparency, vibrancy, opacity
 **Menu Bar Icon**:
 The app's icon in the macOS menu bar.
 _Avoid_: Tray icon, status item
+
+### Routines
+
+**Workflow**:
+A named, fixed list of Steps the user has set up for something they do regularly, started from the Command Palette in the Current Tab or a new Tab.
+_Avoid_: Macro, Script, Recipe, Snippet, Automation
+
+**Step**:
+One thing a Workflow does, in order.

@@ -11,11 +11,13 @@ export type ShellEvent =
   | { type: 'titleChanged'; paneId: PaneId; title: string }
   // Every Shell ended at once, as whatever held them is gone; no `shellExited` follows for any of them.
   | { type: 'shellsLost' }
+  // The Pane's Shell printed something a window shows. A Pane no window shows reports none.
+  | { type: 'output'; paneId: PaneId }
 
 // What a Pane whose Shell runs on reports besides its output: how its Shell changed, and what of its program's asks
 // for the user's attention while no window shows it, as a window's terminal would report it.
 export type PaneReport =
-  | Exclude<ShellEvent, { type: 'shellExited' | 'shellsLost' }>
+  | Exclude<ShellEvent, { type: 'shellExited' | 'shellsLost' | 'output' }>
   | { type: 'notification'; paneId: PaneId }
   | { type: 'programStatus'; paneId: PaneId; report: ProgramStatusReport }
 
@@ -32,6 +34,8 @@ export interface ShellHost {
   // Runs `shell`, or the user's login shell without one.
   start(paneId: PaneId, options: { workingDirectory: string; shell?: string }): void;
   stop(paneId: PaneId): void;
+  // Writes the text into the Pane's Shell, as typing it would.
+  write(paneId: PaneId, data: string): void;
   subscribe(listener: (event: ShellEvent) => void): void;
   // The Shells from before the app last quit that ran on once it was gone, those still running and those exited since.
   shellsFromBefore(): ShellFromBefore[];
@@ -73,4 +77,6 @@ export interface StateStore {
 
 export interface Clock {
   now(): number;
+  // Calls `callback` once `milliseconds` have passed, unless the function it answers with is called first.
+  after(milliseconds: number, callback: () => void): () => void;
 }

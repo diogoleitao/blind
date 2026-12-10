@@ -33,6 +33,7 @@ import { createMenuBarIcon } from './menu-bar-icon'
 import { createBlindSpotShellHost } from './blind-spot-shell-host'
 import { createPalettePositionFile } from './palette-position-file'
 import { createThemeFiles, readThemeSource } from './theme-files'
+import { createWorkflowFiles } from './workflow-files'
 import { loadWindowEffects } from './window-effects'
 
 // The installed app's Hotkey is F12; running from the repo uses F7, so both can run side by side.
@@ -114,12 +115,19 @@ app.whenReady().then(async () => {
   const core = createCore({
     shellHost,
     stateStore: createFileStateStore(dataDirectory),
-    clock: { now: () => Date.now() },
+    clock: {
+      now: () => Date.now(),
+      after: (milliseconds, callback) => {
+        const timer = setTimeout(callback, milliseconds)
+        return () => clearTimeout(timer)
+      },
+    },
     homeDirectory: homedir(),
     build,
   })
   const configFile = createConfigFile(configDirectory)
   const themeFiles = createThemeFiles(join(configDirectory, 'themes'))
+  const workflowFiles = createWorkflowFiles(join(configDirectory, 'workflows'))
   const windows = new Map<SessionId, BrowserWindow>()
   // The installed app carries the native addon outside its archive.
   const windowEffects = loadWindowEffects(
@@ -249,7 +257,7 @@ app.whenReady().then(async () => {
     if (effect.type === 'shellsLost') shellsLost()
     if (effect.type === 'confirmDelete') confirmDelete(effect)
     if (effect.type === 'confirmClosePane') confirmClosePane(effect)
-    if (effect.type === 'askSessionName' || effect.type === 'askTabTitle') {
+    if (effect.type === 'askSessionName' || effect.type === 'askTabTitle' || effect.type === 'askWorkflowValue') {
       windows.get(effect.sessionId)?.webContents.send(channels.promptPalette, effect)
     }
     if (effect.type === 'openSettings') openSettings()
@@ -303,6 +311,15 @@ app.whenReady().then(async () => {
     if (effect.type === 'resetPalettePosition') {
       palettePositionFile.clear()
       windows.forEach(sendPalettePosition)
+    }
+    if (effect.type === 'pickWorkflow') windows.get(effect.sessionId)?.webContents.send(channels.pickWorkflow)
+    if (effect.type === 'workflowsRejected') {
+      notify('Some Workflows were rejected', `Files skipped: ${effect.rejected.join(', ')}.`)
+    }
+    if (effect.type === 'confirmWorkflow') confirmWorkflow(effect)
+    if (effect.type === 'workflowStopped') {
+      const text = `${effect.workflow} stopped at Step ${effect.step}`
+      windows.get(effect.sessionId)?.webContents.send(channels.showBanner, text)
     }
   })
 
@@ -492,6 +509,19 @@ app.whenReady().then(async () => {
     if (response === 0) core.closePaneConfirmed(paneId)
   }
 
+  // Like the close confirmation, Return runs and Escape cancels.
+  async function confirmWorkflow ({ workflow, program }: Extract<Effect, { type: 'confirmWorkflow' }>) {
+    const { response } = await ask({
+      type: 'warning',
+      message: `Run ${workflow} here?`,
+      detail: `The Current Pane runs ${program}, which its Steps will type into.`,
+      buttons: ['Run', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    if (response === 0) core.workflowConfirmed()
+  }
+
   // Blurs what's behind a Session window as the settings say, through the native addon. `none` sets the lightest blur
   // rather than none at all, so that `blur` can come back. Only a visible window: macOS makes a window's backing only
   // once it is first shown, and a window's blur is set again each time it shows.
@@ -623,9 +653,11 @@ app.whenReady().then(async () => {
   ipcMain.on(channels.choosePaletteResult, (_event, result: PaletteResult) => core.choosePaletteResult(result))
   ipcMain.on(channels.dismissPalette, () => core.paletteDismissed())
   ipcMain.on(channels.chooseActivitySidebarPane, (_event, paneId: PaneId) => core.activitySidebarPaneChosen(paneId))
+  ipcMain.handle(channels.searchWorkflows, (_event, query: string) => core.workflowResults(query))
   ipcMain.on(channels.answerPalettePrompt, (_event, prompt: PalettePrompt, answer: string) => {
     if (prompt.type === 'askSessionName') core.renameSession(prompt.sessionId, answer)
-    else core.renameTab(prompt.tabId, answer)
+    else if (prompt.type === 'askTabTitle') core.renameTab(prompt.tabId, answer)
+    else core.workflowValueAnswered(answer)
   })
   ipcMain.on(channels.movePalette, (_event, position: number) => {
     palettePositionFile.save(position)
@@ -748,6 +780,9 @@ app.whenReady().then(async () => {
   themeFiles.writeSchema()
   core.themeFilesChanged(themeFiles.read())
   themeFiles.watch((files) => core.themeFilesChanged(files))
+  workflowFiles.writeSchema()
+  core.workflowFilesChanged(workflowFiles.read())
+  workflowFiles.watch((files) => core.workflowFilesChanged(files))
   configFile.writeSchema()
   applyConfig(configFile.read())
   configFile.watch((read) => {

@@ -554,7 +554,7 @@ let latestSearch = Promise.resolve()
 let prompt: PalettePrompt | undefined
 // Set while the palette lists the Themes, the menu bar icons or the Activity sounds instead of searching, each selected
 // one previewed, or lists the Build.
-let picking: 'theme' | 'menuBarIcon' | 'activitySound' | 'build' | undefined
+let picking: 'theme' | 'menuBarIcon' | 'activitySound' | 'build' | 'workflow' | undefined
 // Set while the palette shows the Theme file an Import makes, to be saved, or why the Import was refused.
 let themeImport: ThemeImport | undefined
 // The choice the next results select, once: the one in effect when the palette started listing them.
@@ -562,9 +562,11 @@ let choiceToSelect: string | undefined
 // The choice the picker last previewed, starting at the one in effect.
 let previewedChoice: string | undefined
 
-const promptPlaceholders: Record<PalettePrompt['type'], string> = {
-  askSessionName: 'Session name',
-  askTabTitle: 'Tab title, or empty to follow the running program',
+// What the input shows while it's empty, e.g. `PR review › extra (optional)` for a Workflow's optional placeholder.
+function promptPlaceholder (asked: PalettePrompt) {
+  if (asked.type === 'askSessionName') return 'Session name'
+  if (asked.type === 'askTabTitle') return 'Tab title, or empty to follow the running program'
+  return `${asked.workflow} › ${asked.placeholder}${asked.optional ? ' (optional)' : ''}`
 }
 
 const resultKinds: Record<PaletteResult['type'], string> = {
@@ -576,6 +578,7 @@ const resultKinds: Record<PaletteResult['type'], string> = {
   menuBarIcon: 'Menu Bar Icon',
   activitySound: 'Activity Sound',
   build: 'Build',
+  workflow: 'Workflow',
 }
 
 // Whether the result is the Current Session, Current Tab or Current Pane, which can be selected but not chosen.
@@ -677,6 +680,7 @@ const pickerSearches = {
   menuBarIcon: blind.searchMenuBarIcons,
   activitySound: blind.searchActivitySounds,
   build: blind.searchBuild,
+  workflow: blind.searchWorkflows,
 }
 
 function searchPalette () {
@@ -782,8 +786,8 @@ function openPrompt (asked: PalettePrompt) {
   searchCount += 1
   paletteResults = []
   renderPalette()
-  paletteInput.placeholder = promptPlaceholders[asked.type]
-  paletteInput.value = asked.suggestion
+  paletteInput.placeholder = promptPlaceholder(asked)
+  paletteInput.value = 'suggestion' in asked ? asked.suggestion : ''
   showPalette()
   paletteInput.select()
 }
@@ -793,6 +797,7 @@ const pickerPlaceholders = {
   menuBarIcon: 'Menu bar icon',
   activitySound: 'Activity sound',
   build: 'Build',
+  workflow: 'Workflow',
 }
 
 // Lists the Themes, the menu bar icons or the Activity sounds with the one in effect selected. Choosing one keeps it;
@@ -958,9 +963,11 @@ function dismissPalette () {
   blind.dismissPalette()
 }
 
-// The typed text answers the prompt that was showing; `closePalette` clears it.
+// The typed text answers the prompt that was showing; `closePalette` clears it. A Workflow's required placeholder
+// answered empty keeps its prompt open.
 function answerPrompt (shown: PalettePrompt) {
   const answer = paletteInput.value
+  if (shown.type === 'askWorkflowValue' && !shown.optional && answer === '') return
   closePalette()
   blind.answerPalettePrompt(shown, answer)
 }
@@ -1249,6 +1256,8 @@ blind.onPickTheme(() => openPicker('theme', theme.name))
 blind.onPickMenuBarIcon((icon) => openPicker('menuBarIcon', icon))
 blind.onPickActivitySound((sound) => openPicker('activitySound', sound))
 blind.onPickBuild(() => openPicker('build'))
+blind.onPickWorkflow(() => openPicker('workflow'))
+blind.onShowBanner((text) => showBanner(text))
 blind.onPalettePrompt(openPrompt)
 blind.onShowThemeImport(openThemeImport)
 blind.onPalettePosition(movePaletteTo)

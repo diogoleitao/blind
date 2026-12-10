@@ -48,7 +48,7 @@ describe('the schema written next to the config file', () => {
       .filter(([, property]) => property.type === 'object' && property.properties)
     expect(Object.keys(schema.properties)).toEqual([
       '$schema', 'session', 'tab', 'hiddenTab', 'pane', 'shell', 'loginLaunch', 'sessionBanner', 'commandPalette', 'activity',
-      'activitySidebar', 'theme', 'background', 'menuBarIcon', 'keyBindings',
+      'activitySidebar', 'theme', 'background', 'menuBarIcon', 'workflow', 'keyBindings',
     ])
     expect(schema.additionalProperties).toBe(false)
     expect(Object.fromEntries(groups.map(([name, group]) => [name, Object.keys(group.properties!)]))).toMatchObject({
@@ -61,6 +61,7 @@ describe('the schema written next to the config file', () => {
       activity: ['sound', 'ring'],
       activitySidebar: ['side'],
       background: ['transparency', 'effect', 'blurRadius'],
+      workflow: ['tab'],
     })
     for (const [, group] of groups) expect(group.additionalProperties).toBe(false)
   })

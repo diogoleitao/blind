@@ -33,8 +33,9 @@ export interface WindowSettings {
   activitySidebar: Settings['activitySidebar'];
 }
 
-// What the Command Palette asks for in place of a search: a Session's name or a Tab's title.
-export type PalettePrompt = Extract<Effect, { type: 'askSessionName' | 'askTabTitle' }>
+// What the Command Palette asks for in place of a search: a Session's name, a Tab's title, or a value for a Workflow
+// starting.
+export type PalettePrompt = Extract<Effect, { type: 'askSessionName' | 'askTabTitle' | 'askWorkflowValue' }>
 
 export const channels = {
   sessionView: 'session:view',
@@ -73,6 +74,9 @@ export const channels = {
   previewActivitySound: 'activitySound:preview',
   pickBuild: 'build:pick',
   searchBuild: 'build:search',
+  pickWorkflow: 'workflow:pick',
+  searchWorkflows: 'workflow:search',
+  showBanner: 'banner:show',
   showThemeImport: 'themeImport:show',
   saveThemeImport: 'themeImport:save',
   findInPane: 'pane:find',
@@ -149,6 +153,11 @@ export interface BlindApi {
   // Called when the Command Palette should list the Build instead of searching.
   onPickBuild(listener: () => void): void;
   searchBuild(query: string): Promise<PaletteResult[]>;
+  // Called when the Command Palette should list the Workflows instead of searching.
+  onPickWorkflow(listener: () => void): void;
+  searchWorkflows(query: string): Promise<PaletteResult[]>;
+  // Called with the text of a Banner to show, e.g. naming a Workflow that stopped.
+  onShowBanner(listener: (text: string) => void): void;
   // Called when the Command Palette should show the Theme file an Import makes, to be saved, or why it was refused.
   onShowThemeImport(listener: (themeImport: ThemeImport) => void): void;
   // Saves the Theme file the Command Palette showed.

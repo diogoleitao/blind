@@ -17,7 +17,8 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 - [Restore](features/restore.md): every Session comes back with its Tabs, splits, working directories and scrollback.
 - [Tabs and Panes](features/tabs-and-panes.md): Tabs, nested splits, titles, start directories and closing.
 - [Hidden Tabs](features/hidden-tabs.md): take a Tab out of the Tab bar without closing it.
-- [Command Palette](features/command-palette.md): search every Session, Tab, Pane and action with `Cmd+K`.
+- [Command Palette](features/command-palette.md): search every Session, Tab, Pane, Workflow and action with `Cmd+K`.
+- [Workflows](features/workflows.md): start a fixed list of Steps you set up for something you do regularly, filling in values as it starts.
 - [Activity](features/activity.md): see which Panes want your attention, and list them in the Activity Sidebar.
 - [Inside a Pane](features/inside-a-pane.md): clickable links, Find in Pane and terminal identity.
 - [Appearance](features/appearance.md): Themes, importing them from other terminals, and see-through windows.
@@ -31,6 +32,7 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 - [Settings](configuration/settings.md): every setting, with its values and default.
 - [Key bindings](configuration/key-bindings.md): every action's shortcut, and how to rebind it.
 - [Theme files](configuration/theme-files.md): write a Theme file, or import one from another terminal.
+- [Workflow files](configuration/workflow-files.md): write a Workflow file, its Type Steps and placeholders.
 - [Activity Sound](configuration/activity-sound.md): the sound a Pane gaining Activity plays, when it plays, and how to choose it.
 
 ## The `blind` command

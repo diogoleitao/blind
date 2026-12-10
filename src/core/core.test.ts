@@ -5596,6 +5596,374 @@ describe('the Activity sound', () => {
   })
 })
 
+// A Workflow file named after the Workflow, whose Type Steps type `texts` in order.
+function workflowFile (name: string, ...texts: string[]) {
+  return {
+    fileName: `${name.toLowerCase().replaceAll(' ', '_')}.jsonc`,
+    text: JSON.stringify({ name, steps: texts.map((text) => ({ type: text })) }),
+  }
+}
+
+describe('Workflows', () => {
+  describe('in the Command Palette', () => {
+    it('offers no Run Workflow while no valid Workflow exists', () => {
+      const { core } = startCore()
+
+      core.workflowFilesChanged([{ fileName: 'broken.jsonc', text: '{' }])
+
+      expect(summarize(core.paletteResults('run workflow'))).not.toContain('action Run Workflow')
+    })
+
+    it('offers Run Workflow once a Workflow file appears, which lists the Workflows by name', () => {
+      const { core, effects } = startCore()
+      const sessionId = core.state().currentSessionId
+
+      core.workflowFilesChanged([workflowFile('Test', 'npm test'), workflowFile('Deploy', 'make deploy')])
+      chooseAction(core, 'Run Workflow')
+
+      expect(effects).toEqual([{ type: 'pickWorkflow', sessionId }])
+      expect(summarize(core.workflowResults(''))).toEqual(['workflow Deploy', 'workflow Test'])
+      expect(summarize(core.workflowResults('tst'))).toEqual(['workflow Test'])
+    })
+
+    it('tells the user the files it skipped', () => {
+      const { core, effects } = startCore()
+
+      core.workflowFilesChanged([workflowFile('Test', 'npm test'), { fileName: 'broken.jsonc', text: '{' }])
+
+      expect(effects).toEqual([{ type: 'workflowsRejected', rejected: ['broken.jsonc'] }])
+    })
+
+    it('narrows the search to Workflows with wf, listing none without any', () => {
+      const { core } = startCore()
+      expect(core.paletteResults('wf ')).toEqual([])
+
+      core.workflowFilesChanged([workflowFile('Test', 'npm test'), workflowFile('Deploy', 'make deploy')])
+
+      expect(summarize(core.paletteResults('wf '))).toEqual(['workflow Deploy', 'workflow Test'])
+      expect(summarize(core.paletteResults('wf dep'))).toEqual(['workflow Deploy'])
+    })
+
+    it('finds Workflows by name in a search with no prefix', () => {
+      const { core } = startCore()
+
+      core.workflowFilesChanged([workflowFile('Deploy', 'make deploy')])
+
+      expect(summarize(core.paletteResults('deploy'))).toEqual(['workflow Deploy'])
+    })
+
+    it('marks them with Ⓦ under the kind markers setting', () => {
+      const { core } = startCore(undefined, '{ "commandPalette": { "kindMarkers": true } }')
+
+      core.workflowFilesChanged([workflowFile('Deploy', 'make deploy')])
+
+      expect(outline(core.paletteResults('deploy'), 'marker')).toEqual(['Ⓦ workflow Deploy'])
+    })
+  })
+
+  // The Workflow's result, as the Command Palette lists it, chosen.
+  function startWorkflow (core: ReturnType<typeof startCore>['core'], name: string) {
+    core.choosePaletteResult({ type: 'workflow', name, label: name })
+  }
+
+  // A core with the Workflows loaded, and the Current Session's first Pane.
+  function startWithWorkflows (config: string | undefined, ...files: ReturnType<typeof workflowFile>[]) {
+    const started = startCore(undefined, config)
+    started.core.workflowFilesChanged(files)
+    const sessionId = started.core.state().currentSessionId!
+    const firstPane = started.core.state().sessions[0].tabs[0].panes[0].id
+    started.effects.length = 0
+    return { ...started, sessionId, firstPane }
+  }
+
+  // The Pane of the Tab most recently opened.
+  function newestPane (core: ReturnType<typeof startCore>['core']) {
+    return core.state().sessions[0].tabs.at(-1)!.panes[0].id
+  }
+
+  describe('in a new Tab, by default', () => {
+    it('opens the Tab as New Tab does, in the directory tab.startDirectory picks', () => {
+      const { core, shellHost, sessionId, firstPane } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
+      shellHost.changeWorkingDirectory(firstPane, '/Users/me/blind')
+      core.setSessionRoot(sessionId)
+      shellHost.changeWorkingDirectory(firstPane, '/Users/me/blind/src')
+
+      startWorkflow(core, 'Test')
+
+      const session = core.state().sessions[0]
+      expect(session.tabs).toHaveLength(2)
+      expect(session.focusedTabId).toBe(session.tabs[1].id)
+      expect(session.tabs[1].panes[0].workingDirectory).toBe('/Users/me/blind')
+    })
+
+    it("types a Type Step's text, then Enter, once the Shell has printed and its output has been quiet for 500 ms", () => {
+      const { core, shellHost, clock } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
+
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+      clock.advance(2_000)
+      expect(shellHost.written).toEqual([])
+      shellHost.print(pane)
+      clock.advance(300)
+      shellHost.print(pane)
+      clock.advance(499)
+      expect(shellHost.written).toEqual([])
+      clock.advance(1)
+
+      expect(shellHost.written).toEqual([{ paneId: pane, data: 'npm test\r' }])
+    })
+
+    it('waits for the Shell to run no program before the first Type Step', () => {
+      const { core, shellHost, clock } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
+
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+      shellHost.print(pane)
+      shellHost.changeRunningProgram(pane, 'nvm')
+      clock.advance(1_000)
+      expect(shellHost.written).toEqual([])
+      shellHost.changeRunningProgram(pane, undefined)
+
+      expect(shellHost.written).toEqual([{ paneId: pane, data: 'npm test\r' }])
+    })
+
+    it('waits for the output to be quiet for 500 ms again before each next Type Step', () => {
+      const { core, shellHost, clock } = startWithWorkflows(undefined, workflowFile('Test', 'npm ci', 'npm test'))
+
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+      shellHost.print(pane)
+      clock.advance(500)
+      clock.advance(200)
+      shellHost.print(pane)
+      clock.advance(499)
+      expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
+      clock.advance(1)
+
+      expect(shellHost.written).toEqual([
+        { paneId: pane, data: 'npm ci\r' },
+        { paneId: pane, data: 'npm test\r' },
+      ])
+    })
+  })
+
+  // Lets each Type Step of the Workflow running in the newest Tab type, one after the other.
+  function typeEverything (started: ReturnType<typeof startWithWorkflows>) {
+    started.shellHost.print(newestPane(started.core))
+    started.clock.advance(10_000)
+    return started.shellHost.written.map(({ data }) => data)
+  }
+
+  describe('with placeholders', () => {
+    const review = workflowFile('PR review', 'claude -n review-pr-{id} {{id}}', '/review pr {id} {extra?}')
+
+    it("asks for each placeholder's value once, in order of first appearance, before anything runs", () => {
+      const started = startWithWorkflows(undefined, review)
+      const { core, effects, sessionId } = started
+
+      startWorkflow(core, 'PR review')
+      expect(effects).toEqual([
+        { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false },
+      ])
+      expect(core.state().sessions[0].tabs).toHaveLength(1)
+      core.workflowValueAnswered('123')
+      expect(effects.at(-1)).toEqual({
+        type: 'askWorkflowValue',
+        sessionId,
+        workflow: 'PR review',
+        placeholder: 'extra',
+        optional: true,
+      })
+      expect(core.state().sessions[0].tabs).toHaveLength(1)
+      core.workflowValueAnswered('focus on tests')
+
+      expect(effects).toHaveLength(2)
+      expect(typeEverything(started)).toEqual(['claude -n review-pr-123 {id}\r', '/review pr 123 focus on tests\r'])
+    })
+
+    it('accepts an empty optional value, dropping the space before its placeholder', () => {
+      const started = startWithWorkflows(undefined, review)
+
+      startWorkflow(started.core, 'PR review')
+      started.core.workflowValueAnswered('123')
+      started.core.workflowValueAnswered('')
+
+      expect(typeEverything(started)).toEqual(['claude -n review-pr-123 {id}\r', '/review pr 123\r'])
+    })
+
+    it('keeps asking for a required value answered empty', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined, review)
+
+      startWorkflow(core, 'PR review')
+      core.workflowValueAnswered('')
+
+      const asked = { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false }
+      expect(effects).toEqual([asked, asked])
+      expect(core.state().sessions[0].tabs).toHaveLength(1)
+    })
+
+    it('runs nothing once the Command Palette is dismissed at a prompt', () => {
+      const started = startWithWorkflows(undefined, review)
+
+      startWorkflow(started.core, 'PR review')
+      started.core.workflowValueAnswered('123')
+      started.core.paletteDismissed()
+      started.core.workflowValueAnswered('')
+
+      expect(started.core.state().sessions[0].tabs).toHaveLength(1)
+      expect(typeEverything(started)).toEqual([])
+    })
+  })
+
+  describe('in the Current Tab, with workflow.tab current', () => {
+    const inCurrentTab = '{ "workflow": { "tab": "current" } }'
+
+    it('types into the Current Pane once its output has been quiet for 500 ms, opening no Tab', () => {
+      const { core, shellHost, clock, firstPane } = startWithWorkflows(inCurrentTab, workflowFile('Test', 'npm test'))
+
+      startWorkflow(core, 'Test')
+      clock.advance(499)
+      expect(shellHost.written).toEqual([])
+      clock.advance(1)
+
+      expect(core.state().sessions[0].tabs).toHaveLength(1)
+      expect(shellHost.written).toEqual([{ paneId: firstPane, data: 'npm test\r' }])
+    })
+
+    it('asks first when the Current Pane runs a program, running nothing until confirmed', () => {
+      const { core, shellHost, clock, effects, firstPane } = startWithWorkflows(
+        inCurrentTab,
+        workflowFile('Test', 'npm test')
+      )
+      shellHost.changeRunningProgram(firstPane, 'claude')
+
+      startWorkflow(core, 'Test')
+      clock.advance(10_000)
+      expect(effects).toEqual([{ type: 'confirmWorkflow', workflow: 'Test', program: 'claude' }])
+      expect(shellHost.written).toEqual([])
+      core.workflowConfirmed()
+      clock.advance(500)
+
+      expect(shellHost.written).toEqual([{ paneId: firstPane, data: 'npm test\r' }])
+    })
+
+    it('runs nothing when the confirmation is declined', () => {
+      const { core, shellHost, clock, firstPane } = startWithWorkflows(inCurrentTab, workflowFile('Test', 'npm test'))
+      shellHost.changeRunningProgram(firstPane, 'claude')
+
+      startWorkflow(core, 'Test')
+      clock.advance(60_000)
+
+      expect(shellHost.written).toEqual([])
+    })
+  })
+
+  describe('the time limit', () => {
+    it('stops a Workflow whose wait passes 30 seconds, naming it and its Step in a Banner', () => {
+      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+        undefined,
+        workflowFile('Test', 'npm test')
+      )
+
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+      clock.advance(29_999)
+      expect(effects).toEqual([])
+      clock.advance(1)
+      expect(effects).toEqual([{ type: 'workflowStopped', sessionId, workflow: 'Test', step: 1 }])
+      shellHost.print(pane)
+      clock.advance(1_000)
+
+      expect(shellHost.written).toEqual([])
+    })
+
+    it('counts each Step\'s wait on its own', () => {
+      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+        undefined,
+        workflowFile('Build', 'npm ci', 'npm run build')
+      )
+
+      startWorkflow(core, 'Build')
+      const pane = newestPane(core)
+      clock.advance(29_000)
+      shellHost.print(pane)
+      clock.advance(500)
+      expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
+      for (let printed = 0; printed < 75; printed++) {
+        clock.advance(400)
+        shellHost.print(pane)
+      }
+
+      expect(effects).toEqual([{ type: 'workflowStopped', sessionId, workflow: 'Build', step: 2 }])
+      expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
+    })
+  })
+
+  describe('its own Tab', () => {
+    it('keeps typing into the Tab it started in after the user moves to another Tab and Session', () => {
+      const { core, shellHost, clock, sessionId, firstPane } = startWithWorkflows(
+        undefined,
+        workflowFile('Test', 'npm test')
+      )
+
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+      core.focusTab(sessionId, 0)
+      core.newSession()
+      shellHost.print(pane)
+      shellHost.print(firstPane)
+      clock.advance(500)
+
+      expect(shellHost.written).toEqual([{ paneId: pane, data: 'npm test\r' }])
+    })
+
+    it('stops once its Tab closes', () => {
+      const { core, shellHost, clock, effects } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
+
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+      core.closePaneConfirmed(pane)
+      clock.advance(60_000)
+
+      expect(shellHost.written).toEqual([])
+      expect(effectsOfType(effects, 'workflowStopped')).toEqual([])
+    })
+
+    it('stops once its Session closes, as its Panes then report no output to wait on', () => {
+      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+        undefined,
+        workflowFile('Test', 'npm ci', 'npm test')
+      )
+
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+      shellHost.print(pane)
+      clock.advance(500)
+      core.closeSession(sessionId)
+      clock.advance(60_000)
+
+      expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
+      expect(effectsOfType(effects, 'workflowStopped')).toEqual([])
+    })
+
+    it('stops once the Pane it waits on closes', () => {
+      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+        '{ "workflow": { "tab": "current" } }',
+        workflowFile('Test', 'npm test')
+      )
+      core.splitPane(sessionId, 'vertical')
+      const pane = core.state().sessions[0].tabs[0].focusedPaneId
+
+      startWorkflow(core, 'Test')
+      shellHost.exit(pane)
+      clock.advance(60_000)
+
+      expect(shellHost.written).toEqual([])
+      expect(effectsOfType(effects, 'workflowStopped')).toEqual([])
+    })
+  })
+})
+
 // Runs the app action the Command Palette offers under `label`.
 function chooseAction (core: ReturnType<typeof startCore>['core'], label: string) {
   const action = core.paletteResults('').find((result) => result.type === 'action' && result.label === label)

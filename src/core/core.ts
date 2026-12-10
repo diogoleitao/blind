@@ -48,6 +48,7 @@ import {
   type ThemeSource,
 } from './theme-import'
 import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } from './themes'
+import { fillIn, loadWorkflows, placeholdersOf, type Workflow, type WorkflowFile } from './workflows'
 import {
   type CoreState,
   idsIn,
@@ -156,6 +157,19 @@ export type Effect =
   | { type: 'copyToClipboard'; sessionId: SessionId; text: string }
   // Forgets where the user dragged the Command Palette, so it next opens where it starts.
   | { type: 'resetPalettePosition' }
+  // Has the Command Palette list the Workflows over the Session's window, like `pickTheme`.
+  | { type: 'pickWorkflow'; sessionId: SessionId }
+  // Asks the user, over the Session's window, for the value of one of the placeholders of the Workflow starting,
+  // answered with `workflowValueAnswered`.
+  | { type: 'askWorkflowValue'; sessionId: SessionId; workflow: string; placeholder: string; optional: boolean }
+  // Asks the user whether to run the Workflow in the Current Tab, naming the program running in its Current Pane,
+  // answered with `workflowConfirmed`.
+  | { type: 'confirmWorkflow'; workflow: string; program: string }
+  // Shows a Banner over the Session's window, the Current Session's, naming the Workflow a wait stopped and the number
+  // of the Step it stopped at, counting from 1.
+  | { type: 'workflowStopped'; sessionId: SessionId; workflow: string; step: number }
+  // Tells the user the Workflow files that were skipped.
+  | { type: 'workflowsRejected'; rejected: string[] }
 
 // Every app action, in the order the Command Palette offers them, by its label.
 export const paletteActionLabels = {
@@ -185,6 +199,7 @@ export const paletteActionLabels = {
   toggleActivitySidebar: 'Toggle Activity Sidebar',
   findInPane: 'Find in Pane',
   clearScrollback: 'Clear Scrollback',
+  runWorkflow: 'Run Workflow',
   changeTheme: 'Change Theme',
   importTheme: 'Import Theme',
   changeMenuBarIcon: 'Change Menu Bar Icon',
@@ -201,8 +216,8 @@ export type PaletteAction = keyof typeof paletteActionLabels
 // How deep a result sits in the Command Palette's nested view: 0 at the top, 1 under a Session, 2 under a Tab.
 export type PaletteLevel = 0 | 1 | 2
 
-// The mark the Command Palette shows before a Session's, Tab's or Pane's name, by its kind.
-const kindMarkers = { session: 'Ⓢ', tab: 'Ⓣ', pane: 'Ⓟ' } as const
+// The mark the Command Palette shows before a Session's, Tab's, Pane's or Workflow's name, by its kind.
+const kindMarkers = { session: 'Ⓢ', tab: 'Ⓣ', pane: 'Ⓟ', workflow: 'Ⓦ' } as const
 
 export type KindMarker = (typeof kindMarkers)[keyof typeof kindMarkers]
 
@@ -252,6 +267,8 @@ export type PaletteResult =
   | { type: 'activitySound'; sound: ActivitySound; label: string }
   // A part of a Build, e.g. `Commit: 45e9d74`, with what choosing it copies.
   | { type: 'build'; label: string; copies: string }
+  // A Workflow, labelled with its name, which choosing starts.
+  | { type: 'workflow'; name: string; label: string; marker?: KindMarker }
 
 const menuBarIconLabels: Record<MenuBarIcon, string> = {
   monochrome: 'Monochrome',
@@ -294,6 +311,28 @@ const claudeCodeProgram = 'claude'
 // Claude Code starts its title with `✳`, or with `◐` and `◑` in turn while it works, which say nothing of the title.
 function withoutStatusGlyph (title: string) {
   return title.replace(/^[✳◐◑] /u, '')
+}
+
+// How long a Pane's output must have been quiet before a Type Step types into it.
+const quietBeforeTypingMilliseconds = 500
+
+// How long a Step waits at most before its Workflow stops.
+const workflowWaitLimitMilliseconds = 30_000
+
+// A Workflow running in the Tab it started in, on the Step at `step`, counting from 0. While a Step waits: the Pane it
+// waits on, when that Pane last printed, whether it has printed since the wait began, whether the wait also needs the
+// Shell idle at its prompt, and how to cancel the wait's timers.
+interface WorkflowRun {
+  workflow: Workflow;
+  values: Record<string, string>;
+  tabId: TabId;
+  inNewTab: boolean;
+  step: number;
+  paneId: PaneId;
+  lastOutputAt: number;
+  printed: boolean;
+  cancelQuietTimer?: () => void;
+  cancelLimitTimer?: () => void;
 }
 
 // A commit's SHA as git abbreviates it, e.g. `45e9d74`.
@@ -354,6 +393,15 @@ export interface Core {
   // Saves the Theme file the Command Palette shows. It joins the Themes once the themes folder is read again, and
   // changes neither the Theme in effect nor the theme setting.
   themeImportSaved(): void;
+  // Every Workflow file in the workflows folder, read again whenever one changes.
+  workflowFilesChanged(files: WorkflowFile[]): void;
+  // The Workflows the Command Palette offers for a query, by name.
+  workflowResults(query: string): PaletteResult[];
+  // The value typed for the placeholder the Command Palette asked about. An empty value for a required placeholder asks
+  // again. Once every value is in, the Workflow runs.
+  workflowValueAnswered(value: string): void;
+  // Runs the Workflow that asked whether to run in the Current Tab while its Current Pane runs a program.
+  workflowConfirmed(): void;
   // The menu bar icons the Command Palette offers for a query, monochrome first.
   menuBarIconResults(query: string): PaletteResult[];
   // Like `previewTheme`, for the menu bar icon.
@@ -510,6 +558,16 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   let appliedMenuBarIcon = defaultSettings.menuBarIcon
   // The menu bar icon browsed to in the Command Palette, in effect until the palette closes; absent otherwise.
   let previewedMenuBarIcon: MenuBarIcon | undefined
+  // The Workflows the workflows folder holds, by name, as last read.
+  let workflows: Workflow[] = []
+  // The Workflows running, each in its own Tab.
+  let workflowRuns: WorkflowRun[] = []
+  // The Workflow starting while the Command Palette asks for its values, in the Session the user started it in, with
+  // the values given so far; absent otherwise.
+  let workflowStart: { workflow: Workflow; sessionId: SessionId; values: Record<string, string> } | undefined
+  // The Workflow waiting for the user to confirm it runs in the Current Tab, in that Tab, with its values; absent
+  // otherwise.
+  let workflowToConfirm: { workflow: Workflow; tabId: TabId; values: Record<string, string> } | undefined
   // The Session order taken at the first of a run of consecutive cycle presses; absent outside one.
   let cycleStreak: SessionId[] | undefined
   const effectListeners: ((effect: Effect) => void)[] = []
@@ -604,6 +662,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   function setState (next: CoreState) {
     state = next
     dropSettledActivity()
+    stopWorkflowsWithNoPane()
     save()
     for (const listener of stateListeners) listener(state)
   }
@@ -1231,6 +1290,16 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     }
   }
 
+  // Marked as the commandPalette.kindMarkers setting says, unless listed on their own, as Run Workflow lists them.
+  function workflowResults ({ marked = true } = {}): PaletteResult[] {
+    return workflows.map((workflow) => ({
+      type: 'workflow',
+      name: workflow.name,
+      label: workflow.name,
+      ...(marked ? markerOf('workflow') : {}),
+    }))
+  }
+
   // The kind's marker, as a result's `marker`, while the commandPalette.kindMarkers setting shows them and the
   // commandPalette.nesting setting isn't hidden, searches included; else nothing.
   function markerOf (type: keyof typeof kindMarkers) {
@@ -1318,6 +1387,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     'ss ': searchSessions,
     'tt ': (search) => searchResults(tabResults(tabsInScope(settings.commandPalette.tabSearchScope)), search),
     'pp ': (search) => searchResults(paneResults(tabsInScope(settings.commandPalette.paneSearchScope)), search),
+    'wf ': (search) => searchResults(workflowResults(), search),
   }
 
   // Every Session, each Open Session followed by its Tabs and each Tab by its Panes, then every app action, each at its
@@ -1351,7 +1421,10 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     if (query === '' && settings.commandPalette.nesting === 'hidden') return [...sessionResults(), ...actionResults()]
     const prefix = Object.keys(paletteScopes).find((candidate) => query.startsWith(candidate))
     if (prefix) return paletteScopes[prefix](query.slice(prefix.length))
-    return searchResults([...sessionResults(), ...tabResults(), ...paneResults(), ...actionResults()], query)
+    return searchResults(
+      [...sessionResults(), ...tabResults(), ...paneResults(), ...workflowResults(), ...actionResults()],
+      query
+    )
   }
 
   function reopenSession (sessionId: SessionId) {
@@ -1450,9 +1523,13 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     }))
   }
 
-  // Quit and End Shells is left out while quitting ends the Shells anyway.
+  // Quit and End Shells is left out while quitting ends the Shells anyway, and Run Workflow while there's no Workflow.
   function offeredActions<Action extends PaletteAction> (actions: readonly Action[]) {
-    return actions.filter((action) => action !== 'quitAndEndShells' || settings.shell.onQuit === 'keepRunning')
+    return actions.filter((action) => {
+      if (action === 'quitAndEndShells') return settings.shell.onQuit === 'keepRunning'
+      if (action === 'runWorkflow') return workflows.length > 0
+      return true
+    })
   }
 
   // A Closed Session's layout never changes while it's closed: a Pane whose Shell exits stays, for a fresh Shell when
@@ -1468,6 +1545,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     if (event.type === 'shellsLost') return shellsLost()
     if (event.type === 'shellExited') return shellExited(event.paneId)
     if (!runningShells.has(event.paneId)) return
+    if (event.type === 'output') return workflowPaneOutput(event.paneId)
     if (event.type === 'workingDirectoryChanged') {
       updatePane(event.paneId, (pane) => ({ ...pane, workingDirectory: event.workingDirectory }))
     }
@@ -1477,6 +1555,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
         ...pane,
         runningProgram: event.runningProgram,
       }))
+      workflowRuns.filter((run) => run.paneId === event.paneId).forEach(checkWorkflowWait)
     }
     // A title set while the Shell is idle is the Shell's own, such as a prompt theme's, not a program's. Claude Code
     // sets its title again each time its status glyph turns, which changes nothing here.
@@ -1491,6 +1570,122 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   }
 
   shellHost.subscribe(shellEventReceived)
+
+  // A Workflow whose file went since it was listed starts nothing.
+  function startWorkflow (name: string) {
+    const workflow = workflows.find((candidate) => candidate.name === name)
+    const sessionId = state.currentSessionId
+    if (!workflow || sessionId === undefined) return
+    workflowStart = { workflow, sessionId, values: {} }
+    askNextWorkflowValue()
+  }
+
+  // Asks for the first placeholder still without a value; with every value in, runs the Workflow.
+  function askNextWorkflowValue () {
+    if (!workflowStart) return
+    const { workflow, sessionId, values } = workflowStart
+    const next = placeholdersOf(workflow).find(({ name }) => !Object.hasOwn(values, name))
+    if (next) {
+      return emit({ type: 'askWorkflowValue', sessionId, workflow: workflow.name, placeholder: next.name, optional: next.optional })
+    }
+    workflowStart = undefined
+    runWorkflow(workflow, values)
+  }
+
+  // Starts the Workflow with its values filled in: in a new Tab, opened as New Tab opens one, or in the Current Tab, as
+  // the workflow.tab setting says, asking first when the Current Pane runs a program.
+  function runWorkflow (workflow: Workflow, values: Record<string, string>) {
+    const sessionId = state.currentSessionId
+    if (sessionId === undefined) return
+    const inNewTab = settings.workflow.tab === 'new'
+    if (inNewTab) core.newTab(sessionId)
+    const tab = focusedTabOf(sessionId)
+    if (!tab) return
+    if (inNewTab) return runWorkflowIn(tab, workflow, values, true)
+    const program = programRunningIn(focusedPane(tab))
+    if (program === undefined) return runWorkflowIn(tab, workflow, values, false)
+    workflowToConfirm = { workflow, tabId: tab.id, values }
+    emit({ type: 'confirmWorkflow', workflow: workflow.name, program })
+  }
+
+  function runWorkflowIn (tab: Tab, workflow: Workflow, values: Record<string, string>, inNewTab: boolean) {
+    const run: WorkflowRun = {
+      workflow,
+      values,
+      tabId: tab.id,
+      inNewTab,
+      step: 0,
+      paneId: tab.focusedPaneId,
+      lastOutputAt: clock.now(),
+      printed: false,
+    }
+    workflowRuns.push(run)
+    beginWorkflowStep(run)
+  }
+
+  // The Step waits on its Tab's focused Pane, for 30 seconds at most. With no Step left, the Workflow is done.
+  function beginWorkflowStep (run: WorkflowRun) {
+    const tab = findTab(run.tabId)
+    if (!tab || run.step >= run.workflow.steps.length) return endWorkflowRun(run)
+    run.paneId = tab.focusedPaneId
+    run.lastOutputAt = clock.now()
+    run.printed = false
+    run.cancelLimitTimer = clock.after(workflowWaitLimitMilliseconds, () => workflowTimedOut(run))
+    checkWorkflowWait(run)
+  }
+
+  // A Type Step types once its Pane's output has been quiet for 500 ms; the first in a new Tab also waits for the Shell
+  // to be idle at its prompt: to have printed, and to run no program.
+  function checkWorkflowWait (run: WorkflowRun) {
+    run.cancelQuietTimer?.()
+    run.cancelQuietTimer = undefined
+    const pane = findPane(run.paneId)
+    if (!pane) return endWorkflowRun(run)
+    const awaitsPrompt = run.inNewTab && run.step === 0
+    if (awaitsPrompt && (!run.printed || pane.runningProgram !== undefined)) return
+    const quietFor = clock.now() - run.lastOutputAt
+    if (quietFor < quietBeforeTypingMilliseconds) {
+      run.cancelQuietTimer = clock.after(quietBeforeTypingMilliseconds - quietFor, () => checkWorkflowWait(run))
+      return
+    }
+    run.cancelLimitTimer?.()
+    shellHost.write(run.paneId, `${fillIn(run.workflow.steps[run.step].type, run.values)}\r`)
+    run.step += 1
+    beginWorkflowStep(run)
+  }
+
+  function workflowPaneOutput (paneId: PaneId) {
+    for (const run of workflowRuns.filter((candidate) => candidate.paneId === paneId)) {
+      run.lastOutputAt = clock.now()
+      run.printed = true
+      checkWorkflowWait(run)
+    }
+  }
+
+  // Told over the window the user is looking at, wherever the Workflow's Tab is.
+  function workflowTimedOut (run: WorkflowRun) {
+    endWorkflowRun(run)
+    const sessionId = state.currentSessionId
+    if (sessionId !== undefined) {
+      emit({ type: 'workflowStopped', sessionId, workflow: run.workflow.name, step: run.step + 1 })
+    }
+  }
+
+  function endWorkflowRun (run: WorkflowRun) {
+    run.cancelQuietTimer?.()
+    run.cancelLimitTimer?.()
+    workflowRuns = workflowRuns.filter((candidate) => candidate !== run)
+  }
+
+  // A Workflow whose Tab, or the Pane it waits on, has closed stops, as does one whose Session has closed: no window
+  // shows its Panes then, so they report no output to wait on.
+  function stopWorkflowsWithNoPane () {
+    for (const run of workflowRuns) {
+      if (!findPane(run.paneId) || findSessionWithPane(run.paneId)?.status !== 'open' || !findTab(run.tabId)) {
+        endWorkflowRun(run)
+      }
+    }
+  }
 
   // The app actions on the Current Session, by the core's own commands.
   const sessionActions: Record<
@@ -1549,6 +1744,9 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     changeMenuBarIcon: (sessionId) => emit({ type: 'pickMenuBarIcon', sessionId }),
     changeActivitySound: (sessionId) => emit({ type: 'pickActivitySound', sessionId }),
     showBuild: (sessionId) => emit({ type: 'pickBuild', sessionId }),
+    runWorkflow: (sessionId) => {
+      if (workflows.length > 0) emit({ type: 'pickWorkflow', sessionId })
+    },
   }
 
   // Without a Session, only the actions that don't act on one run.
@@ -1585,6 +1783,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       emit({ type: 'showApp', sessionId: state.currentSessionId! })
     }),
     paletteDismissed: command(() => {
+      workflowStart = undefined
       themeImportToSave = undefined
       previewedTheme = undefined
       previewedMenuBarIcon = undefined
@@ -1638,6 +1837,27 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
         takeSettings(parsed)
       }
       applyThemeInEffect()
+    }),
+    workflowFilesChanged: command((files) => {
+      const loaded = loadWorkflows(files)
+      workflows = loaded.workflows
+      if (loaded.rejected.length > 0) emit({ type: 'workflowsRejected', rejected: loaded.rejected })
+    }),
+    workflowResults: (query) => searchResults(workflowResults({ marked: false }), query),
+    workflowValueAnswered: command((value) => {
+      if (!workflowStart) return
+      const next = placeholdersOf(workflowStart.workflow).find(({ name }) => !Object.hasOwn(workflowStart!.values, name))
+      if (next && (value !== '' || next.optional)) {
+        workflowStart = { ...workflowStart, values: { ...workflowStart.values, [next.name]: value } }
+      }
+      askNextWorkflowValue()
+    }),
+    // A Tab closed meanwhile runs nothing.
+    workflowConfirmed: command(() => {
+      const confirmed = workflowToConfirm
+      workflowToConfirm = undefined
+      const tab = confirmed && findTab(confirmed.tabId)
+      if (tab) runWorkflowIn(tab, confirmed.workflow, confirmed.values, false)
     }),
     themeImportPicked: command((sessionId, source) => {
       const themeImport = importTheme(source, themeImportTarget)
@@ -1870,6 +2090,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       if (result.type === 'theme') chooseTheme(result.name)
       if (result.type === 'menuBarIcon') chooseMenuBarIcon(result.icon)
       if (result.type === 'activitySound') chooseActivitySound(result.sound)
+      if (result.type === 'workflow') startWorkflow(result.name)
       if (result.type === 'build' && state.currentSessionId !== undefined) {
         emit({ type: 'copyToClipboard', sessionId: state.currentSessionId, text: result.copies })
       }

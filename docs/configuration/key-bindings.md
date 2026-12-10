@@ -44,6 +44,7 @@ Each action's shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Opt
 | `toggleActivitySidebar` | Toggle Activity Sidebar | `Cmd+B` |
 | `findInPane` | Find in Pane | `Cmd+F` |
 | `clearScrollback` | Clear Scrollback | `Cmd+Shift+K` |
+| `runWorkflow` | Run Workflow | unbound |
 | `copy` |  | `Cmd+C` |
 | `paste` |  | `Cmd+V` |
 | `focusTab1` |  | `Cmd+1` |

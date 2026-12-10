@@ -24,6 +24,7 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
 } = {}) {
   const started: { paneId: PaneId; workingDirectory: string; shell?: string }[] = []
   const stopped: PaneId[] = []
+  const written: { paneId: PaneId; data: string }[] = []
   const listeners: ((event: ShellEvent) => void)[] = []
   const host: ShellHost = {
     start: (paneId, { workingDirectory, shell }) => {
@@ -31,6 +32,9 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
     },
     stop: (paneId) => {
       stopped.push(paneId)
+    },
+    write: (paneId, data) => {
+      written.push({ paneId, data })
     },
     subscribe: (listener) => {
       listeners.push(listener)
@@ -46,6 +50,8 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
     ...host,
     started,
     stopped,
+    written,
+    print: (paneId: PaneId) => emit({ type: 'output', paneId }),
     exit: (paneId: PaneId) => emit({ type: 'shellExited', paneId }),
     changeWorkingDirectory: (paneId: PaneId, workingDirectory: string) =>
       emit({ type: 'workingDirectoryChanged', paneId, workingDirectory }),
@@ -56,13 +62,32 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
   }
 }
 
+// A clock whose time moves only when told to, firing each timer due on the way at its own time, in order.
 export function createControllableClock (start: number) {
   let current = start
-  const clock: Clock = { now: () => current }
+  let timers: { due: number; callback: () => void }[] = []
+  const clock: Clock = {
+    now: () => current,
+    after: (milliseconds, callback) => {
+      const timer = { due: current + milliseconds, callback }
+      timers.push(timer)
+      return () => {
+        timers = timers.filter((other) => other !== timer)
+      }
+    },
+  }
   return {
     ...clock,
     advance: (milliseconds: number) => {
-      current += milliseconds
+      const end = current + milliseconds
+      for (;;) {
+        const next = timers.filter((timer) => timer.due <= end).toSorted((a, b) => a.due - b.due)[0]
+        if (!next) break
+        timers = timers.filter((timer) => timer !== next)
+        current = next.due
+        next.callback()
+      }
+      current = end
     },
   }
 }

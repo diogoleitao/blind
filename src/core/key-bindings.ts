@@ -57,6 +57,7 @@ export const defaultKeyBindings: Record<BoundAction, string | null> = {
   toggleActivitySidebar: 'Cmd+B',
   findInPane: 'Cmd+F',
   clearScrollback: 'Cmd+Shift+K',
+  runWorkflow: null,
   copy: 'Cmd+C',
   paste: 'Cmd+V',
   focusTab1: 'Cmd+1',

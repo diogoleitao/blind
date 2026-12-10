@@ -68,6 +68,11 @@ export const menuBarIcons = ['monochrome', 'colour'] as const
 // The menu bar icon's look: one colour that follows the menu bar's, light or dark, or the icon's own colours.
 export type MenuBarIcon = (typeof menuBarIcons)[number]
 
+const workflowTabs = ['new', 'current'] as const
+
+// Where a Workflow runs: in a new Tab, opened as New Tab opens one, or in the Current Tab.
+export type WorkflowTab = (typeof workflowTabs)[number]
+
 // The macOS system sounds, by their names in /System/Library/Sounds.
 export const activitySounds = [
   'Basso',
@@ -187,6 +192,9 @@ export interface Settings {
     blurRadius: number;
   };
   menuBarIcon: MenuBarIcon;
+  workflow: {
+    tab: WorkflowTab;
+  };
   // Each action's shortcut; null for an unbound action.
   keyBindings: Record<BoundAction, Shortcut | null>;
 }
@@ -238,6 +246,9 @@ export const defaultSettings: Settings = {
     blurRadius: 15,
   },
   menuBarIcon: 'monochrome',
+  workflow: {
+    tab: 'new',
+  },
   keyBindings: Object.fromEntries(
     Object.entries(defaultKeyBindings).map(([action, shortcut]) => [action, shortcut && parseShortcut(shortcut)!])
   ) as Settings['keyBindings'],
@@ -337,6 +348,9 @@ const settingParsers = (themeNames: readonly string[]): SettingParsers<Settings>
     blurRadius: wholeNumberFrom(minimumBlurRadius, maximumBlurRadius),
   }),
   menuBarIcon: oneOf(menuBarIcons),
+  workflow: groupOf(defaultSettings.workflow, {
+    tab: oneOf(workflowTabs),
+  }),
   keyBindings: parseKeyBindings,
 })
 
@@ -605,6 +619,19 @@ export const configSchema = {
         "The Menu Bar Icon: monochrome follows the menu bar's colour, light or dark; colour keeps the icon's own colours. The Command Palette's Change Menu Bar Icon sets it too.",
       enum: menuBarIcons,
       default: defaultSettings.menuBarIcon,
+    },
+    workflow: {
+      description: 'Where the Workflows in the workflows folder next to this file run.',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        tab: {
+          description:
+            'Where a Workflow started from the Command Palette runs: new opens a new Tab, as New Tab does, following tab.startDirectory; current runs it in the Current Tab, asking first when the Current Pane runs a program.',
+          enum: workflowTabs,
+          default: defaultSettings.workflow.tab,
+        },
+      },
     },
     keyBindings: {
       description:

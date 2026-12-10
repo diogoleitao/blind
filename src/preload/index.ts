@@ -69,6 +69,13 @@ const api: BlindApi = {
     ipcRenderer.on(channels.pickBuild, () => listener())
   },
   searchBuild: (query) => ipcRenderer.invoke(channels.searchBuild, query),
+  onPickWorkflow: (listener) => {
+    ipcRenderer.on(channels.pickWorkflow, () => listener())
+  },
+  searchWorkflows: (query) => ipcRenderer.invoke(channels.searchWorkflows, query),
+  onShowBanner: (listener) => {
+    ipcRenderer.on(channels.showBanner, (_event, text) => listener(text))
+  },
   onShowThemeImport: (listener) => {
     ipcRenderer.on(channels.showThemeImport, (_event, themeImport) => listener(themeImport))
   },

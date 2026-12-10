@@ -235,6 +235,17 @@ The Menu Bar Icon: monochrome follows the menu bar's colour, light or dark; colo
 - Values: `monochrome`, `colour`
 - Default: `monochrome`
 
+## `workflow`
+
+Where the Workflows in the workflows folder next to this file run.
+
+### `workflow.tab`
+
+Where a Workflow started from the Command Palette runs: new opens a new Tab, as New Tab does, following tab.startDirectory; current runs it in the Current Tab, asking first when the Current Pane runs a program.
+
+- Values: `new`, `current`
+- Default: `new`
+
 ## `keyBindings`
 
 Each action's shortcut, listed with its default in [Key bindings](key-bindings.md).

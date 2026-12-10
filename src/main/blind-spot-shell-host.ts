@@ -23,7 +23,6 @@ export interface BlindSpotShellHost extends ShellHost {
   setScrollbackLines(lines: number): void;
   // What Blind Spot does with the Shells should the app go without ending them.
   setOnQuit(onQuit: ShellOnQuit): void;
-  write(paneId: PaneId, data: string): void;
   resize(paneId: PaneId, size: TerminalSize): void;
   // A title the Pane's terminal read from its output, passed on once the running program has been read after it.
   reportTitle(paneId: PaneId, title: string): void;
@@ -111,7 +110,9 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   function received (message: BlindSpotMessage) {
     if (message.type === 'data') {
       const window = panes.get(message.paneId)
-      if (window?.state === 'attached') window.onData(message.data)
+      if (window?.state !== 'attached') return
+      window.onData(message.data)
+      emit({ type: 'output', paneId: message.paneId })
     }
     if (message.type === 'attached') {
       attaching.get(message.paneId)?.()
