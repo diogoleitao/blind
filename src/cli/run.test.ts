@@ -2,7 +2,8 @@ import { basename } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readJsonc } from '../core/jsonc'
 import type { Theme, ThemeFile } from '../core/themes'
-import { createFakeDependencies, fakeConfigPath, fakeThemesFolder } from './fakes'
+import type { WorkflowFile } from '../core/workflows'
+import { createFakeDependencies, fakeConfigPath, fakeThemesFolder, fakeWorkflowsFolder } from './fakes'
 import { runCli } from './run'
 
 const repoRoot = '/repos/blind'
@@ -220,10 +221,15 @@ describe('the usage line', () => {
     ['for an unknown themes subcommand', ['themes', 'frobnicate']],
     ['for themes import without a file', ['themes', 'import']],
     ['for themes import with two files', ['themes', 'import', 'Dracula.conf', 'Nord.conf']],
+    ['for workflows alone', ['workflows']],
+    ['for an unknown workflows subcommand', ['workflows', 'frobnicate']],
+    ['for workflows import without a file', ['workflows', 'import']],
+    ['for workflows import with two files', ['workflows', 'import', 'review.jsonc', 'deploy.jsonc']],
   ])('is printed %s, running nothing', async (_, argv) => {
     const { code, events, stderr } = await cli(argv)
     expect(stderr).toBe(
-      'usage: blind settings [open] | blind themes import <file> | blind dev | blind install | blind link\n'
+      'usage: blind settings [open] | blind themes import <file> | blind workflows import <file> | blind dev | ' +
+        'blind install | blind link\n'
     )
     expect(code).toBe(2)
     expect(events).toEqual([])
@@ -333,6 +339,108 @@ describe('blind themes import', () => {
   it('exits 1 when the Theme file can\'t be written, which the Theme files report, writing no schema', async () => {
     const { code, written, stdout, stderr } = await importing(['themes', 'import', 'Dracula.conf'], {
       sources: { 'Dracula.conf': draculaKitty },
+      writable: false,
+    })
+    expect(stderr).toBe('')
+    expect(stdout).toBe('')
+    expect(written).toEqual([])
+    expect(code).toBe(1)
+  })
+})
+
+describe('blind workflows import', () => {
+  const prReview = [
+    '{',
+    '  // Starts a PR review in a new Tab.',
+    '  "name": "PR review",',
+    '  "steps": [',
+    '    { "type": "claude -n review-pr-{id} \\"/review pr {id} {extra?}\\"" },',
+    '    { "action": "renameTab" }',
+    '  ]',
+    '}',
+    '',
+  ].join('\n')
+
+  // Runs the CLI with `sources` as the files there are to Import, by path, and `workflowFiles` in the workflows folder,
+  // which takes every write unless `writable` is false. Writes are recorded in order.
+  async function importing (argv: string[], { sources = {}, workflowFiles = [], writable = true }: {
+    sources?: Record<string, string>;
+    workflowFiles?: WorkflowFile[];
+    writable?: boolean;
+  } = {}) {
+    const written: unknown[] = []
+    let stdout = ''
+    let stderr = ''
+    const code = await runCli(argv, createFakeDependencies({
+      workflowFiles: {
+        directory: fakeWorkflowsFolder,
+        read: () => workflowFiles,
+        write: (fileName, text) => {
+          if (writable) written.push({ fileName, text })
+          return writable
+        },
+        writeSchema: () => { written.push('schema') },
+      },
+      readWorkflowSource: (path) => ({ fileName: basename(path), text: sources[path] }),
+      stdout: (text) => { stdout += text },
+      stderr: (text) => { stderr += text },
+    }))
+    return { code, written, stdout, stderr }
+  }
+
+  it('writes the file as written, named after its Workflow, to the workflows folder, then the schema, and says where', async () => {
+    const { code, written, stdout, stderr } = await importing(['workflows', 'import', 'shared/review.jsonc'], {
+      sources: { 'shared/review.jsonc': prReview },
+    })
+    expect(written).toEqual([{ fileName: 'pr_review.jsonc', text: prReview }, 'schema'])
+    expect(stdout).toBe(`Imported PR review to ${fakeWorkflowsFolder}/pr_review.jsonc.\n`)
+    expect(stderr).toBe('')
+    expect(code).toBe(0)
+  })
+
+  it.each([
+    [
+      'a file that can\'t be read',
+      {},
+      "Couldn't import review.jsonc. It couldn't be read, or is larger than 1 MB.\n",
+    ],
+    [
+      'a file that isn\'t a valid Workflow file',
+      { sources: { 'review.jsonc': '{ "name": "PR review" }' } },
+      'Couldn\'t import review.jsonc. It has no "steps", or none in them.\n',
+    ],
+    [
+      'a name with no letter or digit to name its file after',
+      { sources: { 'review.jsonc': prReview.replace('"PR review"', '"!!!"') } },
+      "Couldn't import review.jsonc. !!! has no letter or digit to name its file after.\n",
+    ],
+    [
+      'a name another Workflow has, ignoring case',
+      {
+        sources: { 'review.jsonc': prReview },
+        workflowFiles: [{ fileName: 'reviews.jsonc', text: prReview.replace('"PR review"', '"pr REVIEW"') }],
+      },
+      "Couldn't import review.jsonc. A Workflow named PR review exists already.\n",
+    ],
+    [
+      'a file name the workflows folder has, ignoring case',
+      {
+        sources: { 'review.jsonc': prReview },
+        workflowFiles: [{ fileName: 'PR_Review.jsonc', text: prReview.replace('"PR review"', '"Code review"') }],
+      },
+      "Couldn't import review.jsonc. The workflows folder already has PR_Review.jsonc.\n",
+    ],
+  ])('refuses %s, saying why, exiting 1 and writing nothing', async (_, options, message) => {
+    const { code, written, stdout, stderr } = await importing(['workflows', 'import', 'review.jsonc'], options)
+    expect(stderr).toBe(message)
+    expect(stdout).toBe('')
+    expect(written).toEqual([])
+    expect(code).toBe(1)
+  })
+
+  it('exits 1 when the Workflow file can\'t be written, which the Workflow files report, writing no schema', async () => {
+    const { code, written, stdout, stderr } = await importing(['workflows', 'import', 'review.jsonc'], {
+      sources: { 'review.jsonc': prReview },
       writable: false,
     })
     expect(stderr).toBe('')

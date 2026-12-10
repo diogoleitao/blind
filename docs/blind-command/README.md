@@ -18,6 +18,7 @@ Once `blind` is on your `PATH`, [`blind link`](link.md) links it again from any 
 
 - [`blind settings`](settings.md): list every setting and change it in the terminal; `blind settings open` opens the config file in your editor.
 - [`blind themes import`](themes-import.md): make a Theme file from another terminal's theme.
+- [`blind workflows import`](workflows-import.md): save a Workflow file someone else wrote into the workflows folder.
 - [`blind install`](install.md): build the last commit, install it in `/Applications` and restart a running Blind into it; `--force` restarts it without asking.
 - [`blind link`](link.md): rebuild the `blind` command and link it again.
 - [`blind dev`](dev.md): run blind from the repo, as `npm run dev` does, from any directory.

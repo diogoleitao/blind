@@ -24,6 +24,8 @@ The Import Workflow action saves a Workflow file someone else wrote into the wor
 
   Enter then picks another file. Import Workflow never writes over a file.
 
+From the terminal: [`blind workflows import <file>`](../blind-command/workflows-import.md) imports a Workflow the same way, without showing it first.
+
 ## Starting one
 
 - The Run Workflow action lists your Workflows by name. Type to search, and Enter starts the highlighted one. Run Workflow is listed only while you have at least one valid Workflow, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).

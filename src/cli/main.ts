@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { loadThemes } from '../core/themes'
 import { createConfigFile } from '../main/config-file'
 import { createThemeFiles, readThemeSource } from '../main/theme-files'
+import { createWorkflowFiles } from '../main/workflow-files'
 import { installedApp, runCli } from './run'
 import { createTerminal } from './terminal'
 
@@ -16,9 +17,11 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // Always the installed app's, never the dev app's.
 const configDirectory = join(homedir(), '.config', 'blind')
 // A failure shows its error's message, e.g. `EACCES: permission denied, open '...'`, rather than its stack.
-const themeFiles = createThemeFiles(join(configDirectory, 'themes'), (message, error) => {
+function reportError (message: string, error: unknown) {
   process.stderr.write(`${message} ${error instanceof Error ? error.message : String(error)}\n`)
-})
+}
+const themeFiles = createThemeFiles(join(configDirectory, 'themes'), reportError)
+const workflowFiles = createWorkflowFiles(join(configDirectory, 'workflows'), reportError)
 
 process.exitCode = await runCli(process.argv.slice(2), {
   repoRoot,
@@ -27,6 +30,9 @@ process.exitCode = await runCli(process.argv.slice(2), {
   themeNames: () => loadThemes(themeFiles.read()).themes.map((theme) => theme.name),
   themeFiles,
   readThemeSource,
+  workflowFiles,
+  // Read as Import Workflow reads a picked file: up to 1 MB, as a Theme's source.
+  readWorkflowSource: readThemeSource,
   terminal: createTerminal(),
   run,
   uncommittedChanges,

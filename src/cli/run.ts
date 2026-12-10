@@ -1,9 +1,12 @@
 import { join } from 'node:path'
 import { importTheme, themeImportRefusalMessage, themeImportTargetFor, type ThemeSource } from '../core/theme-import'
 import { loadThemes, type ThemeFile } from '../core/themes'
+import { importWorkflow, workflowImportRefusalMessage, type WorkflowFile, type WorkflowSource } from '../core/workflows'
 import { editSettings, type SettingsEditorDependencies } from './settings-editor'
 
-const usage = 'usage: blind settings [open] | blind themes import <file> | blind dev | blind install | blind link\n'
+const usage =
+  'usage: blind settings [open] | blind themes import <file> | blind workflows import <file> | blind dev | ' +
+  'blind install | blind link\n'
 
 export interface CliDependencies extends SettingsEditorDependencies {
   // The repo the CLI was built from.
@@ -23,17 +26,25 @@ export interface CliDependencies extends SettingsEditorDependencies {
   relaunchAfterExit(pid: number): void;
   // Asks the process to stop, which Blind does by saving and quitting without asking.
   terminate(pid: number): void;
-  // The Theme files in the installed app's themes folder. A failure is reported to stderr with its error.
-  themeFiles: {
-    directory: string;
-    read(): ThemeFile[];
-    // Writes a new Theme file, making the folder if need be, never over one already there; answers whether it did.
-    write(fileName: string, text: string): boolean;
-    // Writes the Theme schema next to the Theme files.
-    writeSchema(): void;
-  };
+  // The Theme files in the installed app's themes folder.
+  themeFiles: ImportFolder<ThemeFile>;
   // The file at `path`, relative to the current directory, to Import a Theme from.
   readThemeSource(path: string): ThemeSource;
+  // The Workflow files in the installed app's workflows folder.
+  workflowFiles: ImportFolder<WorkflowFile>;
+  // The file at `path`, relative to the current directory, to Import a Workflow from.
+  readWorkflowSource(path: string): WorkflowSource;
+}
+
+// A folder of `*.jsonc` files, with their schema, that an Import saves into. A failure is reported to stderr with its
+// error.
+export interface ImportFolder<File> {
+  directory: string;
+  read(): File[];
+  // Writes a new file, making the folder if need be, never over one already there; answers whether it did.
+  write(fileName: string, text: string): boolean;
+  // Writes the schema next to the files.
+  writeSchema(): void;
 }
 
 // Runs the command `argv` names, resolving to the exit code: 2, after the usage line, for a missing or unknown one.
@@ -43,6 +54,7 @@ export async function runCli (argv: string[], deps: CliDependencies): Promise<nu
   if (command === 'settings' && subcommand === undefined) return editSettings(deps)
   if (command === 'settings' && subcommand === 'open') return openSettings(deps)
   if (command === 'themes' && subcommand === 'import' && argv.length === 3) return importThemeFile(deps, argv[2])
+  if (command === 'workflows' && subcommand === 'import' && argv.length === 3) return importWorkflowFile(deps, argv[2])
   const force = subcommand === '--force'
   if (command === 'install' && (subcommand === undefined || force)) return install(deps, { force })
   if (command === 'link' && subcommand === undefined) return link(deps)
@@ -112,19 +124,43 @@ async function install (deps: CliDependencies, { force }: { force: boolean }) {
 }
 
 // Imports a Theme into the themes folder, checked against the Themes and files there, as the Command Palette's Import
-// Theme does, though without showing the Theme before saving it. A file that couldn't be written, already reported, gets
-// no schema.
-function importThemeFile ({ themeFiles, readThemeSource, stdout, stderr }: CliDependencies, path: string) {
+// Theme does, though without showing the Theme before saving it.
+function importThemeFile (deps: CliDependencies, path: string) {
+  const { themeFiles, readThemeSource } = deps
   const files = themeFiles.read()
   const themeImport = importTheme(readThemeSource(path), themeImportTargetFor(files, loadThemes(files)))
   if (themeImport.type === 'refused') {
-    const { title, detail } = themeImportRefusalMessage(themeImport)
-    stderr(`${title}. ${detail}\n`)
+    return saveImport(themeFiles, { refusal: themeImportRefusalMessage(themeImport) }, deps)
+  }
+  return saveImport(themeFiles, themeImport, deps)
+}
+
+// Imports a Workflow into the workflows folder, checked against the files there, as the Command Palette's Import
+// Workflow does, though without showing the Workflow before saving it.
+function importWorkflowFile (deps: CliDependencies, path: string) {
+  const { workflowFiles, readWorkflowSource } = deps
+  const workflowImport = importWorkflow(readWorkflowSource(path), workflowFiles.read())
+  if (workflowImport.type === 'refused') {
+    return saveImport(workflowFiles, { refusal: workflowImportRefusalMessage(workflowImport) }, deps)
+  }
+  const { workflow, fileName, text } = workflowImport
+  return saveImport(workflowFiles, { name: workflow.name, fileName, text }, deps)
+}
+
+// What an Import makes, as the command saves it: the file, named after what it holds, or what to tell the user of its
+// refusal.
+type MadeImport = { name: string; fileName: string; text: string } | { refusal: { title: string; detail: string } }
+
+// Saves the file an Import makes into its folder, then the schema, and says where, exiting 0; or says why the Import
+// was refused, exiting 1. A file that couldn't be written, already reported, gets no schema, and exits 1.
+function saveImport<File> (folder: ImportFolder<File>, made: MadeImport, { stdout, stderr }: CliDependencies) {
+  if ('refusal' in made) {
+    stderr(`${made.refusal.title}. ${made.refusal.detail}\n`)
     return 1
   }
-  if (!themeFiles.write(themeImport.fileName, themeImport.text)) return 1
-  themeFiles.writeSchema()
-  stdout(`Imported ${themeImport.name} to ${join(themeFiles.directory, themeImport.fileName)}.\n`)
+  if (!folder.write(made.fileName, made.text)) return 1
+  folder.writeSchema()
+  stdout(`Imported ${made.name} to ${join(folder.directory, made.fileName)}.\n`)
   return 0
 }
 

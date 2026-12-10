@@ -54,7 +54,7 @@ The app icon is made from `build/icon.iconset`. The app registers itself as a lo
 
 ### The `blind` command
 
-[The `blind` command](docs/blind-command/README.md): put it on your `PATH` with `npm link` from the repo, then change settings, import Themes, install, relink and run blind from the terminal.
+[The `blind` command](docs/blind-command/README.md): put it on your `PATH` with `npm link` from the repo, then change settings, import Themes and Workflows, install, relink and run blind from the terminal.
 
 ## Develop
 

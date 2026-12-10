@@ -7,6 +7,8 @@ export const fakeConfigPath = '/home/.config/blind/config.jsonc'
 
 export const fakeThemesFolder = '/home/.config/blind/themes'
 
+export const fakeWorkflowsFolder = '/home/.config/blind/workflows'
+
 // Dependencies that do as little as they can, for a test to override what it looks at.
 export function createFakeDependencies (overrides: Partial<CliDependencies> = {}): CliDependencies {
   return {
@@ -26,6 +28,13 @@ export function createFakeDependencies (overrides: Partial<CliDependencies> = {}
       writeSchema: () => {},
     },
     readThemeSource: (path) => ({ fileName: basename(path), text: undefined }),
+    workflowFiles: {
+      directory: fakeWorkflowsFolder,
+      read: () => [],
+      write: () => true,
+      writeSchema: () => {},
+    },
+    readWorkflowSource: (path) => ({ fileName: basename(path), text: undefined }),
     terminal: createFakeTerminal([]),
     run: async () => 0,
     uncommittedChanges: async () => [],
