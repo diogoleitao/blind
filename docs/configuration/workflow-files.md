@@ -4,7 +4,7 @@ Every [Workflow](../features/workflows.md) is a Workflow file in the workflows f
 
 ## Writing a Workflow file
 
-A Workflow file is a `.jsonc` file in the workflows folder: JSON with comments allowed. [New Workflow](../features/workflows.md#creating-one) creates one from a commented example for you to edit. It needs a `name`, which no other Workflow has, ignoring case, and a list of `steps` with at least one Step. Run Workflow lists it by that name; the file's own name doesn't matter.
+A Workflow file is a `.jsonc` file in the workflows folder: JSON with comments allowed. [New Workflow](../features/workflows.md#creating-one) creates one from a commented example for you to edit, and [Import Workflow](../features/workflows.md#importing-one) saves one someone else wrote. It needs a `name`, which no other Workflow has, ignoring case, and a list of `steps` with at least one Step. Run Workflow lists it by that name; the file's own name doesn't matter.
 
 ```jsonc
 {
@@ -51,7 +51,7 @@ A file that isn't JSON with comments, has no `name` or no Steps, has a Step blin
 | `focusPaneDown` | Focus Pane Below | no |
 | `clearScrollback` | Clear Scrollback | no |
 
-No other action can be a Step: not those that open a list or a file picker, such as Change Theme, those that move to, open, close or delete another Session or Tab, such as New Tab, the Quit actions, those about the app rather than the Tab, such as Open Settings, nor Run Workflow or New Workflow.
+No other action can be a Step: not those that open a list or a file picker, such as Change Theme, those that move to, open, close or delete another Session or Tab, such as New Tab, the Quit actions, those about the app rather than the Tab, such as Open Settings, nor Run Workflow, New Workflow or Import Workflow.
 
 Rename Session and Rename Tab take an optional `text`, which can hold placeholders like a Type Step's: `{ "action": "renameTab", "text": "review {id}" }` titles the Tab `review 123` for `id` 123. Without `text`, they take their suggestion without asking; see [Action Steps](../features/workflows.md#action-steps) for what each suggests and when Rename Tab waits.
 

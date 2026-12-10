@@ -4525,6 +4525,7 @@ describe('the Command Palette', () => {
       'action Find in Pane',
       'action Clear Scrollback',
       'action New Workflow',
+      'action Import Workflow',
       'action Change Theme',
       'action Import Theme',
       'action Change Menu Bar Icon',
@@ -6191,6 +6192,108 @@ describe('Workflows', () => {
       expect(effects).toEqual([
         { type: 'workflowNotCreated', sessionId, name: 'PR review', reason: 'fileExists', fileName: 'pr_review.jsonc' },
       ])
+    })
+  })
+
+  describe('Import Workflow', () => {
+    it("is offered with no Workflow file at all, and asks for a file over the Current Session's window", () => {
+      const { core, effects } = startCore()
+      const sessionId = core.state().currentSessionId
+
+      chooseAction(core, 'Import Workflow')
+
+      expect(effects).toEqual([{ type: 'pickWorkflowImport', sessionId }])
+    })
+
+    const prReview = JSON.stringify({
+      name: 'PR review',
+      steps: [{ type: 'claude -n review-pr-{id} "/review pr {id} {extra?}"' }, { action: 'renameTab' }],
+    })
+
+    it("shows the picked file's Workflow in the Session's window: its name, and its Steps numbered, placeholders as written", () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+
+      core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
+
+      expect(effects).toEqual([
+        {
+          type: 'showWorkflowImport',
+          sessionId,
+          workflowImport: {
+            type: 'ready',
+            name: 'PR review',
+            fileName: 'pr_review.jsonc',
+            steps: [
+              { number: 1, kind: 'Type', text: 'claude -n review-pr-{id} "/review pr {id} {extra?}"' },
+              { number: 2, kind: 'Action', text: 'Rename Tab' },
+            ],
+          },
+        },
+      ])
+    })
+
+    it("shows an Action Step's text after its action's label", () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+      const text = JSON.stringify({ name: 'Label', steps: [{ action: 'renameTab', text: 'review {id}' }] })
+
+      core.workflowImportPicked(sessionId, { fileName: 'label.jsonc', text })
+
+      expect(effects).toEqual([
+        {
+          type: 'showWorkflowImport',
+          sessionId,
+          workflowImport: expect.objectContaining({ steps: [{ number: 1, kind: 'Action', text: 'Rename Tab › review {id}' }] }),
+        },
+      ])
+    })
+
+    it('refuses a Workflow whose name another has, ignoring case, saying why', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined, {
+        fileName: 'reviews.jsonc',
+        text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }),
+      })
+
+      core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
+
+      expect(effects).toEqual([
+        {
+          type: 'showWorkflowImport',
+          sessionId,
+          workflowImport: { type: 'refused', sourceFileName: 'review.jsonc', name: 'PR review', reason: 'nameTaken' },
+        },
+      ])
+    })
+
+    it('saving writes the Workflow file as picked, named after its Workflow', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+      core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
+      effects.length = 0
+
+      core.workflowImportSaved()
+
+      expect(effects).toEqual([{ type: 'writeWorkflowFile', sessionId, fileName: 'pr_review.jsonc', text: prReview }])
+    })
+
+    it('dismissing the Command Palette cancels the Import, so nothing is saved', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+      core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
+      effects.length = 0
+
+      core.paletteDismissed()
+      core.workflowImportSaved()
+
+      expect(effects).toEqual([])
+    })
+
+    it('saves nothing for a refused Import, nor for the one before it', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+      core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
+      core.workflowImportPicked(sessionId, { fileName: 'notes.txt', text: 'Buy milk.' })
+      effects.length = 0
+
+      core.workflowImportSaved()
+
+      expect(effects).toEqual([])
     })
   })
 })

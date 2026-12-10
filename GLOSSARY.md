@@ -127,7 +127,7 @@ A Theme the user keeps in the themes folder, written by hand or made by Import. 
 _Avoid_: Custom theme, user theme
 
 **Import**:
-Making a Theme file from a file in which another terminal, such as iTerm2 or Ghostty, keeps its colours. The new Theme's chrome colours come from its terminal colours, and it is named after the file it came from.
+Making a Theme file or a Workflow file from a file the user picks. A Theme comes from a file in which another terminal, such as iTerm2 or Ghostty, keeps its colours: its chrome colours come from its terminal colours, and it is named after the file it came from. A Workflow comes from a Workflow file someone else wrote, saved as written and named after its Workflow in snake_case.
 _Avoid_: Upload, convert
 
 **Bezel**:

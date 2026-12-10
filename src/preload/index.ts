@@ -80,6 +80,10 @@ const api: BlindApi = {
     ipcRenderer.on(channels.showThemeImport, (_event, themeImport) => listener(themeImport))
   },
   saveThemeImport: () => ipcRenderer.send(channels.saveThemeImport),
+  onShowWorkflowImport: (listener) => {
+    ipcRenderer.on(channels.showWorkflowImport, (_event, workflowImport) => listener(workflowImport))
+  },
+  saveWorkflowImport: () => ipcRenderer.send(channels.saveWorkflowImport),
   onFindInPane: (listener) => {
     ipcRenderer.on(channels.findInPane, (_event, paneId) => listener(paneId))
   },

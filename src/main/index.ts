@@ -21,6 +21,7 @@ import { type ActivitySound, type MenuBarIcon, minimumBlurRadius } from '../core
 import { createCore, type Effect, type PaletteResult } from '../core/core'
 import { defaultPalettePosition } from '../core/palette-position'
 import type { PaneId, SessionId } from '../core/state'
+import type { ThemeSource } from '../core/theme-import'
 import { build } from '../shared/build'
 import { channels, type PalettePrompt, type SessionView, type TerminalSize, type WindowSettings } from '../shared/ipc'
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
@@ -284,7 +285,9 @@ app.whenReady().then(async () => {
       windows.get(effect.sessionId)?.webContents.send(channels.pickActivitySound, core.settings().activity.sound)
     }
     if (effect.type === 'pickBuild') windows.get(effect.sessionId)?.webContents.send(channels.pickBuild)
-    if (effect.type === 'pickThemeImport') pickThemeImport(effect.sessionId)
+    if (effect.type === 'pickThemeImport') {
+      pickFileToImport(effect.sessionId, 'Import Theme', (source) => core.themeImportPicked(effect.sessionId, source))
+    }
     if (effect.type === 'showThemeImport') {
       windows.get(effect.sessionId)?.webContents.send(channels.showThemeImport, effect.themeImport)
     }
@@ -330,6 +333,15 @@ app.whenReady().then(async () => {
     if (effect.type === 'workflowNotCreated') {
       windows.get(effect.sessionId)?.webContents.send(channels.showBanner, workflowNotCreatedText(effect))
     }
+    if (effect.type === 'pickWorkflowImport') {
+      pickFileToImport(effect.sessionId, 'Import Workflow', (source) =>
+        core.workflowImportPicked(effect.sessionId, source)
+      )
+    }
+    if (effect.type === 'showWorkflowImport') {
+      windows.get(effect.sessionId)?.webContents.send(channels.showWorkflowImport, effect.workflowImport)
+    }
+    if (effect.type === 'writeWorkflowFile') writeWorkflowFile(effect)
   })
 
   // The schema is written too, in case the folder went since launch, so the new file's `$schema` finds it. A file that
@@ -367,17 +379,27 @@ app.whenReady().then(async () => {
   }
 
   // Attached to the Session's window, so the file picker shows above the floating panel. Any file can be picked, since
-  // Ghostty's theme files have no extension; one that isn't a theme is refused once read.
-  async function pickThemeImport (sessionId: SessionId) {
+  // Ghostty's theme files have no extension; one that isn't a theme, or a Workflow file, is refused once read, as a
+  // Theme's source is read: up to 1 MB. Cancelling does nothing.
+  async function pickFileToImport (sessionId: SessionId, title: string, picked: (source: ThemeSource) => void) {
     const window = windows.get(sessionId)
     if (!window) return
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
-      title: 'Import Theme',
+      title,
       buttonLabel: 'Import',
       properties: ['openFile'],
     })
     if (canceled || filePaths.length === 0 || window.isDestroyed()) return
-    core.themeImportPicked(sessionId, readThemeSource(filePaths[0]))
+    picked(readThemeSource(filePaths[0]))
+  }
+
+  // The schema is written too, as for a new Workflow file, so a file naming `./workflow.schema.json` finds it.
+  function writeWorkflowFile ({ sessionId, fileName, text }: Extract<Effect, { type: 'writeWorkflowFile' }>) {
+    if (!workflowFiles.write(fileName, text)) {
+      windows.get(sessionId)?.webContents.send(channels.showBanner, `Couldn't save ${fileName}`)
+      return
+    }
+    workflowFiles.writeSchema()
   }
 
   function openSettings () {
@@ -679,6 +701,7 @@ app.whenReady().then(async () => {
   ipcMain.on(channels.previewActivitySound, (_event, sound: ActivitySound) => core.previewActivitySound(sound))
   ipcMain.handle(channels.searchBuild, (_event, query: string) => core.buildResults(query))
   ipcMain.on(channels.saveThemeImport, () => core.themeImportSaved())
+  ipcMain.on(channels.saveWorkflowImport, () => core.workflowImportSaved())
   ipcMain.handle(channels.searchPalette, (_event, query: string) => core.paletteResults(query))
   ipcMain.on(channels.choosePaletteResult, (_event, result: PaletteResult) => core.choosePaletteResult(result))
   ipcMain.on(channels.dismissPalette, () => core.paletteDismissed())

@@ -59,6 +59,7 @@ export const defaultKeyBindings: Record<BoundAction, string | null> = {
   clearScrollback: 'Cmd+Shift+K',
   runWorkflow: null,
   newWorkflow: null,
+  importWorkflow: null,
   copy: 'Cmd+C',
   paste: 'Cmd+V',
   focusTab1: 'Cmd+1',

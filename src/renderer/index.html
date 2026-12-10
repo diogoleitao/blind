@@ -331,8 +331,8 @@
         margin-right: 5px;
         color: var(--palette-muted-text);
       }
-      /* An Import's Theme file, to be saved, or why the Import was refused, under the input, its text where the input's
-         starts. */
+      /* An Import's Theme file or Workflow, to be saved, or why the Import was refused, under the input, its text where
+         the input's starts. */
       #palette-import {
         display: grid;
         gap: 10px;
@@ -383,6 +383,29 @@
         height: 12px;
         border: 1px solid var(--palette-border);
         border-radius: 3px;
+      }
+      /* A Workflow's Steps: each one's number and kind in columns, then its text or action, wrapping under itself. */
+      .import-steps {
+        display: grid;
+        grid-template-columns: auto auto 1fr;
+        gap: 4px 10px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .import-steps li {
+        display: contents;
+      }
+      .import-step-number,
+      .import-step-kind {
+        color: var(--palette-muted-text);
+      }
+      .import-step-number {
+        text-align: right;
+      }
+      .import-step-text {
+        font: 12px ui-monospace, monospace;
+        overflow-wrap: anywhere;
       }
       .import-detail,
       .import-keys {

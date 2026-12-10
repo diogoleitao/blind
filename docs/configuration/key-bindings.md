@@ -46,6 +46,7 @@ Each action's shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Opt
 | `clearScrollback` | Clear Scrollback | `Cmd+Shift+K` |
 | `runWorkflow` | Run Workflow | unbound |
 | `newWorkflow` | New Workflow | unbound |
+| `importWorkflow` | Import Workflow | unbound |
 | `copy` |  | `Cmd+C` |
 | `paste` |  | `Cmd+V` |
 | `focusTab1` |  | `Cmd+1` |

@@ -13,21 +13,16 @@ import { type ActivitySidebarRow, movedSelection, selectionAfter } from '../core
 import { isNotification, notificationOscs, programStatus, programStatusSupported } from '../core/attention'
 import { mixColours, withOpacity } from '../core/colours'
 import { defaultSettings } from '../core/config'
-import type { KindMarker, PaletteResult, QuitSession } from '../core/core'
+import type { KindMarker, PaletteResult, QuitSession, ShownWorkflowImport } from '../core/core'
 import type { KeyPress } from '../core/key-bindings'
 import type { PaneRect } from '../core/layout'
 import { findLinks } from '../core/links'
 import { defaultPalettePosition, palettePositionWithinWindow } from '../core/palette-position'
 import type { PaneId } from '../core/state'
 import { terminalInput } from '../core/terminal-keys'
-import {
-  ansiColourNames,
-  type ReadyThemeImport,
-  type RefusedThemeImport,
-  type ThemeImport,
-  themeImportRefusalMessage,
-} from '../core/theme-import'
+import { ansiColourNames, type ReadyThemeImport, type ThemeImport, themeImportRefusalMessage } from '../core/theme-import'
 import { type Colour, defaultTheme, type Theme } from '../core/themes'
+import { workflowImportRefusalMessage } from '../core/workflows'
 import type { BlindApi, PalettePrompt, SessionView, WindowSettings } from '../shared/ipc'
 import { programLabel, type QuitPrompt, quitPromptText, quitSessionSummary } from '../shared/quit-prompt'
 
@@ -555,8 +550,9 @@ let prompt: PalettePrompt | undefined
 // Set while the palette lists the Themes, the menu bar icons or the Activity sounds instead of searching, each selected
 // one previewed, or lists the Build.
 let picking: 'theme' | 'menuBarIcon' | 'activitySound' | 'build' | 'workflow' | undefined
-// Set while the palette shows the Theme file an Import makes, to be saved, or why the Import was refused.
-let themeImport: ThemeImport | undefined
+// Set while the palette shows the Theme file or the Workflow an Import makes, to be saved, or why the Import was
+// refused.
+let shownImport: { of: 'theme'; shown: ThemeImport } | { of: 'workflow'; shown: ShownWorkflowImport } | undefined
 // The choice the next results select, once: the one in effect when the palette started listing them.
 let choiceToSelect: string | undefined
 // The choice the picker last previewed, starting at the one in effect.
@@ -773,7 +769,7 @@ function openPalette () {
   closeActivitySidebar()
   prompt = undefined
   picking = undefined
-  leaveThemeImport()
+  leaveImport()
   paletteInput.placeholder = ''
   paletteInput.value = ''
   searchThenShowPalette()
@@ -783,7 +779,7 @@ function openPalette () {
 function openPrompt (asked: PalettePrompt) {
   prompt = asked
   picking = undefined
-  leaveThemeImport()
+  leaveImport()
   searchCount += 1
   paletteResults = []
   renderPalette()
@@ -806,7 +802,7 @@ const pickerPlaceholders = {
 function openPicker (kind: NonNullable<typeof picking>, inEffect?: string) {
   prompt = undefined
   picking = kind
-  leaveThemeImport()
+  leaveImport()
   choiceToSelect = inEffect
   previewedChoice = inEffect
   paletteInput.placeholder = pickerPlaceholders[kind]
@@ -815,8 +811,8 @@ function openPicker (kind: NonNullable<typeof picking>, inEffect?: string) {
 }
 
 // The input takes typing again, and the Import's panel goes.
-function leaveThemeImport () {
-  themeImport = undefined
+function leaveImport () {
+  shownImport = undefined
   paletteInput.readOnly = false
   paletteImport.hidden = true
   paletteImport.replaceChildren()
@@ -831,11 +827,11 @@ function colouredText (text: string, colour: string) {
 }
 
 // The keys that answer the Import's panel, each also clickable: `⏎ Save`, or `⏎ Pick another file`, and Escape.
-function themeImportKeys (enterLabel: string, escapeLabel: string) {
+function importKeys (enterLabel: string, escapeLabel: string) {
   const keys = document.createElement('div')
   keys.className = 'import-keys'
   for (const [key, label, answer] of [
-    ['⏎', enterLabel, () => answerThemeImport()],
+    ['⏎', enterLabel, () => answerImport()],
     ['esc', escapeLabel, dismissPalette],
   ] as const) {
     const button = document.createElement('span')
@@ -898,49 +894,94 @@ function themeImportPreview ({ theme, fileName }: ReadyThemeImport) {
     chip.append(swatch, label)
     chips.append(chip)
   }
-  const savedAs = document.createElement('div')
+  return [sample, swatches, chips, savedAs(fileName), importKeys('Save', 'Cancel')]
+}
+
+// The name of the file an Import will save.
+function savedAs (fileName: string) {
+  const line = document.createElement('div')
   const name = document.createElement('b')
   name.textContent = fileName
-  savedAs.append('Will be saved as ', name)
-  return [sample, swatches, chips, savedAs, themeImportKeys('Save', 'Cancel')]
+  line.append('Will be saved as ', name)
+  return line
+}
+
+// The Workflow's Steps, numbered from 1, each with its kind and its text or action, placeholders as written, then the
+// name of the file it will be saved as.
+function workflowImportPreview ({ steps, fileName }: Extract<ShownWorkflowImport, { type: 'ready' }>) {
+  const list = document.createElement('ol')
+  list.className = 'import-steps'
+  for (const { number, kind, text } of steps) {
+    const item = document.createElement('li')
+    const numberElement = document.createElement('span')
+    numberElement.className = 'import-step-number'
+    numberElement.textContent = String(number)
+    const kindElement = document.createElement('span')
+    kindElement.className = 'import-step-kind'
+    kindElement.textContent = kind
+    const textElement = document.createElement('span')
+    textElement.className = 'import-step-text'
+    textElement.textContent = text
+    item.append(numberElement, kindElement, textElement)
+    list.append(item)
+  }
+  return [list, savedAs(fileName), importKeys('Save', 'Cancel')]
 }
 
 // Why the Import was refused, and what to do about it.
-function themeImportRefusal (refused: RefusedThemeImport) {
-  const { title, detail } = themeImportRefusalMessage(refused)
+function importRefusal ({ title, detail }: { title: string; detail: string }) {
   const titleElement = document.createElement('div')
   titleElement.className = 'import-title'
   titleElement.textContent = title
   const detailElement = document.createElement('div')
   detailElement.className = 'import-detail'
   detailElement.textContent = detail
-  return [titleElement, detailElement, themeImportKeys('Pick another file', 'Close')]
+  return [titleElement, detailElement, importKeys('Pick another file', 'Close')]
 }
 
-// Shows the Theme file an Import makes under `Import Theme › name`, Enter saving it; or why the Import was refused,
-// Enter picking another file. Escape cancels either. A search still in flight is dropped.
-function openThemeImport (shown: ThemeImport) {
+// Shows what an Import makes under its label, e.g. `Import Theme › name`, Enter saving it; or why the Import was
+// refused, Enter picking another file. Escape cancels either. A search still in flight is dropped.
+function openImport (opened: NonNullable<typeof shownImport>, label: string, panel: (string | Node)[]) {
   prompt = undefined
   picking = undefined
-  themeImport = shown
+  shownImport = opened
   searchCount += 1
   paletteResults = []
   renderPalette()
   paletteInput.readOnly = true
   paletteInput.placeholder = ''
-  paletteInput.value = `Import Theme › ${shown.type === 'ready' ? shown.name : shown.sourceFileName}`
-  paletteImport.replaceChildren(...(shown.type === 'ready' ? themeImportPreview(shown) : themeImportRefusal(shown)))
+  paletteInput.value = label
+  paletteImport.replaceChildren(...panel)
   paletteImport.hidden = false
   showPalette()
 }
 
-// Enter on the Import's panel: saves the Theme file, or picks another file after a refusal.
-function answerThemeImport () {
-  const shown = themeImport
-  if (!shown) return
+// Shows the Theme file an Import makes under `Import Theme › name`, or why the Import was refused.
+function openThemeImport (shown: ThemeImport) {
+  const label = `Import Theme › ${shown.type === 'ready' ? shown.name : shown.sourceFileName}`
+  const panel = shown.type === 'ready' ? themeImportPreview(shown) : importRefusal(themeImportRefusalMessage(shown))
+  openImport({ of: 'theme', shown }, label, panel)
+}
+
+// Shows the Workflow an Import makes under `Import Workflow › name`, or why the Import was refused.
+function openWorkflowImport (shown: ShownWorkflowImport) {
+  const label = `Import Workflow › ${shown.type === 'ready' ? shown.name : shown.sourceFileName}`
+  const panel =
+    shown.type === 'ready' ? workflowImportPreview(shown) : importRefusal(workflowImportRefusalMessage(shown))
+  openImport({ of: 'workflow', shown }, label, panel)
+}
+
+// Enter on the Import's panel: saves the file, or picks another file after a refusal.
+function answerImport () {
+  const answered = shownImport
+  if (!answered) return
   closePalette()
-  if (shown.type === 'ready') blind.saveThemeImport()
-  else blind.choosePaletteResult({ type: 'action', action: 'importTheme', label: 'Import Theme' })
+  if (answered.shown.type === 'refused') {
+    const action = answered.of === 'theme' ? 'importTheme' : 'importWorkflow'
+    const label = answered.of === 'theme' ? 'Import Theme' : 'Import Workflow'
+    blind.choosePaletteResult({ type: 'action', action, label })
+  } else if (answered.of === 'theme') blind.saveThemeImport()
+  else blind.saveWorkflowImport()
 }
 
 // The focused Pane's terminal takes the keyboard back. A drag under way ends without moving the palette, and a search
@@ -951,7 +992,7 @@ function closePalette () {
   searchCount += 1
   prompt = undefined
   picking = undefined
-  leaveThemeImport()
+  leaveImport()
   paletteDrag = undefined
   if (focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
 }
@@ -999,8 +1040,8 @@ paletteInput.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') dismissPalette()
   else if (event.key === 'Enter' && prompt) answerPrompt(prompt)
   else if (prompt) return
-  else if (event.key === 'Enter' && themeImport) answerThemeImport()
-  else if (themeImport) return
+  else if (event.key === 'Enter' && shownImport) answerImport()
+  else if (shownImport) return
   else if (event.key === 'ArrowDown') moveSelection(1)
   else if (event.key === 'ArrowUp') moveSelection(-1)
   else if (event.key === 'Enter') latestSearch.then(() => chooseResult(selectedResult))
@@ -1262,6 +1303,7 @@ blind.onPickWorkflow(() => openPicker('workflow'))
 blind.onShowBanner((text) => showBanner(text))
 blind.onPalettePrompt(openPrompt)
 blind.onShowThemeImport(openThemeImport)
+blind.onShowWorkflowImport(openWorkflowImport)
 blind.onPalettePosition(movePaletteTo)
 blind.onPaneData(writeToTerminal)
 blind.onFlushScrollback(() => terminals.forEach((pane, paneId) => reportScrollback(paneId, pane)))

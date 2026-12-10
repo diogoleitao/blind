@@ -1,6 +1,6 @@
 # Workflows
 
-A Workflow is a named, fixed list of Steps for something you do regularly, such as starting a PR review: open a Tab, start `claude` on `/review pr <id>`, then name the Tab after Claude's session. You write each one as a [Workflow file](../configuration/workflow-files.md), starting from an example New Workflow creates, and start it from the [Command Palette](command-palette.md).
+A Workflow is a named, fixed list of Steps for something you do regularly, such as starting a PR review: open a Tab, start `claude` on `/review pr <id>`, then name the Tab after Claude's session. You write each one as a [Workflow file](../configuration/workflow-files.md), starting from an example New Workflow creates, or import one someone else wrote, and start it from the [Command Palette](command-palette.md).
 
 ## Creating one
 
@@ -10,6 +10,19 @@ The New Workflow action asks for the Workflow's name, then creates its Workflow 
 - The file holds the name as you typed it and a commented example: a Type Step and an Action Step using a placeholder. It's a valid Workflow as written, so it shows in Run Workflow straight away; edit the Steps into your own.
 - Enter with nothing typed, or only spaces, keeps asking, and Escape cancels.
 - A name with no letter or digit, such as `!!!`, a name another Workflow has, ignoring case, or a name whose file is already in the folder creates nothing, and a Banner says why. New Workflow never writes over a file.
+
+## Importing one
+
+The Import Workflow action saves a Workflow file someone else wrote into the workflows folder. Pick the file, and the Command Palette shows the Workflow's name and every Step, numbered from 1: its kind, Type or Action, and its text, or its action's name with any `text` after `›`. Placeholders show as written, such as `{id}` and `{extra?}`. Enter saves it, and Escape cancels, saving nothing. Cancelling the file picker does nothing. Import Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).
+
+- The file is saved as it is, comments included, named after its Workflow's name in snake_case as New Workflow names one: `PR review` goes in `pr_review.jsonc`. It shows in Run Workflow straight away.
+- Import refuses, saying why:
+  - a file it can't read, or one larger than 1 MB
+  - a file that isn't a valid [Workflow file](../configuration/workflow-files.md), naming what's wrong, such as `Step 1 runs newTab, which no Step can run.`
+  - a file whose Workflow's name another Workflow has, ignoring case, or has no letter or digit
+  - a file whose snake_case file name a file in the folder already has, ignoring case, naming that file
+
+  Enter then picks another file. Import Workflow never writes over a file.
 
 ## Starting one
 

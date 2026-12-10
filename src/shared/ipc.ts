@@ -1,7 +1,7 @@
 import type { ActivitySidebarRow } from '../core/activity-sidebar'
 import type { ProgramStatusReport } from '../core/attention'
 import type { ActivitySound, MenuBarIcon, Settings } from '../core/config'
-import type { Effect, PaletteResult } from '../core/core'
+import type { Effect, PaletteResult, ShownWorkflowImport } from '../core/core'
 import type { PaneRect } from '../core/layout'
 import type { PaneId, TabId } from '../core/state'
 import type { ThemeImport } from '../core/theme-import'
@@ -82,6 +82,8 @@ export const channels = {
   showBanner: 'banner:show',
   showThemeImport: 'themeImport:show',
   saveThemeImport: 'themeImport:save',
+  showWorkflowImport: 'workflowImport:show',
+  saveWorkflowImport: 'workflowImport:save',
   findInPane: 'pane:find',
   clearScrollback: 'pane:clear',
   copy: 'clipboard:copy',
@@ -165,6 +167,10 @@ export interface BlindApi {
   onShowThemeImport(listener: (themeImport: ThemeImport) => void): void;
   // Saves the Theme file the Command Palette showed.
   saveThemeImport(): void;
+  // Called when the Command Palette should show the Workflow an Import makes, to be saved, or why it was refused.
+  onShowWorkflowImport(listener: (workflowImport: ShownWorkflowImport) => void): void;
+  // Saves the Workflow file the Command Palette showed.
+  saveWorkflowImport(): void;
   // Called when the Pane's scrollback should be searched.
   onFindInPane(listener: (paneId: PaneId) => void): void;
   // Called when the Pane's scrollback should be cleared.

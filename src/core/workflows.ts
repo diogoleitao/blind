@@ -164,18 +164,100 @@ export type NewWorkflowRefusal =
 // The Workflow file New Workflow creates for a name, or why it creates none.
 export type NewWorkflowFile = { type: 'ready'; fileName: string; text: string } | ({ type: 'refused' } & NewWorkflowRefusal)
 
-// The new Workflow file for the name, checked against every file the workflows folder holds: refused when the name
-// makes no file name, when a file's Workflow has the name, ignoring case, even one skipped for sharing it, or when a
-// file has the file name, ignoring case as macOS file names do.
-export function newWorkflowFileFor (name: string, files: readonly WorkflowFile[]): NewWorkflowFile {
+// The file a Workflow by the name goes in, checked against every file the workflows folder holds: refused when the
+// name makes no file name, when a file's Workflow has the name, ignoring case, even one skipped for sharing it, or when
+// a file has the file name, ignoring case as macOS file names do.
+function fileNameFor (
+  name: string,
+  files: readonly WorkflowFile[]
+): { type: 'ready'; fileName: string } | ({ type: 'refused' } & NewWorkflowRefusal) {
   const fileName = workflowFileNameOf(name)
   if (!fileName) return { type: 'refused', reason: 'noFileName' }
   const names = files.flatMap(({ text }) => readWorkflow(text)?.name ?? [])
   if (names.some((taken) => isSameName(taken, name))) return { type: 'refused', reason: 'nameTaken' }
-  if (files.some((file) => file.fileName.toLowerCase() === fileName.toLowerCase())) {
-    return { type: 'refused', reason: 'fileExists', fileName }
+  if (fileIn(files, fileName)) return { type: 'refused', reason: 'fileExists', fileName }
+  return { type: 'ready', fileName }
+}
+
+// The file in the workflows folder by the name, ignoring case as macOS file names do.
+function fileIn (files: readonly WorkflowFile[], fileName: string) {
+  return files.find((file) => file.fileName.toLowerCase() === fileName.toLowerCase())
+}
+
+// The new Workflow file for the name, checked against every file the workflows folder holds, as `fileNameFor` checks.
+export function newWorkflowFileFor (name: string, files: readonly WorkflowFile[]): NewWorkflowFile {
+  const made = fileNameFor(name, files)
+  return made.type === 'refused' ? made : { ...made, text: newWorkflowText(name) }
+}
+
+// A file picked to Import a Workflow from: its name, and its text, or undefined when it couldn't be read.
+export interface WorkflowSource {
+  fileName: string;
+  text: string | undefined;
+}
+
+// A Workflow file ready to be saved: its Workflow, and the file's name and text, the picked file's text as written.
+export interface ReadyWorkflowImport {
+  type: 'ready';
+  workflow: Workflow;
+  fileName: string;
+  text: string;
+}
+
+// Why an Import is refused: the file couldn't be read; it isn't a valid Workflow file, by the rules of the workflows
+// folder, saying what's wrong; or its Workflow, by its name, can't go in the folder for the reasons New Workflow creates
+// none, a file already there named as it is.
+export type WorkflowImportRefusal =
+  | { reason: 'unreadable' }
+  | { reason: 'invalid'; problem: WorkflowProblem }
+  | ({ name: string } & NewWorkflowRefusal)
+
+// The Import refused, with the name of the file picked.
+export type RefusedWorkflowImport = { type: 'refused'; sourceFileName: string } & WorkflowImportRefusal
+
+export type WorkflowImport = ReadyWorkflowImport | RefusedWorkflowImport
+
+// The Workflow file the picked file makes, its text as written, named after its Workflow in snake_case and checked
+// against every file the workflows folder holds, as New Workflow checks a name.
+export function importWorkflow (source: WorkflowSource, files: readonly WorkflowFile[]): WorkflowImport {
+  const { fileName: sourceFileName, text } = source
+  if (text === undefined) return { type: 'refused', sourceFileName, reason: 'unreadable' }
+  const checked = checkWorkflow(text)
+  if ('problem' in checked) return { type: 'refused', sourceFileName, reason: 'invalid', problem: checked.problem }
+  const { workflow } = checked
+  const made = fileNameFor(workflow.name, files)
+  if (made.type === 'ready') return { type: 'ready', workflow, fileName: made.fileName, text }
+  const refused = { ...made, sourceFileName, name: workflow.name }
+  return refused.reason === 'fileExists' ? { ...refused, fileName: fileIn(files, refused.fileName)!.fileName } : refused
+}
+
+// What makes the file no valid Workflow file, in words.
+function problemText (problem: WorkflowProblem) {
+  const texts = {
+    notJsonc: () => "It isn't a JSON object, with comments allowed.",
+    unknownKey: ({ key }) => `It has ${JSON.stringify(key)}, which no Workflow file has.`,
+    noName: () => 'It has no "name".',
+    noSteps: () => 'It has no "steps", or none in them.',
+    badStep: ({ step }) => `Step ${step} is neither a Type Step nor an Action Step.`,
+    actionNotAStep: ({ step, action }) => `Step ${step} runs ${action}, which no Step can run.`,
+    placeholderBothWays: ({ placeholder }) => `It has {${placeholder}} both required and optional.`,
+  } satisfies { [Kind in WorkflowProblem['kind']]: (problem: Extract<WorkflowProblem, { kind: Kind }>) => string }
+  return (texts[problem.kind] as (problem: WorkflowProblem) => string)(problem)
+}
+
+// What to tell the user of a refused Import: which file, and why.
+export function workflowImportRefusalMessage (refused: RefusedWorkflowImport) {
+  const details = {
+    unreadable: () => "It couldn't be read, or is larger than 1 MB.",
+    invalid: ({ problem }) => problemText(problem),
+    noFileName: ({ name }) => `${name} has no letter or digit to name its file after.`,
+    nameTaken: ({ name }) => `A Workflow named ${name} exists already.`,
+    fileExists: ({ fileName }) => `The workflows folder already has ${fileName}.`,
+  } satisfies {
+    [Reason in WorkflowImportRefusal['reason']]: (refusal: Extract<WorkflowImportRefusal, { reason: Reason }>) => string
   }
-  return { type: 'ready', fileName, text: newWorkflowText(name) }
+  const detail = (details[refused.reason] as (refusal: WorkflowImportRefusal) => string)(refused)
+  return { title: `Couldn't import ${refused.sourceFileName}`, detail }
 }
 
 // The Workflows loaded, by name, and the names of the Workflow files skipped.
@@ -237,37 +319,65 @@ export function fillIn (text: string, values: Record<string, string>) {
     .join('')
 }
 
-// Whether a name is used both as a required and as an optional placeholder.
-function hasConflictingPlaceholders (workflow: Workflow) {
+// A name used both as a required and as an optional placeholder, if any.
+function placeholderUsedBothWays (workflow: Workflow) {
   const all = workflow.steps.flatMap((step) => partsOf(textOf(step))).filter((part) => 'name' in part)
-  return all.some((one) => all.some((other) => other.name === one.name && other.optional !== one.optional))
+  return all.find((one) => all.some((other) => other.name === one.name && other.optional !== one.optional))?.name
+}
+
+// What makes a file no valid Workflow file: it isn't a JSON object with comments allowed; it has a key no Workflow file
+// has; it has no name, or no Steps; a Step, numbered from 1, is neither a Type Step nor an Action Step, or runs an
+// action no Step can run; or a placeholder is both required and optional.
+export type WorkflowProblem =
+  | { kind: 'notJsonc' }
+  | { kind: 'unknownKey'; key: string }
+  | { kind: 'noName' }
+  | { kind: 'noSteps' }
+  | { kind: 'badStep'; step: number }
+  | { kind: 'actionNotAStep'; step: number; action: string }
+  | { kind: 'placeholderBothWays'; placeholder: string }
+
+// The file's Workflow, or what makes it no valid Workflow file.
+function checkWorkflow (text: string): { workflow: Workflow } | { problem: WorkflowProblem } {
+  const content = readJsonc(text)
+  if (!content) return { problem: { kind: 'notJsonc' } }
+  const { $schema: _schema, name, steps, ...unknown } = content
+  const [unknownKey] = Object.keys(unknown)
+  if (unknownKey !== undefined) return { problem: { kind: 'unknownKey', key: unknownKey } }
+  if (typeof name !== 'string' || name.trim() === '') return { problem: { kind: 'noName' } }
+  if (!Array.isArray(steps) || steps.length === 0) return { problem: { kind: 'noSteps' } }
+  const readSteps: Step[] = []
+  for (const [index, step] of steps.entries()) {
+    const read = readStep(step)
+    if (read === undefined) return { problem: { kind: 'badStep', step: index + 1 } }
+    if (typeof read === 'string') return { problem: { kind: 'actionNotAStep', step: index + 1, action: read } }
+    readSteps.push(read)
+  }
+  const workflow = { name, steps: readSteps }
+  const placeholder = placeholderUsedBothWays(workflow)
+  return placeholder === undefined ? { workflow } : { problem: { kind: 'placeholderBothWays', placeholder } }
 }
 
 // The file's Workflow, or undefined when the file isn't a valid Workflow file.
 function readWorkflow (text: string): Workflow | undefined {
-  const content = readJsonc(text)
-  if (!content) return undefined
-  const { $schema: _schema, name, steps, ...unknown } = content
-  if (Object.keys(unknown).length > 0) return undefined
-  if (typeof name !== 'string' || name.trim() === '') return undefined
-  if (!Array.isArray(steps) || steps.length === 0) return undefined
-  const readSteps = steps.map(readStep)
-  if (!readSteps.every((step) => step !== undefined)) return undefined
-  const workflow = { name, steps: readSteps }
-  return hasConflictingPlaceholders(workflow) ? undefined : workflow
+  const checked = checkWorkflow(text)
+  return 'workflow' in checked ? checked.workflow : undefined
 }
 
-// The Step, or undefined when it's no Type Step or Action Step.
-function readStep (step: unknown): Step | undefined {
+// The Step; the action, when it's an Action Step of an action no Step can run; or undefined when it's no Type Step or
+// Action Step.
+function readStep (step: unknown): Step | string | undefined {
   if (!isObject(step)) return undefined
   const { type, action, text, ...unknown } = step
   if (Object.keys(unknown).length > 0) return undefined
   if (typeof type === 'string') return action === undefined && text === undefined ? { type } : undefined
+  if (typeof action !== 'string') return undefined
   const textAction = textActionStepActions.find((candidate) => candidate === action)
   if (textAction && text === undefined) return { action: textAction }
   if (textAction) return typeof text === 'string' ? { action: textAction, text } : undefined
   const otherAction = otherActionStepActions.find((candidate) => candidate === action)
-  return otherAction && text === undefined ? { action: otherAction } : undefined
+  if (!otherAction) return action
+  return text === undefined ? { action: otherAction } : undefined
 }
 
 // Every valid Workflow file's Workflow, by name. A file that isn't a valid Workflow file is skipped, as is every file
