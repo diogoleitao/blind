@@ -28,6 +28,22 @@ describe('the workflows folder', () => {
     expect(createWorkflowFiles(join(directory, 'workflows')).read()).toEqual([])
   })
 
+  it('writes a new Workflow file into it, making the folder', () => {
+    const workflowFiles = createWorkflowFiles(join(directory, 'workflows'))
+
+    expect(workflowFiles.write('pr_review.jsonc', '{ "name": "PR review" }\n')).toBe(true)
+
+    expect(readFileSync(join(directory, 'workflows', 'pr_review.jsonc'), 'utf8')).toBe('{ "name": "PR review" }\n')
+  })
+
+  it('never writes over a file already there', () => {
+    writeFileSync(join(directory, 'pr_review.jsonc'), '{ "name": "Mine" }')
+
+    expect(createWorkflowFiles(directory, () => {}).write('pr_review.jsonc', '{ "name": "PR review" }\n')).toBe(false)
+
+    expect(readFileSync(join(directory, 'pr_review.jsonc'), 'utf8')).toBe('{ "name": "Mine" }')
+  })
+
   it('writes the Workflow schema into it, making the folder', () => {
     createWorkflowFiles(join(directory, 'workflows')).writeSchema()
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fillIn, loadWorkflows, placeholdersOf } from './workflows'
+import { fillIn, loadWorkflows, newWorkflowText, placeholdersOf, workflowFileNameOf } from './workflows'
 
 describe('loading Workflow files', () => {
   it('loads a Workflow by its name, with its Type Steps in order', () => {
@@ -153,5 +153,35 @@ describe('filling in values', () => {
 
   it('drops no other character before an empty optional value', () => {
     expect(fillIn('/review pr {id}-{extra?}', { id: '123', extra: '' })).toBe('/review pr 123-')
+  })
+})
+
+describe("a new Workflow's file name", () => {
+  it.each([
+    ['PR review', 'pr_review.jsonc'],
+    ['  Deploy -- to prod!  ', 'deploy_to_prod.jsonc'],
+    ['Café 2', 'café_2.jsonc'],
+  ])('is %j in snake_case: %s', (name, fileName) => {
+    expect(workflowFileNameOf(name)).toBe(fileName)
+  })
+
+  it('is none for a name with no letter or digit', () => {
+    expect(workflowFileNameOf('!!!')).toBeUndefined()
+  })
+})
+
+describe("a new Workflow's file", () => {
+  it('names the Workflow schema and is a valid Workflow as written, named as typed, with a Type Step and an Action Step', () => {
+    const text = newWorkflowText('PR "review"')
+    const { workflows, rejected } = loadWorkflows([{ fileName: 'pr_review.jsonc', text }])
+
+    expect(text).toContain('"$schema": "./workflow.schema.json"')
+    expect(text).toContain('//')
+    expect(rejected).toEqual([])
+    expect(workflows).toHaveLength(1)
+    const [workflow] = workflows
+    expect(workflow.name).toBe('PR "review"')
+    expect(workflow.steps.map((step) => Object.keys(step)[0])).toEqual(['type', 'action'])
+    expect(placeholdersOf(workflow)).not.toEqual([])
   })
 })

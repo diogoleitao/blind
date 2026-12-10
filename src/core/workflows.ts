@@ -122,6 +122,62 @@ export const workflowSchema = {
   additionalProperties: false,
 } as const
 
+// The file a new Workflow goes in: its name in snake_case, lowercased with each run of characters other than letters
+// and digits made one `_`, none at either end. A name with no letter or digit has none.
+export function workflowFileNameOf (name: string) {
+  const snakeCase = name
+    .toLowerCase()
+    .replaceAll(/[^\p{L}\p{N}]+/gu, '_')
+    .replaceAll(/^_|_$/g, '')
+  return snakeCase === '' ? undefined : `${snakeCase}.jsonc`
+}
+
+// A new Workflow file for the name, as typed: a commented example, a valid Workflow as written, to edit from.
+export function newWorkflowText (name: string) {
+  return `{
+  "$schema": "./${workflowSchemaFileName}",
+  "name": ${JSON.stringify(name)},
+  // What the Workflow does, in order. Replace these example Steps with your own.
+  "steps": [
+    // A Type Step types its text into the Pane, then presses Enter. {who} is a placeholder: the Command Palette asks
+    // for its value as the Workflow starts. {who?} would make it optional.
+    { "type": "echo Hello, {who}" },
+    // An Action Step runs an app action on the Workflow's Tab, by its key binding name. Rename Tab takes its title from
+    // "text", values filled in.
+    { "action": "renameTab", "text": "Hello {who}" }
+  ]
+}
+`
+}
+
+// Whether two Workflow names are the same, which they are ignoring case.
+function isSameName (a: string, b: string) {
+  return a.toLowerCase() === b.toLowerCase()
+}
+
+// Why New Workflow creates no file for a name.
+export type NewWorkflowRefusal =
+  | { reason: 'noFileName' }
+  | { reason: 'nameTaken' }
+  | { reason: 'fileExists'; fileName: string }
+
+// The Workflow file New Workflow creates for a name, or why it creates none.
+export type NewWorkflowFile = { type: 'ready'; fileName: string; text: string } | ({ type: 'refused' } & NewWorkflowRefusal)
+
+// The new Workflow file for the name, checked against every file the workflows folder holds: refused when the name
+// makes no file name, when a file's Workflow has the name, ignoring case, even one skipped for sharing it, or when a
+// file has the file name, ignoring case as macOS file names do.
+export function newWorkflowFileFor (name: string, files: readonly WorkflowFile[]): NewWorkflowFile {
+  const fileName = workflowFileNameOf(name)
+  if (!fileName) return { type: 'refused', reason: 'noFileName' }
+  const names = files.flatMap(({ text }) => readWorkflow(text)?.name ?? [])
+  if (names.some((taken) => isSameName(taken, name))) return { type: 'refused', reason: 'nameTaken' }
+  if (files.some((file) => file.fileName.toLowerCase() === fileName.toLowerCase())) {
+    return { type: 'refused', reason: 'fileExists', fileName }
+  }
+  return { type: 'ready', fileName, text: newWorkflowText(name) }
+}
+
 // The Workflows loaded, by name, and the names of the Workflow files skipped.
 export interface LoadedWorkflows {
   workflows: Workflow[];
@@ -225,7 +281,7 @@ export function loadWorkflows (files: WorkflowFile[]): LoadedWorkflows {
       if (!workflow) rejected.push(fileName)
       return workflow ? [{ fileName, workflow }] : []
     })
-  const sharing = (name: string) => read.filter(({ workflow }) => workflow.name.toLowerCase() === name.toLowerCase())
+  const sharing = (name: string) => read.filter(({ workflow }) => isSameName(workflow.name, name))
   const unique = read.filter(({ workflow, fileName }) => {
     if (sharing(workflow.name).length === 1) return true
     rejected.push(fileName)

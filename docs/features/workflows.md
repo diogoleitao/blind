@@ -1,6 +1,15 @@
 # Workflows
 
-A Workflow is a named, fixed list of Steps for something you do regularly, such as starting a PR review: open a Tab, start `claude` on `/review pr <id>`, then name the Tab after Claude's session. You write each one as a [Workflow file](../configuration/workflow-files.md) and start it from the [Command Palette](command-palette.md).
+A Workflow is a named, fixed list of Steps for something you do regularly, such as starting a PR review: open a Tab, start `claude` on `/review pr <id>`, then name the Tab after Claude's session. You write each one as a [Workflow file](../configuration/workflow-files.md), starting from an example New Workflow creates, and start it from the [Command Palette](command-palette.md).
+
+## Creating one
+
+The New Workflow action asks for the Workflow's name, then creates its Workflow file in the workflows folder and opens it in the app macOS opens `.jsonc` files with, as Open Settings opens the config file. Without such an app, it shows the file in Finder. New Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).
+
+- The file is named after the name in snake_case: lowercased, each run of characters other than letters and digits made one `_`, with none at either end. `PR review` goes in `pr_review.jsonc`.
+- The file holds the name as you typed it and a commented example: a Type Step and an Action Step using a placeholder. It's a valid Workflow as written, so it shows in Run Workflow straight away; edit the Steps into your own.
+- Enter with nothing typed, or only spaces, keeps asking, and Escape cancels.
+- A name with no letter or digit, such as `!!!`, a name another Workflow has, ignoring case, or a name whose file is already in the folder creates nothing, and a Banner says why. New Workflow never writes over a file.
 
 ## Starting one
 

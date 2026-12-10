@@ -18,7 +18,7 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 - [Tabs and Panes](features/tabs-and-panes.md): Tabs, nested splits, titles, start directories and closing.
 - [Hidden Tabs](features/hidden-tabs.md): take a Tab out of the Tab bar without closing it.
 - [Command Palette](features/command-palette.md): search every Session, Tab, Pane, Workflow and action with `Cmd+K`.
-- [Workflows](features/workflows.md): start a fixed list of Steps you set up for something you do regularly, filling in values as it starts.
+- [Workflows](features/workflows.md): start a fixed list of Steps you set up for something you do regularly, filling in values as it starts, and create one from an example.
 - [Activity](features/activity.md): see which Panes want your attention, and list them in the Activity Sidebar.
 - [Inside a Pane](features/inside-a-pane.md): clickable links, Find in Pane and terminal identity.
 - [Appearance](features/appearance.md): Themes, importing them from other terminals, and see-through windows.

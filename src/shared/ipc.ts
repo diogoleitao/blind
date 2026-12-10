@@ -33,9 +33,12 @@ export interface WindowSettings {
   activitySidebar: Settings['activitySidebar'];
 }
 
-// What the Command Palette asks for in place of a search: a Session's name, a Tab's title, or a value for a Workflow
-// starting.
-export type PalettePrompt = Extract<Effect, { type: 'askSessionName' | 'askTabTitle' | 'askWorkflowValue' }>
+// What the Command Palette asks for in place of a search: a Session's name, a Tab's title, a value for a Workflow
+// starting, or a new Workflow's name.
+export type PalettePrompt = Extract<
+  Effect,
+  { type: 'askSessionName' | 'askTabTitle' | 'askWorkflowValue' | 'askWorkflowName' }
+>
 
 export const channels = {
   sessionView: 'session:view',

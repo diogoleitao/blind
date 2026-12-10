@@ -566,6 +566,7 @@ let previewedChoice: string | undefined
 function promptPlaceholder (asked: PalettePrompt) {
   if (asked.type === 'askSessionName') return 'Session name'
   if (asked.type === 'askTabTitle') return 'Tab title, or empty to follow the running program'
+  if (asked.type === 'askWorkflowName') return 'New Workflow name'
   return `${asked.workflow} › ${asked.placeholder}${asked.optional ? ' (optional)' : ''}`
 }
 
@@ -964,10 +965,11 @@ function dismissPalette () {
 }
 
 // The typed text answers the prompt that was showing; `closePalette` clears it. A Workflow's required placeholder
-// answered empty keeps its prompt open.
+// answered empty, or a new Workflow's name answered blank, keeps its prompt open.
 function answerPrompt (shown: PalettePrompt) {
   const answer = paletteInput.value
   if (shown.type === 'askWorkflowValue' && !shown.optional && answer === '') return
+  if (shown.type === 'askWorkflowName' && answer.trim() === '') return
   closePalette()
   blind.answerPalettePrompt(shown, answer)
 }

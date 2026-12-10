@@ -7,6 +7,7 @@ import { createInMemoryStateStore } from './in-memory-state-store'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
 import { idsIn, panesIn, type Session } from './state'
 import { defaultTheme } from './themes'
+import { newWorkflowText } from './workflows'
 
 // The Build of the app every test core runs as, unless a test says otherwise.
 const appBuild: Build = { version: '0.0.0', commit: '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' }
@@ -4523,6 +4524,7 @@ describe('the Command Palette', () => {
       'action Toggle Activity Sidebar',
       'action Find in Pane',
       'action Clear Scrollback',
+      'action New Workflow',
       'action Change Theme',
       'action Import Theme',
       'action Change Menu Bar Icon',
@@ -6127,6 +6129,68 @@ describe('Workflows', () => {
 
       expect(shellHost.written).toEqual([])
       expect(effectsOfType(effects, 'workflowStopped')).toEqual([])
+    })
+  })
+
+  describe('New Workflow', () => {
+    it('is offered with no Workflow file at all, and asks for a name', () => {
+      const { core, effects } = startCore()
+      const sessionId = core.state().currentSessionId
+
+      chooseAction(core, 'New Workflow')
+
+      expect(effects).toEqual([{ type: 'askWorkflowName', sessionId }])
+    })
+
+    it('creates the file named after the name in snake_case, with the name as typed, to be opened', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+
+      core.newWorkflowNamed(sessionId, 'PR review')
+
+      expect(effects).toEqual([
+        { type: 'createWorkflowFile', sessionId, fileName: 'pr_review.jsonc', text: newWorkflowText('PR review') },
+      ])
+    })
+
+    it('refuses a name that makes no file name, saying why', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+
+      core.newWorkflowNamed(sessionId, '!!!')
+
+      expect(effects).toEqual([{ type: 'workflowNotCreated', sessionId, name: '!!!', reason: 'noFileName' }])
+    })
+
+    it("refuses a Workflow's name, ignoring case, whatever its file is called", () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined, {
+        fileName: 'reviews.jsonc',
+        text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }),
+      })
+
+      core.newWorkflowNamed(sessionId, 'pr review')
+
+      expect(effects).toEqual([{ type: 'workflowNotCreated', sessionId, name: 'pr review', reason: 'nameTaken' }])
+    })
+
+    it('refuses a name two files share, though both are skipped', () => {
+      const { core, effects, sessionId } = startWithWorkflows(
+        undefined,
+        { fileName: 'reviews.jsonc', text: JSON.stringify({ name: 'PR review', steps: [{ type: 'claude' }] }) },
+        { fileName: 'more_reviews.jsonc', text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }) }
+      )
+
+      core.newWorkflowNamed(sessionId, 'pr review')
+
+      expect(effects).toEqual([{ type: 'workflowNotCreated', sessionId, name: 'pr review', reason: 'nameTaken' }])
+    })
+
+    it('refuses a name whose file is there already, even as an invalid file named in other case', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined, { fileName: 'PR_Review.jsonc', text: '{' })
+
+      core.newWorkflowNamed(sessionId, 'PR review')
+
+      expect(effects).toEqual([
+        { type: 'workflowNotCreated', sessionId, name: 'PR review', reason: 'fileExists', fileName: 'pr_review.jsonc' },
+      ])
     })
   })
 })

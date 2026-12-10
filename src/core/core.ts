@@ -53,6 +53,8 @@ import {
   type ActionStepAction,
   fillIn,
   loadWorkflows,
+  newWorkflowFileFor,
+  type NewWorkflowRefusal,
   placeholdersOf,
   type Workflow,
   type WorkflowFile,
@@ -178,6 +180,13 @@ export type Effect =
   | { type: 'workflowStopped'; sessionId: SessionId; workflow: string; step: number }
   // Tells the user the Workflow files that were skipped.
   | { type: 'workflowsRejected'; rejected: string[] }
+  // Asks the user, over the Session's window, for the name of a new Workflow, answered with `newWorkflowNamed`.
+  | { type: 'askWorkflowName'; sessionId: SessionId }
+  // Writes a new Workflow file to the workflows folder, never over one already there, then opens it for editing as
+  // `openSettings` opens the config file. Failing to write it is told over the Session's window.
+  | { type: 'createWorkflowFile'; sessionId: SessionId; fileName: string; text: string }
+  // Tells the user, over the Session's window, why New Workflow created nothing for the name.
+  | ({ type: 'workflowNotCreated'; sessionId: SessionId; name: string } & NewWorkflowRefusal)
 
 // Every app action, in the order the Command Palette offers them, by its label.
 export const paletteActionLabels = {
@@ -208,6 +217,7 @@ export const paletteActionLabels = {
   findInPane: 'Find in Pane',
   clearScrollback: 'Clear Scrollback',
   runWorkflow: 'Run Workflow',
+  newWorkflow: 'New Workflow',
   changeTheme: 'Change Theme',
   importTheme: 'Import Theme',
   changeMenuBarIcon: 'Change Menu Bar Icon',
@@ -411,6 +421,10 @@ export interface Core {
   workflowValueAnswered(value: string): void;
   // Runs the Workflow that asked whether to run in the Current Tab while its Current Pane runs a program.
   workflowConfirmed(): void;
+  // The name typed for a new Workflow, over the Session's window. Creates its Workflow file, named after it in
+  // snake_case, from an example, to be opened; a name that makes no file name, or clashes with a Workflow's name or a
+  // file's, creates nothing and says why.
+  newWorkflowNamed(sessionId: SessionId, name: string): void;
   // The menu bar icons the Command Palette offers for a query, monochrome first.
   menuBarIconResults(query: string): PaletteResult[];
   // Like `previewTheme`, for the menu bar icon.
@@ -569,6 +583,8 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   let previewedMenuBarIcon: MenuBarIcon | undefined
   // The Workflows the workflows folder holds, by name, as last read.
   let workflows: Workflow[] = []
+  // Every file the workflows folder holds, valid or not, as last read, which a new Workflow file is checked against.
+  let workflowFiles: WorkflowFile[] = []
   // The Workflows running, each in its own Tab.
   let workflowRuns: WorkflowRun[] = []
   // The Workflow starting while the Command Palette asks for its values, in the Session the user started it in, with
@@ -1909,6 +1925,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     runWorkflow: (sessionId) => {
       if (workflows.length > 0) emit({ type: 'pickWorkflow', sessionId })
     },
+    newWorkflow: (sessionId) => emit({ type: 'askWorkflowName', sessionId }),
   }
 
   // Without a Session, only the actions that don't act on one run.
@@ -2003,6 +2020,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     workflowFilesChanged: command((files) => {
       const loaded = loadWorkflows(files)
       workflows = loaded.workflows
+      workflowFiles = files
       if (loaded.rejected.length > 0) emit({ type: 'workflowsRejected', rejected: loaded.rejected })
     }),
     workflowResults: (query) => searchResults(workflowResults({ marked: false }), query),
@@ -2020,6 +2038,11 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       workflowToConfirm = undefined
       const tab = confirmed && findTab(confirmed.tabId)
       if (tab) runWorkflowIn(tab, confirmed.workflow, confirmed.values, false)
+    }),
+    newWorkflowNamed: command((sessionId, name) => {
+      const made = newWorkflowFileFor(name, workflowFiles)
+      if (made.type === 'refused') return emit({ ...made, type: 'workflowNotCreated', sessionId, name })
+      emit({ type: 'createWorkflowFile', sessionId, fileName: made.fileName, text: made.text })
     }),
     themeImportPicked: command((sessionId, source) => {
       const themeImport = importTheme(source, themeImportTarget)

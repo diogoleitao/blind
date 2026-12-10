@@ -257,7 +257,12 @@ app.whenReady().then(async () => {
     if (effect.type === 'shellsLost') shellsLost()
     if (effect.type === 'confirmDelete') confirmDelete(effect)
     if (effect.type === 'confirmClosePane') confirmClosePane(effect)
-    if (effect.type === 'askSessionName' || effect.type === 'askTabTitle' || effect.type === 'askWorkflowValue') {
+    if (
+      effect.type === 'askSessionName' ||
+      effect.type === 'askTabTitle' ||
+      effect.type === 'askWorkflowValue' ||
+      effect.type === 'askWorkflowName'
+    ) {
       windows.get(effect.sessionId)?.webContents.send(channels.promptPalette, effect)
     }
     if (effect.type === 'openSettings') openSettings()
@@ -321,7 +326,28 @@ app.whenReady().then(async () => {
       const text = `${effect.workflow} stopped at Step ${effect.step}`
       windows.get(effect.sessionId)?.webContents.send(channels.showBanner, text)
     }
+    if (effect.type === 'createWorkflowFile') createWorkflowFile(effect)
+    if (effect.type === 'workflowNotCreated') {
+      windows.get(effect.sessionId)?.webContents.send(channels.showBanner, workflowNotCreatedText(effect))
+    }
   })
+
+  // The schema is written too, in case the folder went since launch, so the new file's `$schema` finds it. A file that
+  // couldn't be written, e.g. one made meanwhile by that name, is told over the window and not opened.
+  function createWorkflowFile ({ sessionId, fileName, text }: Extract<Effect, { type: 'createWorkflowFile' }>) {
+    if (!workflowFiles.write(fileName, text)) {
+      windows.get(sessionId)?.webContents.send(channels.showBanner, `Couldn't create ${fileName}`)
+      return
+    }
+    workflowFiles.writeSchema()
+    openForEditing(join(workflowFiles.directory, fileName))
+  }
+
+  function workflowNotCreatedText (effect: Extract<Effect, { type: 'workflowNotCreated' }>) {
+    if (effect.reason === 'noFileName') return `${effect.name} has no letter or digit to name its file after`
+    if (effect.reason === 'nameTaken') return `A Workflow named ${effect.name} exists already`
+    return `${effect.fileName} exists already in the workflows folder`
+  }
 
   // Each window's terminals keep what the lost Shells printed, marked off from the fresh Shell's output as a restored
   // Pane's is, and follow the fresh Shell the core has started.
@@ -354,11 +380,15 @@ app.whenReady().then(async () => {
     core.themeImportPicked(sessionId, readThemeSource(filePaths[0]))
   }
 
-  // With no app set to open `.jsonc` files, the file is shown in Finder instead.
-  async function openSettings () {
+  function openSettings () {
     configFile.createIfMissing()
-    const failure = await shell.openPath(configFile.path)
-    if (failure) shell.showItemInFolder(configFile.path)
+    openForEditing(configFile.path)
+  }
+
+  // With no app set to open `.jsonc` files, the file is shown in Finder instead.
+  async function openForEditing (path: string) {
+    const failure = await shell.openPath(path)
+    if (failure) shell.showItemInFolder(path)
   }
 
   // Set once everything is saved, letting the next quit through.
@@ -657,6 +687,7 @@ app.whenReady().then(async () => {
   ipcMain.on(channels.answerPalettePrompt, (_event, prompt: PalettePrompt, answer: string) => {
     if (prompt.type === 'askSessionName') core.renameSession(prompt.sessionId, answer)
     else if (prompt.type === 'askTabTitle') core.renameTab(prompt.tabId, answer)
+    else if (prompt.type === 'askWorkflowName') core.newWorkflowNamed(prompt.sessionId, answer)
     else core.workflowValueAnswered(answer)
   })
   ipcMain.on(channels.movePalette, (_event, position: number) => {
