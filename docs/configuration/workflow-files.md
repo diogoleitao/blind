@@ -11,22 +11,53 @@ A Workflow file is a `.jsonc` file in the workflows folder: JSON with comments a
   "$schema": "./workflow.schema.json",
   "name": "PR review",
   "steps": [
-    { "type": "claude -n review-pr-{id} \"/review pr {id} {extra?}\"" }
+    { "type": "claude -n review-pr-{id} \"/review pr {id} {extra?}\"" },
+    { "action": "renameTab" }
   ]
 }
 ```
 
-For now the only Step is a Type Step, `{ "type": "<text>" }`: it types the text into the Pane, values filled in, then presses Enter.
+A Step is one of two kinds:
+
+- A Type Step, `{ "type": "<text>" }`, types the text into the Pane, values filled in, then presses Enter.
+- An Action Step, `{ "action": "<name>" }`, runs an app action; see [Action Steps](#action-steps).
 
 blind writes the Workflow file's JSON schema, `workflow.schema.json`, to the workflows folder every time it starts. Name it in `$schema`, as above, and an editor that reads `$schema`, such as VS Code, suggests every field and flags a value it can't take.
 
 blind watches the folder, so a Workflow takes effect as you save it, and a new one shows in Run Workflow straight away.
 
-A file that isn't JSON with comments, has no `name` or no Steps, has a Step blind doesn't know, or has a field no Workflow has is skipped. So is every file whose Workflow has the same name as another's, ignoring case. A notification names the files skipped.
+A file that isn't JSON with comments, has no `name` or no Steps, has a Step blind doesn't know, names an action a Step can't run, gives `text` to an action that asks for none, or has a field no Workflow has is skipped. So is every file whose Workflow has the same name as another's, ignoring case. A notification names the files skipped.
+
+## Action Steps
+
+`<name>` is the action's name as [`keyBindings`](key-bindings.md) uses it. A Step can run these:
+
+| `action` | Command Palette action | Takes `text` |
+| --- | --- | --- |
+| `renameSession` | Rename Session | yes |
+| `setSessionRoot` | Set Session Root | no |
+| `clearSessionRoot` | Clear Session Root | no |
+| `renameTab` | Rename Tab | yes |
+| `clearTabTitle` | Clear Tab Title | no |
+| `hideTab` | Hide Tab | no |
+| `splitPaneVertically` | Split Pane Vertically | no |
+| `splitPaneHorizontally` | Split Pane Horizontally | no |
+| `closePane` | Close Pane | no |
+| `nextPane` | Next Pane | no |
+| `previousPane` | Previous Pane | no |
+| `focusPaneLeft` | Focus Pane Left | no |
+| `focusPaneRight` | Focus Pane Right | no |
+| `focusPaneUp` | Focus Pane Above | no |
+| `focusPaneDown` | Focus Pane Below | no |
+| `clearScrollback` | Clear Scrollback | no |
+
+No other action can be a Step: not those that open a list or a file picker, such as Change Theme, those that move to, open, close or delete another Session or Tab, such as New Tab, the Quit actions, those about the app rather than the Tab, such as Open Settings, nor Run Workflow.
+
+Rename Session and Rename Tab take an optional `text`, which can hold placeholders like a Type Step's: `{ "action": "renameTab", "text": "review {id}" }` titles the Tab `review 123` for `id` 123. Without `text`, they take their suggestion without asking; see [Action Steps](../features/workflows.md#action-steps) for what each suggests and when Rename Tab waits.
 
 ## Placeholders
 
-- `{name}` in a Step's text is a required placeholder. A name is letters, digits and `_`.
+- `{name}` in a Step's text is a required placeholder. A Rename Session or Rename Tab Step's `text` can hold them too. A name is letters, digits and `_`.
 - `{name?}` is an optional one. Left empty, it also takes away the one space directly before it, if there is one, so `/review pr {id} {extra?}` with `extra` left empty types `/review pr 123`.
 - `{{` and `}}` stand for literal braces: `{{id}}` types `{id}`.
 - Any other brace is typed as it is.

@@ -5598,10 +5598,12 @@ describe('the Activity sound', () => {
 
 // A Workflow file named after the Workflow, whose Type Steps type `texts` in order.
 function workflowFile (name: string, ...texts: string[]) {
-  return {
-    fileName: `${name.toLowerCase().replaceAll(' ', '_')}.jsonc`,
-    text: JSON.stringify({ name, steps: texts.map((text) => ({ type: text })) }),
-  }
+  return workflowWith(name, ...texts.map((text) => ({ type: text })))
+}
+
+// A Workflow file named after the Workflow, with the Steps given as the file gives them.
+function workflowWith (name: string, ...steps: object[]) {
+  return { fileName: `${name.toLowerCase().replaceAll(' ', '_')}.jsonc`, text: JSON.stringify({ name, steps }) }
 }
 
 describe('Workflows', () => {
@@ -5896,6 +5898,171 @@ describe('Workflows', () => {
 
       expect(effects).toEqual([{ type: 'workflowStopped', sessionId, workflow: 'Build', step: 2 }])
       expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
+    })
+  })
+
+  describe('Action Steps', () => {
+    it("titles the Tab with Rename Tab's text, values filled in, without asking", () => {
+      const { core, effects } = startWithWorkflows(
+        undefined,
+        workflowWith('Review', { action: 'renameTab', text: 'review {id}' })
+      )
+
+      startWorkflow(core, 'Review')
+      core.workflowValueAnswered('123')
+
+      expect(core.state().sessions[0].tabs[1].title).toBe('review 123')
+      expect(effectsOfType(effects, 'askTabTitle')).toEqual([])
+    })
+
+    it("titles the Tab with Claude Code's Program Title once it's set, for Rename Tab with no text", () => {
+      const { core, shellHost, clock, effects } = startWithWorkflows(
+        undefined,
+        workflowWith(
+          'PR review',
+          { type: 'claude -n review-pr-{id} "/review pr {id} {extra?}"' },
+          { action: 'renameTab' }
+        )
+      )
+
+      startWorkflow(core, 'PR review')
+      core.workflowValueAnswered('123')
+      core.workflowValueAnswered('')
+      const pane = newestPane(core)
+      shellHost.print(pane)
+      clock.advance(500)
+      expect(shellHost.written).toEqual([{ paneId: pane, data: 'claude -n review-pr-123 "/review pr 123"\r' }])
+      shellHost.changeRunningProgram(pane, 'claude')
+      clock.advance(5_000)
+      expect(core.state().sessions[0].tabs[1].title).toBeUndefined()
+      shellHost.setTitle(pane, '✳ review-pr-123')
+
+      expect(core.state().sessions[0].tabs[1].title).toBe('review-pr-123')
+      expect(effectsOfType(effects, 'askTabTitle')).toEqual([])
+    })
+
+    it('titles the Tab with the Program Title of the Pane it waited on, after the user focuses another', () => {
+      const { core, shellHost } = startWithWorkflows(
+        undefined,
+        workflowWith('Review', { action: 'splitPaneVertically' }, { action: 'renameTab' })
+      )
+
+      startWorkflow(core, 'Review')
+      const [first, waitedOn] = core.state().sessions[0].tabs[1].panes.map((pane) => pane.id)
+      core.focusPane(first)
+      shellHost.changeRunningProgram(waitedOn, 'claude')
+      shellHost.setTitle(waitedOn, 'review-pr-123')
+
+      expect(core.state().sessions[0].tabs[1].title).toBe('review-pr-123')
+    })
+
+    it('stops after 30 seconds with the Banner when Rename Tab with no text gets no Program Title to suggest', () => {
+      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+        undefined,
+        workflowWith('Edit', { type: 'vim' }, { action: 'renameTab' })
+      )
+
+      startWorkflow(core, 'Edit')
+      const pane = newestPane(core)
+      shellHost.print(pane)
+      clock.advance(500)
+      shellHost.changeRunningProgram(pane, 'vim')
+      shellHost.setTitle(pane, 'vim: notes.md')
+      clock.advance(29_999)
+      expect(effects).toEqual([])
+      clock.advance(1)
+
+      expect(effects).toEqual([{ type: 'workflowStopped', sessionId, workflow: 'Edit', step: 2 }])
+      expect(core.state().sessions[0].tabs[1].title).toBeUndefined()
+    })
+
+    it('splits the focused Pane of its Tab at once, and types the next Type Step into the Pane focused after', () => {
+      const { core, shellHost, clock } = startWithWorkflows(
+        undefined,
+        workflowWith('Dev', { type: 'npm run dev' }, { action: 'splitPaneVertically' }, { type: 'npm test' })
+      )
+
+      startWorkflow(core, 'Dev')
+      const pane = newestPane(core)
+      shellHost.print(pane)
+      clock.advance(500)
+      const tab = core.state().sessions[0].tabs[1]
+      expect(tab.panes).toHaveLength(2)
+      expect(tab.focusedPaneId).not.toBe(pane)
+      clock.advance(500)
+
+      expect(shellHost.written).toEqual([
+        { paneId: pane, data: 'npm run dev\r' },
+        { paneId: tab.focusedPaneId, data: 'npm test\r' },
+      ])
+    })
+
+    it('acts on its own Tab after the user moves to another Tab', () => {
+      const { core, shellHost, clock, sessionId } = startWithWorkflows(
+        undefined,
+        workflowWith('Dev', { type: 'npm run dev' }, { action: 'splitPaneHorizontally' }, { action: 'hideTab' })
+      )
+
+      startWorkflow(core, 'Dev')
+      const pane = newestPane(core)
+      core.focusTab(sessionId, 0)
+      shellHost.print(pane)
+      clock.advance(500)
+
+      const [first, own] = core.state().sessions[0].tabs
+      expect(first.panes).toHaveLength(1)
+      expect(own.panes).toHaveLength(2)
+      expect(own.hidden).toBe(true)
+      expect(core.state().sessions[0].focusedTabId).toBe(first.id)
+    })
+
+    it('goes on in the Pane focused after Close Pane closes the one it waited on', () => {
+      const { core, shellHost } = startWithWorkflows(
+        undefined,
+        workflowWith('Dev', { action: 'splitPaneVertically' }, { action: 'closePane' }, { action: 'renameTab' })
+      )
+
+      startWorkflow(core, 'Dev')
+      const pane = newestPane(core)
+      expect(core.state().sessions[0].tabs[1].panes).toHaveLength(1)
+      shellHost.changeRunningProgram(pane, 'claude')
+      shellHost.setTitle(pane, 'review-pr-123')
+
+      expect(core.state().sessions[0].tabs[1].title).toBe('review-pr-123')
+    })
+
+    it("names the Session after its Tab's folder at once for Rename Session with no text, or with the text given", () => {
+      const started = startWithWorkflows(
+        '{ "workflow": { "tab": "current" } }',
+        workflowWith('Name', { action: 'renameSession' }),
+        workflowWith('Rename', { action: 'renameSession', text: 'blind {suffix}' })
+      )
+      const { core, shellHost, effects, firstPane } = started
+      shellHost.changeWorkingDirectory(firstPane, '/Users/me/blind')
+
+      startWorkflow(core, 'Name')
+      expect(core.state().sessions[0].name).toBe('blind')
+      startWorkflow(core, 'Rename')
+      core.workflowValueAnswered('review')
+
+      expect(core.state().sessions[0].name).toBe('blind review')
+      expect(effectsOfType(effects, 'askSessionName')).toEqual([])
+    })
+
+    it('takes any program\'s Program Title with tab.renameSuggestion all', () => {
+      const { core, shellHost, clock } = startWithWorkflows(
+        '{ "tab": { "renameSuggestion": "all" } }',
+        workflowWith('Edit', { type: 'vim' }, { action: 'renameTab' })
+      )
+
+      startWorkflow(core, 'Edit')
+      const pane = newestPane(core)
+      shellHost.print(pane)
+      clock.advance(500)
+      shellHost.changeRunningProgram(pane, 'vim')
+      shellHost.setTitle(pane, 'vim: notes.md')
+
+      expect(core.state().sessions[0].tabs[1].title).toBe('vim: notes.md')
     })
   })
 

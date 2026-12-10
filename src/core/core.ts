@@ -48,7 +48,15 @@ import {
   type ThemeSource,
 } from './theme-import'
 import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } from './themes'
-import { fillIn, loadWorkflows, placeholdersOf, type Workflow, type WorkflowFile } from './workflows'
+import {
+  type ActionStep,
+  type ActionStepAction,
+  fillIn,
+  loadWorkflows,
+  placeholdersOf,
+  type Workflow,
+  type WorkflowFile,
+} from './workflows'
 import {
   type CoreState,
   idsIn,
@@ -321,7 +329,7 @@ const workflowWaitLimitMilliseconds = 30_000
 
 // A Workflow running in the Tab it started in, on the Step at `step`, counting from 0. While a Step waits: the Pane it
 // waits on, when that Pane last printed, whether it has printed since the wait began, whether the wait also needs the
-// Shell idle at its prompt, and how to cancel the wait's timers.
+// Shell idle at its prompt, and how to cancel the wait's timers. `acting` while an Action Step's action runs.
 interface WorkflowRun {
   workflow: Workflow;
   values: Record<string, string>;
@@ -333,6 +341,7 @@ interface WorkflowRun {
   printed: boolean;
   cancelQuietTimer?: () => void;
   cancelLimitTimer?: () => void;
+  acting?: boolean;
 }
 
 // A commit's SHA as git abbreviates it, e.g. `45e9d74`.
@@ -824,11 +833,6 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return session && focusedTab(session)
   }
 
-  function updateFocusedTab (sessionId: SessionId, update: (tab: Tab) => Tab) {
-    const tab = focusedTabOf(sessionId)
-    if (tab) updateTab(tab.id, update)
-  }
-
   function withFocusedPane (tab: Tab, paneId: PaneId): Tab {
     return paneId === tab.focusedPaneId ? tab : { ...tab, focusedPaneId: paneId }
   }
@@ -845,12 +849,123 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return panesIn(state).find((pane) => pane.id === paneId)
   }
 
-  function focusPaneBy (sessionId: SessionId, offset: number) {
-    updateFocusedTab(sessionId, (tab) => {
+  // Runs `act` on the Session's focused Tab, as the app actions on the Current Tab do; nothing without one.
+  function withFocusedTabOf (sessionId: SessionId, act: (tab: Tab) => void) {
+    const tab = focusedTabOf(sessionId)
+    if (tab) act(tab)
+  }
+
+  function sessionOfTab (tabId: TabId) {
+    return state.sessions.find((session) => session.tabs.some((tab) => tab.id === tabId))
+  }
+
+  function focusPaneBy (tab: Tab, offset: number) {
+    updateTab(tab.id, (tab) => {
       const count = tab.panes.length
       const position = tab.panes.findIndex((pane) => pane.id === tab.focusedPaneId)
       return withFocusedPane(tab, tab.panes[(position + offset + count) % count].id)
     })
+  }
+
+  function focusPaneTowards (tab: Tab, direction: FocusDirection) {
+    updateTab(tab.id, (tab) => {
+      const neighbour = neighbourOf(tab.layout, tab.focusedPaneId, direction)
+      return neighbour ? withFocusedPane(tab, neighbour) : tab
+    })
+  }
+
+  // Splits the Tab's focused Pane, focusing the new Pane, which starts where the pane.startDirectory setting says.
+  function splitPaneIn (tab: Tab, direction: SplitDirection) {
+    const rootDirectory = sessionOfTab(tab.id)?.rootDirectory
+    updateTab(tab.id, (tab) => {
+      const current = focusedPane(tab)
+      const pane = openPane(resolveStartDirectory(settings.pane.startDirectory, rootDirectory, current.workingDirectory))
+      return {
+        ...tab,
+        panes: tab.panes.flatMap((candidate) => (candidate === current ? [current, pane] : [candidate])),
+        layout: replacePane(tab.layout, current.id, {
+          type: 'split',
+          direction,
+          first: { type: 'pane', paneId: current.id },
+          second: { type: 'pane', paneId: pane.id },
+        }),
+        focusedPaneId: pane.id,
+      }
+    })
+  }
+
+  // Closes the Tab's focused Pane, asking first when it runs a program.
+  function closeFocusedPaneOf (tab: Tab) {
+    const program = programRunningIn(focusedPane(tab))
+    if (program !== undefined) return emit({ type: 'confirmClosePane', paneId: tab.focusedPaneId, program })
+    closePaneNow(tab.focusedPaneId)
+  }
+
+  // Hides the Tab, unless it's hidden already or its Session's last shown Tab. A focused Tab hidden gives the focus to
+  // the shown Tab taking its place.
+  function hideTabNow (tab: Tab) {
+    const session = sessionOfTab(tab.id)
+    if (!session) return
+    updateSession(session.id, (session) => {
+      const hiding = session.tabs.find((candidate) => candidate.id === tab.id)!
+      if (hiding.hidden || shownTabs(session.tabs).length < 2) return session
+      const tabs = withTabReplaced(session.tabs, hiding, { ...hiding, hidden: true })
+      if (hiding.id !== session.focusedTabId) return { ...session, tabs }
+      return { ...session, tabs, focusedTabId: shownTabTakingPlace(session, tabs).id }
+    })
+  }
+
+  // The Session takes the directory of the Tab's focused Pane as its Root directory, and an Unnamed Session that
+  // directory's folder name as its name.
+  function setSessionRootFrom (tab: Tab) {
+    const session = sessionOfTab(tab.id)
+    if (!session) return
+    const rootDirectory = focusedPane(tab).workingDirectory
+    updateSession(session.id, (session) => {
+      if (session.name !== undefined) {
+        return rootDirectory === session.rootDirectory ? session : { ...session, rootDirectory }
+      }
+      return withName({ ...session, rootDirectory }, folderName(rootDirectory))
+    })
+  }
+
+  function clearSessionRootOf (sessionId: SessionId) {
+    updateSession(sessionId, (session) => {
+      if (session.rootDirectory === undefined) return session
+      const { rootDirectory: _cleared, ...cleared } = session
+      return cleared
+    })
+  }
+
+  // A blank name changes nothing.
+  function renameSessionTo (sessionId: SessionId, name: string) {
+    const trimmed = name.trim()
+    if (trimmed === '') return
+    updateSession(sessionId, (session) => withName(session, trimmed))
+  }
+
+  // What Rename Session offers: the folder name of the directory of the Tab's focused Pane, made unique.
+  function sessionNameSuggestionOf (tab: Tab, sessionId: SessionId) {
+    return uniqueName(folderName(focusedPane(tab).workingDirectory), sessionId)
+  }
+
+  // A blank title clears the Tab's title.
+  function renameTabTo (tabId: TabId, title: string) {
+    const trimmed = title.trim()
+    updateTab(tabId, (tab) => {
+      if (trimmed === '') return clearTitle(tab)
+      return trimmed === tab.title ? tab : { ...tab, title: trimmed }
+    })
+  }
+
+  // The saved scrollback goes too, so Restore doesn't bring back what was cleared before the terminal reports again.
+  function clearScrollbackOf (tab: Tab) {
+    const session = sessionOfTab(tab.id)
+    if (!session) return
+    const { [tab.focusedPaneId]: _cleared, ...kept } = scrollback
+    scrollback = kept
+    save()
+    emit({ type: 'clearScrollback', sessionId: session.id, paneId: tab.focusedPaneId })
   }
 
   // The Tabs the Tab bar shows: every Tab but the Hidden Tabs, in order.
@@ -1263,9 +1378,13 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   // What Rename Tab offers: the focused Pane's Program Title when the tab.renameSuggestion setting takes it from the
   // running program, or else the Tab's title.
   function renameSuggestionOf (tab: Tab) {
-    const pane = focusedPane(tab)
+    return programTitleSuggestedFrom(focusedPane(tab)) ?? titleOf(tab)
+  }
+
+  // The Pane's Program Title, when the tab.renameSuggestion setting has Rename Tab offer its running program's.
+  function programTitleSuggestedFrom (pane: Pane) {
     const takesProgramTitle = settings.tab.renameSuggestion === 'all' || pane.runningProgram === claudeCodeProgram
-    return (takesProgramTitle ? pane.programTitle : undefined) ?? titleOf(tab)
+    return takesProgramTitle ? pane.programTitle : undefined
   }
 
   function clearTitle (tab: Tab): Tab {
@@ -1566,6 +1685,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       updatePane(event.paneId, ({ programTitle: _replaced, ...unchanged }) =>
         programTitle === undefined ? unchanged : { ...unchanged, programTitle }
       )
+      workflowRuns.filter((run) => run.paneId === event.paneId).forEach(checkWorkflowWait)
     }
   }
 
@@ -1628,6 +1748,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     const tab = findTab(run.tabId)
     if (!tab || run.step >= run.workflow.steps.length) return endWorkflowRun(run)
     run.paneId = tab.focusedPaneId
+    if (hasLostItsPane(run)) return endWorkflowRun(run)
     run.lastOutputAt = clock.now()
     run.printed = false
     run.cancelLimitTimer = clock.after(workflowWaitLimitMilliseconds, () => workflowTimedOut(run))
@@ -1635,12 +1756,21 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   }
 
   // A Type Step types once its Pane's output has been quiet for 500 ms; the first in a new Tab also waits for the Shell
-  // to be idle at its prompt: to have printed, and to run no program.
+  // to be idle at its prompt: to have printed, and to run no program. An Action Step runs at once, but Rename Tab with
+  // no text waits until it would suggest the Program Title of the Pane waited on, then takes that one.
   function checkWorkflowWait (run: WorkflowRun) {
     run.cancelQuietTimer?.()
     run.cancelQuietTimer = undefined
     const pane = findPane(run.paneId)
-    if (!pane) return endWorkflowRun(run)
+    const tab = findTab(run.tabId)
+    if (!pane || !tab) return endWorkflowRun(run)
+    const step = run.workflow.steps[run.step]
+    if ('action' in step) {
+      const takesProgramTitle = step.action === 'renameTab' && step.text === undefined
+      const text = takesProgramTitle ? programTitleSuggestedFrom(pane) : filledInTextOf(step, run.values)
+      if (takesProgramTitle && text === undefined) return
+      return takeWorkflowStep(run, () => actionStepRunners[step.action](tab, text))
+    }
     const awaitsPrompt = run.inNewTab && run.step === 0
     if (awaitsPrompt && (!run.printed || pane.runningProgram !== undefined)) return
     const quietFor = clock.now() - run.lastOutputAt
@@ -1648,10 +1778,23 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       run.cancelQuietTimer = clock.after(quietBeforeTypingMilliseconds - quietFor, () => checkWorkflowWait(run))
       return
     }
+    takeWorkflowStep(run, () => shellHost.write(run.paneId, `${fillIn(step.type, run.values)}\r`))
+  }
+
+  // Takes the Step, then begins the next. A Pane the Step's action closes stops nothing while the action runs: the next
+  // Step waits on the Tab's focused Pane then.
+  function takeWorkflowStep (run: WorkflowRun, take: () => void) {
     run.cancelLimitTimer?.()
-    shellHost.write(run.paneId, `${fillIn(run.workflow.steps[run.step].type, run.values)}\r`)
+    run.acting = true
+    take()
+    run.acting = false
     run.step += 1
     beginWorkflowStep(run)
+  }
+
+  // The Action Step's text, values filled in; undefined when it gives none.
+  function filledInTextOf (step: ActionStep, values: Record<string, string>) {
+    return 'text' in step && step.text !== undefined ? fillIn(step.text, values) : undefined
   }
 
   function workflowPaneOutput (paneId: PaneId) {
@@ -1681,10 +1824,39 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   // shows its Panes then, so they report no output to wait on.
   function stopWorkflowsWithNoPane () {
     for (const run of workflowRuns) {
-      if (!findPane(run.paneId) || findSessionWithPane(run.paneId)?.status !== 'open' || !findTab(run.tabId)) {
-        endWorkflowRun(run)
-      }
+      if (!run.acting && hasLostItsPane(run)) endWorkflowRun(run)
     }
+  }
+
+  function hasLostItsPane (run: WorkflowRun) {
+    return !findPane(run.paneId) || findSessionWithPane(run.paneId)?.status !== 'open' || !findTab(run.tabId)
+  }
+
+  // The app actions an Action Step runs, on the Workflow's own Tab as if it were the Current Tab. One that asks for text
+  // takes the text given, or else its suggestion, without asking.
+  const actionStepRunners: Record<ActionStepAction, (tab: Tab, text?: string) => void> = {
+    renameSession: (tab, text) => {
+      const session = sessionOfTab(tab.id)
+      if (session) renameSessionTo(session.id, text ?? sessionNameSuggestionOf(tab, session.id))
+    },
+    renameTab: (tab, text) => renameTabTo(tab.id, text ?? renameSuggestionOf(tab)),
+    setSessionRoot: setSessionRootFrom,
+    clearSessionRoot: (tab) => {
+      const session = sessionOfTab(tab.id)
+      if (session) clearSessionRootOf(session.id)
+    },
+    clearTabTitle: (tab) => updateTab(tab.id, clearTitle),
+    hideTab: hideTabNow,
+    splitPaneVertically: (tab) => splitPaneIn(tab, 'vertical'),
+    splitPaneHorizontally: (tab) => splitPaneIn(tab, 'horizontal'),
+    closePane: closeFocusedPaneOf,
+    nextPane: (tab) => focusPaneBy(tab, 1),
+    previousPane: (tab) => focusPaneBy(tab, -1),
+    focusPaneLeft: (tab) => focusPaneTowards(tab, 'left'),
+    focusPaneRight: (tab) => focusPaneTowards(tab, 'right'),
+    focusPaneUp: (tab) => focusPaneTowards(tab, 'up'),
+    focusPaneDown: (tab) => focusPaneTowards(tab, 'down'),
+    clearScrollback: clearScrollbackOf,
   }
 
   // The app actions on the Current Session, by the core's own commands.
@@ -1692,12 +1864,10 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     Exclude<PaletteAction, 'newSession' | 'resetCommandPalettePosition' | 'openSettings' | 'quit' | 'quitAndEndShells'>,
     (sessionId: SessionId) => void
   > = {
-    renameSession: (sessionId) => {
-      const tab = focusedTabOf(sessionId)
-      if (!tab) return
-      const suggestion = uniqueName(folderName(focusedPane(tab).workingDirectory), sessionId)
-      emit({ type: 'askSessionName', sessionId, suggestion })
-    },
+    renameSession: (sessionId) =>
+      withFocusedTabOf(sessionId, (tab) =>
+        emit({ type: 'askSessionName', sessionId, suggestion: sessionNameSuggestionOf(tab, sessionId) })
+      ),
     setSessionRoot: (sessionId) => core.setSessionRoot(sessionId),
     clearSessionRoot: (sessionId) => core.clearSessionRoot(sessionId),
     closeSession: (sessionId) => core.closeSession(sessionId),
@@ -1730,15 +1900,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       const tab = focusedTabOf(sessionId)
       if (tab) emit({ type: 'findInPane', sessionId, paneId: tab.focusedPaneId })
     },
-    // The saved scrollback goes too, so Restore doesn't bring back what was cleared before the terminal reports again.
-    clearScrollback: (sessionId) => {
-      const tab = focusedTabOf(sessionId)
-      if (!tab) return
-      const { [tab.focusedPaneId]: _cleared, ...kept } = scrollback
-      scrollback = kept
-      save()
-      emit({ type: 'clearScrollback', sessionId, paneId: tab.focusedPaneId })
-    },
+    clearScrollback: (sessionId) => withFocusedTabOf(sessionId, clearScrollbackOf),
     changeTheme: (sessionId) => emit({ type: 'pickTheme', sessionId }),
     importTheme: (sessionId) => emit({ type: 'pickThemeImport', sessionId }),
     changeMenuBarIcon: (sessionId) => emit({ type: 'pickMenuBarIcon', sessionId }),
@@ -1887,29 +2049,9 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       appShown = true
       emit({ type: 'showApp', sessionId: state.currentSessionId! })
     }),
-    renameSession: command((sessionId, name) => {
-      const trimmed = name.trim()
-      if (trimmed === '') return
-      updateSession(sessionId, (session) => withName(session, trimmed))
-    }),
-    setSessionRoot: command((sessionId) => {
-      updateSession(sessionId, (session) => {
-        const tab = focusedTab(session)
-        if (!tab) return session
-        const rootDirectory = focusedPane(tab).workingDirectory
-        if (session.name !== undefined) {
-          return rootDirectory === session.rootDirectory ? session : { ...session, rootDirectory }
-        }
-        return withName({ ...session, rootDirectory }, folderName(rootDirectory))
-      })
-    }),
-    clearSessionRoot: command((sessionId) => {
-      updateSession(sessionId, (session) => {
-        if (session.rootDirectory === undefined) return session
-        const { rootDirectory: _cleared, ...cleared } = session
-        return cleared
-      })
-    }),
+    renameSession: command(renameSessionTo),
+    setSessionRoot: command((sessionId) => withFocusedTabOf(sessionId, setSessionRootFrom)),
+    clearSessionRoot: command(clearSessionRootOf),
     closeSession: command((sessionId) => {
       const session = findSession(sessionId)
       if (session?.status !== 'open') return
@@ -1938,42 +2080,16 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       )
       updateSession(sessionId, (session) => ({ ...session, tabs: [...session.tabs, tab], focusedTabId: tab.id }))
     }),
-    splitPane: command((sessionId, direction) => {
-      const rootDirectory = findSession(sessionId)?.rootDirectory
-      updateFocusedTab(sessionId, (tab) => {
-        const current = focusedPane(tab)
-        const pane = openPane(resolveStartDirectory(settings.pane.startDirectory, rootDirectory, current.workingDirectory))
-        return {
-          ...tab,
-          panes: tab.panes.flatMap((candidate) => (candidate === current ? [current, pane] : [candidate])),
-          layout: replacePane(tab.layout, current.id, {
-            type: 'split',
-            direction,
-            first: { type: 'pane', paneId: current.id },
-            second: { type: 'pane', paneId: pane.id },
-          }),
-          focusedPaneId: pane.id,
-        }
-      })
-    }),
-    closePane: command((sessionId) => {
-      const tab = focusedTabOf(sessionId)
-      if (!tab) return
-      const program = programRunningIn(focusedPane(tab))
-      if (program !== undefined) return emit({ type: 'confirmClosePane', paneId: tab.focusedPaneId, program })
-      closePaneNow(tab.focusedPaneId)
-    }),
+    splitPane: command((sessionId, direction) => withFocusedTabOf(sessionId, (tab) => splitPaneIn(tab, direction))),
+    closePane: command((sessionId) => withFocusedTabOf(sessionId, closeFocusedPaneOf)),
     closePaneConfirmed: command((paneId) => {
       if (findPane(paneId)) closePaneNow(paneId)
     }),
-    focusPreviousPane: command((sessionId) => focusPaneBy(sessionId, -1)),
-    focusNextPane: command((sessionId) => focusPaneBy(sessionId, 1)),
-    focusPaneInDirection: command((sessionId, direction) => {
-      updateFocusedTab(sessionId, (tab) => {
-        const neighbour = neighbourOf(tab.layout, tab.focusedPaneId, direction)
-        return neighbour ? withFocusedPane(tab, neighbour) : tab
-      })
-    }),
+    focusPreviousPane: command((sessionId) => withFocusedTabOf(sessionId, (tab) => focusPaneBy(tab, -1))),
+    focusNextPane: command((sessionId) => withFocusedTabOf(sessionId, (tab) => focusPaneBy(tab, 1))),
+    focusPaneInDirection: command((sessionId, direction) =>
+      withFocusedTabOf(sessionId, (tab) => focusPaneTowards(tab, direction))
+    ),
     // Not a command itself, so that cycling Sessions by shortcut keeps its run of presses going.
     keyPressed (sessionId, keyPress) {
       const bound = Object.entries(settings.keyBindings).find(
@@ -1999,22 +2115,9 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     }),
     focusPreviousTab: command((sessionId) => focusTabBy(sessionId, -1)),
     focusNextTab: command((sessionId) => focusTabBy(sessionId, 1)),
-    renameTab: command((tabId, title) => {
-      const trimmed = title.trim()
-      updateTab(tabId, (tab) => {
-        if (trimmed === '') return clearTitle(tab)
-        return trimmed === tab.title ? tab : { ...tab, title: trimmed }
-      })
-    }),
+    renameTab: command(renameTabTo),
     clearTabTitle: command((tabId) => updateTab(tabId, clearTitle)),
-    hideTab: command((sessionId) => {
-      updateSession(sessionId, (session) => {
-        const tab = focusedTab(session)
-        if (!tab || shownTabs(session.tabs).length < 2) return session
-        const tabs = withTabReplaced(session.tabs, tab, { ...tab, hidden: true })
-        return { ...session, tabs, focusedTabId: shownTabTakingPlace(session, tabs).id }
-      })
-    }),
+    hideTab: command((sessionId) => withFocusedTabOf(sessionId, hideTabNow)),
     tabTitle (tabId) {
       const tab = findTab(tabId)
       return tab && titleOf(tab)

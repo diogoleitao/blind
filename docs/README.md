@@ -32,7 +32,7 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 - [Settings](configuration/settings.md): every setting, with its values and default.
 - [Key bindings](configuration/key-bindings.md): every action's shortcut, and how to rebind it.
 - [Theme files](configuration/theme-files.md): write a Theme file, or import one from another terminal.
-- [Workflow files](configuration/workflow-files.md): write a Workflow file, its Type Steps and placeholders.
+- [Workflow files](configuration/workflow-files.md): write a Workflow file, its Type and Action Steps and placeholders.
 - [Activity Sound](configuration/activity-sound.md): the sound a Pane gaining Activity plays, when it plays, and how to choose it.
 
 ## The `blind` command

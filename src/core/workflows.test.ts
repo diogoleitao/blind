@@ -20,6 +20,32 @@ describe('loading Workflow files', () => {
     })
   })
 
+  it('loads Action Steps, with and without text', () => {
+    const loaded = loadWorkflows([
+      {
+        fileName: 'pr_review.jsonc',
+        text: `{
+          "name": "PR review",
+          "steps": [{ "action": "splitPaneVertically" }, { "action": "renameTab" }, { "action": "renameTab", "text": "review {id}" }]
+        }`,
+      },
+    ])
+
+    expect(loaded).toEqual({
+      workflows: [
+        {
+          name: 'PR review',
+          steps: [
+            { action: 'splitPaneVertically' },
+            { action: 'renameTab' },
+            { action: 'renameTab', text: 'review {id}' },
+          ],
+        },
+      ],
+      rejected: [],
+    })
+  })
+
   it.each([
     ['not JSON', '{ "name": "Deploy", '],
     ['no name', '{ "steps": [{ "type": "make deploy" }] }'],
@@ -27,6 +53,15 @@ describe('loading Workflow files', () => {
     ['no Steps', '{ "name": "Deploy", "steps": [] }'],
     ['a Step that is no Type Step', '{ "name": "Deploy", "steps": [{ "run": "make deploy" }] }'],
     ['a Type Step that is no text', '{ "name": "Deploy", "steps": [{ "type": 42 }] }'],
+    ['an action Steps cannot run, such as Change Theme', '{ "name": "Deploy", "steps": [{ "action": "changeTheme" }] }'],
+    ['an action Steps cannot run, such as New Tab', '{ "name": "Deploy", "steps": [{ "action": "newTab" }] }'],
+    ['an action Steps cannot run, such as Quit', '{ "name": "Deploy", "steps": [{ "action": "quit" }] }'],
+    ['an action Steps cannot run, such as Run Workflow', '{ "name": "Deploy", "steps": [{ "action": "runWorkflow" }] }'],
+    ['an action no app has', '{ "name": "Deploy", "steps": [{ "action": "deploy" }] }'],
+    ['text for an action that asks for none', '{ "name": "Deploy", "steps": [{ "action": "hideTab", "text": "x" }] }'],
+    ['text that is no text', '{ "name": "Deploy", "steps": [{ "action": "renameTab", "text": 42 }] }'],
+    ['a Step both typing and acting', '{ "name": "Deploy", "steps": [{ "type": "make", "action": "hideTab" }] }'],
+    ['a field no Action Step has', '{ "name": "Deploy", "steps": [{ "action": "hideTab", "wait": 1 }] }'],
     ['a field no Workflow has', '{ "name": "Deploy", "steps": [{ "type": "make deploy" }], "tab": "new" }'],
   ])('skips and names a file with %s', (_case, text) => {
     const loaded = loadWorkflows([
@@ -72,6 +107,15 @@ describe("a Workflow's placeholders", () => {
       { name: 'id', optional: false },
       { name: 'repo_1', optional: false },
       { name: 'extra', optional: true },
+    ])
+  })
+
+  it("includes those in an Action Step's text", () => {
+    const steps = [{ type: 'claude' }, { action: 'renameTab' as const, text: 'review {repo} {id}' }]
+
+    expect(placeholdersOf({ name: 'PR review', steps })).toEqual([
+      { name: 'repo', optional: false },
+      { name: 'id', optional: false },
     ])
   })
 

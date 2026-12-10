@@ -1,6 +1,6 @@
 # Workflows
 
-A Workflow is a named, fixed list of Steps for something you do regularly, such as starting a PR review: open a Tab, start `claude`, then type `/review pr <id>`. You write each one as a [Workflow file](../configuration/workflow-files.md) and start it from the [Command Palette](command-palette.md).
+A Workflow is a named, fixed list of Steps for something you do regularly, such as starting a PR review: open a Tab, start `claude` on `/review pr <id>`, then name the Tab after Claude's session. You write each one as a [Workflow file](../configuration/workflow-files.md) and start it from the [Command Palette](command-palette.md).
 
 ## Starting one
 
@@ -18,11 +18,27 @@ Values are typed exactly as you give them, with no shell escaping; see [Workflow
 
 By default a Workflow opens a new Tab, the way New Tab does, in the directory [`tab.startDirectory`](../configuration/settings.md#tabstartdirectory) picks. Set [`workflow.tab`](../configuration/settings.md#workflowtab) to `current` to run it in the Current Tab instead. Then, when the Current Pane runs a program, blind asks first; Cancel runs nothing.
 
-A running Workflow keeps acting on the Tab it started in, even after you move to another Tab or Session. Closing that Tab, the Pane it types into, or that Tab's Session stops it.
+A running Workflow keeps acting on the Tab it started in, even after you move to another Tab or Session. Closing that Tab, the Pane a Step waits on, or that Tab's Session stops it. A Close Pane Step closing that Pane doesn't: the next Step goes on in the Pane focused after.
 
 ## Type Steps
 
 A Type Step types its text, values filled in, into the focused Pane of the Workflow's Tab, then presses Enter. It waits first until that Pane's output has been quiet for 500 ms. In a new Tab, the first Type Step also waits for the Shell to be idle at its prompt: to have printed something, and to run no program.
+
+## Action Steps
+
+An Action Step runs an app action the Command Palette lists on the Workflow's Tab and its focused Pane, as if that Tab were the Current Tab, wherever you are. These are the actions a Step can run:
+
+- Rename Session, Set Session Root, Clear Session Root
+- Rename Tab, Clear Tab Title, Hide Tab
+- Split Pane Vertically, Split Pane Horizontally, Close Pane
+- Next Pane, Previous Pane, Focus Pane Left, Focus Pane Right, Focus Pane Above, Focus Pane Below
+- Clear Scrollback
+
+Rename Tab and Rename Session never ask. Given text, they use it, values filled in. Without it, they take what they would suggest: Rename Session the folder name of the focused Pane's directory, Rename Tab the focused Pane's Program Title, as [`tab.renameSuggestion`](../configuration/settings.md#tabrenamesuggestion) picks it.
+
+Rename Tab with no text waits until the program in the focused Pane has set a title it would suggest: by default, until Claude Code has. That's how the PR review [example](../configuration/workflow-files.md#action-steps) names its Tab `review-pr-<id>`: `claude -n` sets Claude's session name, which Claude shows as its title. Every other Action Step runs at once.
+
+## Time limit
 
 A wait longer than 30 seconds stops the Workflow, and a Banner names the Workflow and the number of the Step it stopped at, such as `PR review stopped at Step 2`.
 

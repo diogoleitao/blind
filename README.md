@@ -17,7 +17,7 @@ Terminal windows get buried under everything else, and each project's tabs and s
 - [**Tabs and Panes**](docs/features/tabs-and-panes.md): splits that nest without limit, and Tab titles that follow the running program.
 - [**Hidden Tabs**](docs/features/hidden-tabs.md): `Cmd+H` takes a Tab out of the Tab bar without closing it.
 - [**Command Palette**](docs/features/command-palette.md): `Cmd+K` searches every Session, Tab, Pane, Workflow and action.
-- [**Workflows**](docs/features/workflows.md): a fixed list of Steps for something you do regularly, such as starting a PR review, typed into a new Tab from the Command Palette.
+- [**Workflows**](docs/features/workflows.md): a fixed list of Steps for something you do regularly, such as starting a PR review, typed and run in a new Tab from the Command Palette.
 - [**Activity**](docs/features/activity.md): a dot on every Pane whose program wants your attention, listed in the Activity Sidebar.
 - [**Inside a Pane**](docs/features/inside-a-pane.md): clickable links, Find in Pane, and `TERM_PROGRAM=blind`.
 - [**Appearance**](docs/features/appearance.md): built-in and imported Themes, and see-through, blurred windows.
