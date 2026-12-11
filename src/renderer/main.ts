@@ -14,6 +14,7 @@ import { isNotification, notificationOscs, programStatus, programStatusSupported
 import { mixColours, withOpacity } from '../core/colours'
 import { defaultSettings } from '../core/config'
 import type { KindMarker, PaletteResult, QuitSession, ShownWorkflowImport } from '../core/core'
+import { matchCountText } from '../core/find-in-pane'
 import type { KeyPress } from '../core/key-bindings'
 import type { PaneRect } from '../core/layout'
 import { findLinks } from '../core/links'
@@ -339,17 +340,15 @@ function searchOptions ({ terminal }: Theme): ISearchOptions {
   }
 }
 
-// Without an index, there were more matches than are highlighted.
 function showFindResults (resultIndex: number, resultCount: number) {
-  if (findInput.value === '') findCount.textContent = ''
-  else if (resultCount === 0) findCount.textContent = 'No matches'
-  else if (resultIndex === -1) findCount.textContent = `${resultCount}+ matches`
-  else findCount.textContent = `${resultIndex + 1} of ${resultCount}`
+  findCount.textContent = matchCountText(findInput.value, resultIndex, resultCount)
 }
 
-// Opening again, e.g. by Cmd+F while it's open, selects what was searched for, so typing replaces it.
+// Opening again, e.g. by Cmd+F while it's open, selects what was searched for, so typing replaces it. Opening drops the
+// text selected in the Pane's terminal, as searching starts from a selection, so the first match is the newest.
 function openFind (paneId: PaneId) {
   if (findingPaneId !== undefined && findingPaneId !== paneId) closeFind()
+  terminals.get(paneId)?.terminal.clearSelection()
   findingPaneId = paneId
   findBar.hidden = false
   findInput.focus()
@@ -367,24 +366,39 @@ function closeFind () {
   pane?.terminal.focus()
 }
 
-// Typing searches on from the current match, keeping it while it still matches.
-function find (direction: 'next' | 'previous', incremental = false) {
+// Matches go from the newest, the last in the scrollback, to the oldest. Searching goes on from the current match, the
+// terminal's selection, and starts from the newest match when there's none.
+function find (direction: 'older' | 'newer') {
   const pane = findingPaneId && terminals.get(findingPaneId)
   if (!pane) return
   if (findInput.value === '') {
     pane.search.clearDecorations()
+    pane.terminal.clearSelection()
     showFindResults(-1, 0)
     return
   }
-  const options = { ...searchOptions(theme), incremental }
-  if (direction === 'next') pane.search.findNext(findInput.value, options)
-  else pane.search.findPrevious(findInput.value, options)
+  const options = searchOptions(theme)
+  if (direction === 'older') pane.search.findPrevious(findInput.value, options)
+  else pane.search.findNext(findInput.value, options)
 }
 
-findInput.addEventListener('input', () => find('next', true))
+// Typing keeps the current match while it still matches what's typed, e.g. `fo` then `o` of the same `foo`. Otherwise
+// the search addon goes on to an older match, so this starts again from the newest.
+function findAsTyped () {
+  const pane = findingPaneId && terminals.get(findingPaneId)
+  if (!pane) return
+  const current = pane.terminal.getSelectionPosition()
+  find('older')
+  const found = pane.terminal.getSelectionPosition()
+  if (!current || !found || (found.start.x === current.start.x && found.start.y === current.start.y)) return
+  pane.terminal.clearSelection()
+  find('older')
+}
+
+findInput.addEventListener('input', findAsTyped)
 findInput.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closeFind()
-  else if (event.key === 'Enter') find(event.shiftKey ? 'previous' : 'next')
+  else if (event.key === 'Enter') find(event.shiftKey ? 'newer' : 'older')
   else return
   event.preventDefault()
 })

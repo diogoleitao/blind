@@ -6,7 +6,7 @@
 
 ## Find in Pane
 
-`Cmd+F`, or the Find in Pane action, searches the Pane's scrollback and shows the match count.
+`Cmd+F`, or the Find in Pane action, searches the Pane's scrollback and shows the match count. Matches go from the newest to the oldest: typing selects the newest match, `Enter` selects the next older one and `Shift+Enter` the next newer one, wrapping around at either end. The newest match is `1 of` the count. Opening Find in Pane drops any text selected in the Pane.
 
 ## Clear Scrollback
 
