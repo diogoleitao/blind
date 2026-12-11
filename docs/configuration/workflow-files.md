@@ -49,7 +49,7 @@ A file that isn't JSON with comments, has no `name` or no Steps, has a Step blin
 | `focusPaneRight` | Focus Pane Right | no |
 | `focusPaneUp` | Focus Pane Above | no |
 | `focusPaneDown` | Focus Pane Below | no |
-| `clearScrollback` | Clear Scrollback | no |
+| `clearScreen` | Clear Screen | no |
 
 No other action can be a Step: not those that open a list or a file picker, such as Change Theme, those that move to, open, close or delete another Session or Tab, such as New Tab, the Quit actions, those about the app rather than the Tab, such as Open Settings, nor Run Workflow, New Workflow or Import Workflow.
 

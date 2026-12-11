@@ -11,6 +11,7 @@ import {
 import '@xterm/xterm/css/xterm.css'
 import { type ActivitySidebarRow, movedSelection, selectionAfter } from '../core/activity-sidebar'
 import { isNotification, notificationOscs, programStatus, programStatusSupported } from '../core/attention'
+import { clearScreen } from '../core/clear-screen'
 import { mixColours, withOpacity } from '../core/colours'
 import { defaultSettings } from '../core/config'
 import type { KindMarker, PaletteResult, QuitSession, ShownWorkflowImport } from '../core/core'
@@ -19,6 +20,7 @@ import type { KeyPress } from '../core/key-bindings'
 import type { PaneRect } from '../core/layout'
 import { findLinks } from '../core/links'
 import { defaultPalettePosition, palettePositionWithinWindow } from '../core/palette-position'
+import { type ScrollRegion, watchScrollRegion } from '../core/scroll-region'
 import type { PaneId } from '../core/state'
 import { terminalInput } from '../core/terminal-keys'
 import { ansiColourNames, type ReadyThemeImport, type ThemeImport, themeImportRefusalMessage } from '../core/theme-import'
@@ -42,6 +44,7 @@ interface PaneTerminal {
   fit: FitAddon;
   serialize: SerializeAddon;
   search: SearchAddon;
+  scrollRegion: () => ScrollRegion | undefined;
   // Pending while output waits to be reported.
   reportTimer?: ReturnType<typeof setTimeout>;
 }
@@ -172,6 +175,7 @@ function openPane (rect: PaneRect): PaneTerminal {
   search.onDidChangeResults(({ resultIndex, resultCount }) => {
     if (findingPaneId === paneId) showFindResults(resultIndex, resultCount)
   })
+  const scrollRegion = watchScrollRegion(terminal)
   terminal.open(terminalElement)
   fit.fit()
   terminal.onData((data) => blind.writeToPane(paneId, data))
@@ -179,7 +183,7 @@ function openPane (rect: PaneRect): PaneTerminal {
   terminal.onTitleChange((title) => blind.reportTitle(paneId, title))
   element.addEventListener('mousedown', () => blind.focusPane(paneId))
   blind.attachPane(paneId, { cols: terminal.cols, rows: terminal.rows })
-  return { element, terminal, fit, serialize, search }
+  return { element, terminal, fit, serialize, search, scrollRegion }
 }
 
 // Passes on what asks for the user's attention: a program's OSC 7501 status reports, its query answered so it sends
@@ -284,14 +288,15 @@ window.addEventListener('keyup', (event) => holdCmd(event.metaKey), true)
 window.addEventListener('mousemove', (event) => holdCmd(event.metaKey), true)
 window.addEventListener('blur', () => holdCmd(false))
 
-// The Pane's terminal clears its scrollback and screen, keeping the line the cursor is on, usually the Shell's prompt.
-// A full-screen program's screen is left alone, since clearing would only blank the program's screen while its
-// scrollback stays out of reach. Either way the terminal reports what it holds, so Restore brings back no more.
-function clearScrollback (paneId: PaneId) {
+// The Pane's terminal clears its screen into the scrollback, its cursor's line, usually the Shell's prompt, going to the
+// top. The view then goes to the prompt, and the terminal reports what it holds for Restore.
+function clearPaneScreen (paneId: PaneId) {
   const pane = terminals.get(paneId)
   if (!pane) return
-  if (pane.terminal.buffer.active.type === 'normal') pane.terminal.clear()
-  reportScrollback(paneId, pane)
+  clearScreen(pane.terminal, pane.scrollRegion, () => {
+    pane.terminal.scrollToBottom()
+    reportScrollback(paneId, pane)
+  })
 }
 
 // The text field taking typing, e.g. the Command Palette's or the find bar's; absent while a terminal takes it.
@@ -1332,7 +1337,7 @@ blind.onPaneData(writeToTerminal)
 blind.onFlushScrollback(() => terminals.forEach((pane, paneId) => reportScrollback(paneId, pane)))
 blind.onSessionView(render)
 blind.onFindInPane(openFind)
-blind.onClearScrollback(clearScrollback)
+blind.onClearScreen(clearPaneScreen)
 blind.onCopy(copySelection)
 blind.onPaste(paste)
 window.addEventListener('resize', () => {

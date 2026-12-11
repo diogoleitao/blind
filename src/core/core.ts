@@ -162,8 +162,8 @@ export type Effect =
   | { type: 'themesRejected'; rejected: string[] }
   // Opens a search over the Pane's scrollback in the Session's window.
   | { type: 'findInPane'; sessionId: SessionId; paneId: PaneId }
-  // Clears the scrollback of the Pane's terminal in the Session's window.
-  | { type: 'clearScrollback'; sessionId: SessionId; paneId: PaneId }
+  // Moves the screen of the Pane's terminal in the Session's window into its scrollback, up to the cursor's line.
+  | { type: 'clearScreen'; sessionId: SessionId; paneId: PaneId }
   // Copies what is selected in the Session's window: in its focused Pane's terminal, or in a text field it has open.
   | { type: 'copy'; sessionId: SessionId }
   // Pastes the clipboard's text where the Session's window takes typing.
@@ -241,7 +241,7 @@ export const paletteActionLabels = {
   focusPaneDown: 'Focus Pane Below',
   toggleActivitySidebar: 'Toggle Activity Sidebar',
   findInPane: 'Find in Pane',
-  clearScrollback: 'Clear Scrollback',
+  clearScreen: 'Clear Screen',
   runWorkflow: 'Run Workflow',
   newWorkflow: 'New Workflow',
   importWorkflow: 'Import Workflow',
@@ -1029,14 +1029,10 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     })
   }
 
-  // The saved scrollback goes too, so Restore doesn't bring back what was cleared before the terminal reports again.
-  function clearScrollbackOf (tab: Tab) {
+  // Clears the screen of the Tab's focused Pane into its scrollback. Its saved scrollback stays for Restore.
+  function clearScreenOf (tab: Tab) {
     const session = sessionOfTab(tab.id)
-    if (!session) return
-    const { [tab.focusedPaneId]: _cleared, ...kept } = scrollback
-    scrollback = kept
-    save()
-    emit({ type: 'clearScrollback', sessionId: session.id, paneId: tab.focusedPaneId })
+    if (session) emit({ type: 'clearScreen', sessionId: session.id, paneId: tab.focusedPaneId })
   }
 
   // The Tabs the Tab bar shows: every Tab but the Hidden Tabs, in order.
@@ -1927,7 +1923,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     focusPaneRight: (tab) => focusPaneTowards(tab, 'right'),
     focusPaneUp: (tab) => focusPaneTowards(tab, 'up'),
     focusPaneDown: (tab) => focusPaneTowards(tab, 'down'),
-    clearScrollback: clearScrollbackOf,
+    clearScreen: clearScreenOf,
   }
 
   // The app actions on the Current Session, by the core's own commands.
@@ -1971,7 +1967,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       const tab = focusedTabOf(sessionId)
       if (tab) emit({ type: 'findInPane', sessionId, paneId: tab.focusedPaneId })
     },
-    clearScrollback: (sessionId) => withFocusedTabOf(sessionId, clearScrollbackOf),
+    clearScreen: (sessionId) => withFocusedTabOf(sessionId, clearScreenOf),
     changeTheme: (sessionId) => emit({ type: 'pickTheme', sessionId }),
     importTheme: (sessionId) => emit({ type: 'pickThemeImport', sessionId }),
     changeMenuBarIcon: (sessionId) => emit({ type: 'pickMenuBarIcon', sessionId }),

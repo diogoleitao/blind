@@ -19,7 +19,7 @@ const otherActionStepActions = [
   'focusPaneRight',
   'focusPaneUp',
   'focusPaneDown',
-  'clearScrollback',
+  'clearScreen',
 ] as const satisfies readonly PaletteAction[]
 
 export type ActionStepAction = (typeof textActionStepActions)[number] | (typeof otherActionStepActions)[number]

@@ -96,6 +96,50 @@ describe('a headless Pane', () => {
     expect(scrollback).not.toContain('\x1b[?2004h')
   })
 
+  it("clears the screen into the scrollback, the cursor's line and those below it moving to the top", async () => {
+    const { pane } = startPane()
+    pane.write('one\r\ntwo\r\n$ \r\n  completion\x1b[3;3H')
+
+    pane.clearScreen()
+
+    const terminal = await replayedInto(await pane.replay())
+    expect(screenText(terminal)).toBe('$ \n  completion')
+    expect([terminal.buffer.active.cursorY, terminal.buffer.active.cursorX]).toEqual([0, 2])
+    expect(await pane.scrollback()).toMatch(/^one\r\ntwo\r\n\$ \r\n {2}completion/)
+  })
+
+  it("leaves a full-screen program's screen as it is on Clear Screen", async () => {
+    const { pane } = startPane()
+    pane.write('$ vim\r\n\x1b[?1049h\x1b[H~\r\n~\r\n~\x1b[3;1H')
+
+    pane.clearScreen()
+
+    const terminal = await replayedInto(await pane.replay())
+    expect(screenText(terminal)).toBe('~\n~\n~')
+    expect([terminal.buffer.active.cursorY, terminal.buffer.active.cursorX]).toEqual([2, 0])
+  })
+
+  it('leaves the screen as it is on Clear Screen while a program has set a scroll region', async () => {
+    const { pane } = startPane()
+    pane.write('one\r\ntwo\r\n\x1b[2;8r\x1b[3;1H$ ')
+
+    pane.clearScreen()
+
+    const terminal = await replayedInto(await pane.replay())
+    expect(screenText(terminal)).toBe('one\ntwo\n$')
+    expect([terminal.buffer.active.cursorY, terminal.buffer.active.cursorX]).toEqual([2, 2])
+  })
+
+  it('clears the screen again once the scroll region is the whole screen', async () => {
+    const { pane } = startPane()
+    pane.write('one\r\n\x1b[2;8r\x1b[r\x1b[2;1H$ ')
+
+    pane.clearScreen()
+
+    const terminal = await replayedInto(await pane.replay())
+    expect([terminal.buffer.active.cursorY, terminal.buffer.active.cursorX]).toEqual([0, 2])
+  })
+
   it('keeps as many lines of scrollback as it was last told to', async () => {
     const { pane } = startPane()
 

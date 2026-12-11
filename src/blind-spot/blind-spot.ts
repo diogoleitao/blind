@@ -321,6 +321,7 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
     if (message.type === 'attach') await attach(message.paneId)
     if (message.type === 'windowClosed') windowClosed(message.paneId)
     if (message.type === 'reportTitle') reportTitle(message.paneId, message.title)
+    if (message.type === 'clearScreen') shells.get(message.paneId)?.headless.clearScreen()
     if (message.type === 'setScrollbackLines') {
       for (const running of shells.values()) running.headless.setScrollbackLines(message.lines)
     }

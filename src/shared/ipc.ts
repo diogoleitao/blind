@@ -85,7 +85,7 @@ export const channels = {
   showWorkflowImport: 'workflowImport:show',
   saveWorkflowImport: 'workflowImport:save',
   findInPane: 'pane:find',
-  clearScrollback: 'pane:clear',
+  clearScreen: 'pane:clear',
   copy: 'clipboard:copy',
   copyText: 'clipboard:write',
   showCopyBanner: 'clipboard:banner',
@@ -173,8 +173,8 @@ export interface BlindApi {
   saveWorkflowImport(): void;
   // Called when the Pane's scrollback should be searched.
   onFindInPane(listener: (paneId: PaneId) => void): void;
-  // Called when the Pane's scrollback should be cleared.
-  onClearScrollback(listener: (paneId: PaneId) => void): void;
+  // Called when the Pane's screen should be cleared into its scrollback.
+  onClearScreen(listener: (paneId: PaneId) => void): void;
   // Called when what is selected should be copied, which the listener sends to `copyText`.
   onCopy(listener: () => void): void;
   // Puts the text on the clipboard.

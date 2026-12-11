@@ -24,6 +24,8 @@ export interface BlindSpotShellHost extends ShellHost {
   // What Blind Spot does with the Shells should the app go without ending them.
   setOnQuit(onQuit: ShellOnQuit): void;
   resize(paneId: PaneId, size: TerminalSize): void;
+  // The Pane's window cleared its terminal's screen into the scrollback.
+  clearScreen(paneId: PaneId): void;
   // A title the Pane's terminal read from its output, passed on once the running program has been read after it.
   reportTitle(paneId: PaneId, title: string): void;
   // The app is going: Blind Spot keeps the Shells, unless told to end them, and is not started again.
@@ -279,6 +281,9 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     },
     resize (paneId, { cols, rows }) {
       send({ type: 'resize', paneId, cols, rows })
+    },
+    clearScreen (paneId) {
+      send({ type: 'clearScreen', paneId })
     },
     reportTitle (paneId, title) {
       send({ type: 'reportTitle', paneId, title })

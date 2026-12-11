@@ -34,7 +34,7 @@ describe('loading Workflow files', () => {
         fileName: 'pr_review.jsonc',
         text: `{
           "name": "PR review",
-          "steps": [{ "action": "splitPaneVertically" }, { "action": "renameTab" }, { "action": "renameTab", "text": "review {id}" }]
+          "steps": [{ "action": "splitPaneVertically" }, { "action": "renameTab" }, { "action": "renameTab", "text": "review {id}" }, { "action": "clearScreen" }]
         }`,
       },
     ])
@@ -47,6 +47,7 @@ describe('loading Workflow files', () => {
             { action: 'splitPaneVertically' },
             { action: 'renameTab' },
             { action: 'renameTab', text: 'review {id}' },
+            { action: 'clearScreen' },
           ],
         },
       ],
@@ -66,6 +67,7 @@ describe('loading Workflow files', () => {
     ['an action Steps cannot run, such as Quit', '{ "name": "Deploy", "steps": [{ "action": "quit" }] }'],
     ['an action Steps cannot run, such as Run Workflow', '{ "name": "Deploy", "steps": [{ "action": "runWorkflow" }] }'],
     ['an action no app has', '{ "name": "Deploy", "steps": [{ "action": "deploy" }] }'],
+    ['Clear Scrollback, which Clear Screen replaced', '{ "name": "Deploy", "steps": [{ "action": "clearScrollback" }] }'],
     ['text for an action that asks for none', '{ "name": "Deploy", "steps": [{ "action": "hideTab", "text": "x" }] }'],
     ['text that is no text', '{ "name": "Deploy", "steps": [{ "action": "renameTab", "text": 42 }] }'],
     ['a Step both typing and acting', '{ "name": "Deploy", "steps": [{ "type": "make", "action": "hideTab" }] }'],

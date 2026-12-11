@@ -87,8 +87,8 @@ const api: BlindApi = {
   onFindInPane: (listener) => {
     ipcRenderer.on(channels.findInPane, (_event, paneId) => listener(paneId))
   },
-  onClearScrollback: (listener) => {
-    ipcRenderer.on(channels.clearScrollback, (_event, paneId) => listener(paneId))
+  onClearScreen: (listener) => {
+    ipcRenderer.on(channels.clearScreen, (_event, paneId) => listener(paneId))
   },
   onCopy: (listener) => {
     ipcRenderer.on(channels.copy, () => listener())

@@ -304,8 +304,10 @@ app.whenReady().then(async () => {
       app.quit()
     }
     if (effect.type === 'findInPane') windows.get(effect.sessionId)?.webContents.send(channels.findInPane, effect.paneId)
-    if (effect.type === 'clearScrollback') {
-      windows.get(effect.sessionId)?.webContents.send(channels.clearScrollback, effect.paneId)
+    // The Pane's headless terminal in Blind Spot clears its screen too, so a window reopened onto the Shell shows it so.
+    if (effect.type === 'clearScreen') {
+      windows.get(effect.sessionId)?.webContents.send(channels.clearScreen, effect.paneId)
+      shellHost.clearScreen(effect.paneId)
     }
     if (effect.type === 'copy') windows.get(effect.sessionId)?.webContents.send(channels.copy)
     // The clipboard is read asynchronously; a window that closed meanwhile gets nothing.

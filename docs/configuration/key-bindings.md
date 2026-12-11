@@ -43,7 +43,7 @@ Each action's shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Opt
 | `focusPaneDown` | Focus Pane Below | `Cmd+Alt+Down` |
 | `toggleActivitySidebar` | Toggle Activity Sidebar | `Cmd+B` |
 | `findInPane` | Find in Pane | `Cmd+F` |
-| `clearScrollback` | Clear Scrollback | `Cmd+Shift+K` |
+| `clearScreen` | Clear Screen | `Cmd+Shift+K` |
 | `runWorkflow` | Run Workflow | unbound |
 | `newWorkflow` | New Workflow | unbound |
 | `importWorkflow` | Import Workflow | unbound |

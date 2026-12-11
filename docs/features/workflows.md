@@ -56,7 +56,7 @@ An Action Step runs an app action the Command Palette lists on the Workflow's Ta
 - Rename Tab, Clear Tab Title, Hide Tab
 - Split Pane Vertically, Split Pane Horizontally, Close Pane
 - Next Pane, Previous Pane, Focus Pane Left, Focus Pane Right, Focus Pane Above, Focus Pane Below
-- Clear Scrollback
+- Clear Screen
 
 Rename Tab and Rename Session never ask. Given text, they use it, values filled in. Without it, they take what they would suggest: Rename Session the folder name of the focused Pane's directory, Rename Tab the focused Pane's Program Title, as [`tab.renameSuggestion`](../configuration/settings.md#tabrenamesuggestion) picks it.
 

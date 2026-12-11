@@ -817,6 +817,22 @@ describe('key bindings', () => {
     expect(core.state().sessions[0].focusedTabId).toBe(core.state().sessions[0].tabs[1].id)
   })
 
+  it('bind Clear Screen and reject Clear Scrollback, which it replaced', () => {
+    const { core, effects } = startCore(
+      undefined,
+      '{ "keyBindings": { "clearScreen": "Cmd+L", "clearScrollback": "Cmd+Shift+L" } }'
+    )
+    const sessionId = core.state().sessions[0].id
+    const paneId = core.state().sessions[0].tabs[0].focusedPaneId
+
+    core.keyPressed(sessionId, press('l', 'KeyL', 'meta'))
+
+    expect(effects).toEqual([
+      { type: 'settingsRejected', settings: ['keyBindings.clearScrollback'] },
+      { type: 'clearScreen', sessionId, paneId },
+    ])
+  })
+
   it("reject shortcuts without Cmd or Ctrl, which would take typed characters from the Pane's terminal", () => {
     const { core, effects } = startCore(
       undefined,
@@ -847,26 +863,24 @@ describe('terminal input', () => {
     expect(effects).toEqual([{ type: 'findInPane', sessionId, paneId: topRight }])
   })
 
-  it("clears the focused Pane's scrollback with Cmd+Shift+K", () => {
+  it("clears the focused Pane's screen with Cmd+Shift+K", () => {
     const { core, effects, sessionId, left } = startWithThreePanes()
     core.focusPane(left)
 
     expect(core.keyPressed(sessionId, press('K', 'KeyK', 'meta', 'shift'))).toBe(true)
 
-    expect(effects).toEqual([{ type: 'clearScrollback', sessionId, paneId: left }])
+    expect(effects).toEqual([{ type: 'clearScreen', sessionId, paneId: left }])
   })
 
-  it("leaves a cleared Pane's scrollback out of Restore, keeping the other Panes'", () => {
+  it("keeps a Pane's scrollback for Restore after Clear Screen", () => {
     const before = startWithThreePanes()
     before.core.scrollbackChanged(before.left, '$ ls\r\nsrc')
-    before.core.scrollbackChanged(before.topRight, '$ pwd\r\n/Users/me')
     before.core.focusPane(before.left)
 
     before.core.keyPressed(before.sessionId, press('K', 'KeyK', 'meta', 'shift'))
     const after = startCore(before.stateStore)
 
-    expect(after.core.scrollback(before.left)).toBeUndefined()
-    expect(after.core.scrollback(before.topRight)).toEqual({ text: '$ pwd\r\n/Users/me', savedAt: 1_000 })
+    expect(after.core.scrollback(before.left)).toEqual({ text: '$ ls\r\nsrc', savedAt: 1_000 })
   })
 
   it("copies with Cmd+C and pastes with Cmd+V in the Session's window", () => {
@@ -4538,7 +4552,7 @@ describe('the Command Palette', () => {
       'action Focus Pane Below',
       'action Toggle Activity Sidebar',
       'action Find in Pane',
-      'action Clear Scrollback',
+      'action Clear Screen',
       'action New Workflow',
       'action Import Workflow',
       'action Change Theme',
@@ -4618,7 +4632,6 @@ describe('the Command Palette', () => {
       'action Focus Pane Below',
       'action Toggle Activity Sidebar',
       'action Change Menu Bar Icon',
-      'action Clear Scrollback',
     ])
   })
 

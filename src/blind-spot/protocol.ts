@@ -7,7 +7,7 @@ import type { PaneId } from '../core/state'
 // an app finds a Blind Spot from another version and ends it. The `hello`, `welcome` and `shutdown` messages never
 // change, so that any app can tell any Blind Spot's version and end it, except to gain optional fields, which leaves
 // the version as it is: an app then hears none from an older Blind Spot of the same version.
-export const protocolVersion = 1
+export const protocolVersion = 2
 
 export type AppMessage =
   | { type: 'hello'; version: number; onQuit: ShellOnQuit }
@@ -35,6 +35,8 @@ export type AppMessage =
   | { type: 'windowClosed'; paneId: PaneId }
   // A title the Pane's window read from its output.
   | { type: 'reportTitle'; paneId: PaneId; title: string }
+  // The Pane's window cleared its terminal's screen into the scrollback, which its headless terminal does too.
+  | { type: 'clearScreen'; paneId: PaneId }
   | { type: 'setScrollbackLines'; lines: number }
   // Asks for every windowless Pane's scrollback now, answered with `windowlessScrollbackReported` once sent.
   | { type: 'reportWindowlessScrollback'; requestId: number }

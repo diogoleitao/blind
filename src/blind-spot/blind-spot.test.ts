@@ -235,6 +235,30 @@ describe('Blind Spot', () => {
     expect(await screenOf(replay)).toBe('\nediting')
   })
 
+  it('shows the next app a Pane whose screen was cleared as it was left, the prompt on top and the output above it', async () => {
+    const world = createWorld()
+    const first = world.app()
+    await first.host.connect()
+    first.host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    await attachWindow(first.host, 'pane-1')
+    world.ptys[0].output('$ ls\r\nsrc\r\n$ ')
+
+    first.host.clearScreen('pane-1')
+    first.host.close()
+    const next = world.app()
+    await next.host.connect()
+
+    const window = await attachWindow(next.host, 'pane-1')
+    const terminal = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
+    await new Promise<void>((resolve) => terminal.write(window.received.join(''), resolve))
+    const buffer = terminal.buffer.active
+    expect([buffer.baseY, buffer.cursorY, buffer.cursorX]).toEqual([2, 0, 2])
+    expect(buffer.getLine(buffer.baseY)!.translateToString(true)).toBe('$ ')
+    expect(buffer.getLine(0)!.translateToString(true)).toBe('$ ls')
+    terminal.dispose()
+  })
+
   it('hands the next app what each Pane reported while no app was there, in order', async () => {
     const world = createWorld()
     const first = world.app()

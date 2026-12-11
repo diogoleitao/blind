@@ -8,6 +8,8 @@ import {
   programStatusSupported,
   type ProgramStatusReport,
 } from '../core/attention'
+import { clearScreen } from '../core/clear-screen'
+import { watchScrollRegion } from '../core/scroll-region'
 
 const { Terminal: HeadlessTerminal } = headless
 
@@ -20,6 +22,8 @@ export interface HeadlessPane {
   watch(watching: boolean): void;
   // As a window's terminal takes a change to the scrollback lines setting.
   setScrollbackLines(lines: number): void;
+  // As the Pane's window clears its terminal's screen, once everything written so far is in.
+  clearScreen(): void;
   // What a fresh terminal is written first to take this one's place: its screen, scrollback, cursor and every mode the
   // program set, once everything written so far is in.
   replay(): Promise<string>;
@@ -60,13 +64,11 @@ export function createHeadlessPane (options: HeadlessPaneOptions): HeadlessPane 
   let watching = false
   // Each mode's last state, set or reset, by its number.
   const modes = new Map<number, boolean>()
-  // Absent while the scroll region is the whole screen.
-  let scrollRegion: { top: number; bottom: number } | undefined
+  const scrollRegion = watchScrollRegion(terminal)
   let lineDrawing = false
 
   function forget () {
     modes.clear()
-    scrollRegion = undefined
     lineDrawing = false
   }
 
@@ -80,12 +82,6 @@ export function createHeadlessPane (options: HeadlessPaneOptions): HeadlessPane 
   // Returning false leaves each sequence to the terminal's own handling too.
   terminal.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => trackModes(params, true))
   terminal.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => trackModes(params, false))
-  terminal.parser.registerCsiHandler({ final: 'r' }, (params) => {
-    const top = typeof params[0] === 'number' && params[0] > 0 ? params[0] : 1
-    const bottom = typeof params[1] === 'number' && params[1] > 0 ? params[1] : terminal.rows
-    if (top < bottom) scrollRegion = top === 1 && bottom === terminal.rows ? undefined : { top, bottom }
-    return false
-  })
   terminal.parser.registerEscHandler({ intermediates: '(', final: '0' }, () => {
     lineDrawing = true
     return false
@@ -132,10 +128,11 @@ export function createHeadlessPane (options: HeadlessPaneOptions): HeadlessPane 
   // origin mode.
   function trackedStateSequences () {
     let sequences = [...modes].map(([mode, set]) => `\x1b[?${mode}${set ? 'h' : 'l'}`).join('')
-    if (scrollRegion) sequences += `\x1b[${scrollRegion.top};${scrollRegion.bottom}r`
+    const region = scrollRegion()
+    if (region) sequences += `\x1b[${region.top};${region.bottom}r`
     if (lineDrawing) sequences += '\x1b(0'
     const { cursorX, cursorY } = terminal.buffer.active
-    const row = cursorY + 1 - (terminal.modes.originMode && scrollRegion ? scrollRegion.top - 1 : 0)
+    const row = cursorY + 1 - (terminal.modes.originMode && region ? region.top - 1 : 0)
     return `${sequences}\x1b[${row};${cursorX + 1}H`
   }
 
@@ -143,16 +140,17 @@ export function createHeadlessPane (options: HeadlessPaneOptions): HeadlessPane 
     write (data) {
       terminal.write(data)
     },
-    // The terminal sets the scroll region back to the whole screen as it resizes.
     resize (cols, rows) {
       terminal.resize(cols, rows)
-      scrollRegion = undefined
     },
     watch (next) {
       watching = next
     },
     setScrollbackLines (lines) {
       terminal.options.scrollback = lines
+    },
+    clearScreen () {
+      clearScreen(terminal, scrollRegion)
     },
     async replay () {
       await parsed()
