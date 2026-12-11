@@ -16,7 +16,7 @@ The Import Theme action makes a Theme file in that folder from another terminal'
 
 A Session's window shows its Theme's background 25% transparent over a blur of what's behind it, as iTerm2 does.
 
-The blur uses a private macOS function ([ADR 0003](../adr/0003-blur-through-a-private-macos-api.md)). If a macOS update breaks it, windows show unblurred and blind tells you, once per launch.
+The blur uses a private macOS function ([ADR 0003](../adr/0003-blur-through-a-private-macos-api.md)). If a macOS update breaks it, windows show unblurred and blind tells you, once per launch. Ticking "Don't show again" silences it until blind is installed from a different version or commit, or macOS updates.
 
 ## Settings
 

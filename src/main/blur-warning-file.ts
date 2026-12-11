@@ -1,25 +1,29 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Versions } from '../core/blur-warning'
+import type { BlurDismissal } from '../core/blur-warning'
 
 // Where "Don't show again" on the blur-unavailable pop-up is kept: `blur-warning.json` in `directory`, holding the
-// versions it was chosen on. Apart from the config file, which is the user's, and from the Sessions' state.
+// version and commit of Blind, and the version of macOS, it was chosen on. Apart from the config file, which is the
+// user's, and from the Sessions' state.
 export function createBlurWarningFile (directory: string) {
   const path = join(directory, 'blur-warning.json')
   return {
-    // Undefined when it was never chosen, or the file can't be read as versions.
-    dismissedFor (): Versions | undefined {
+    // Undefined when it was never chosen, or the file doesn't hold a version, a commit and a version of macOS.
+    dismissedFor (): BlurDismissal | undefined {
       try {
         const saved = JSON.parse(readFileSync(path, 'utf8'))
-        return typeof saved?.app === 'string' && typeof saved?.os === 'string' ? { app: saved.app, os: saved.os } : undefined
+        const { version, commit, os } = saved ?? {}
+        return typeof version === 'string' && typeof commit === 'string' && typeof os === 'string'
+          ? { version, commit, os }
+          : undefined
       } catch {
         return undefined
       }
     },
-    dismiss (versions: Versions) {
+    dismiss (dismissal: BlurDismissal) {
       try {
         mkdirSync(directory, { recursive: true })
-        writeFileSync(path, `${JSON.stringify(versions)}\n`)
+        writeFileSync(path, `${JSON.stringify(dismissal)}\n`)
       } catch (error) {
         console.error(`Couldn't write ${path}:`, error)
       }

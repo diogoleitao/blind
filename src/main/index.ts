@@ -16,7 +16,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { ProgramStatusReport } from '../core/attention'
-import { blurIssueUrl, shouldWarnBlurUnavailable } from '../core/blur-warning'
+import { blurDismissal, blurIssueUrl, shouldWarnBlurUnavailable } from '../core/blur-warning'
 import { type ActivitySound, type MenuBarIcon, minimumBlurRadius } from '../core/config'
 import { createCore, type Effect, type PaletteResult } from '../core/core'
 import { defaultPalettePosition } from '../core/palette-position'
@@ -583,17 +583,17 @@ app.whenReady().then(async () => {
     windowEffects.setBlurRadius(window, effect === 'blur' ? blurRadius : minimumBlurRadius)
   }
 
-  // Says that windows can't blur, while blur is wanted: once per launch, and not again until Blind or macOS changes
-  // version once "Don't show again" is ticked. Report on GitHub opens a new issue, filled in.
+  // Says that windows can't blur, while blur is wanted: once per launch, and not again until Blind's version or commit,
+  // or macOS's version, changes once "Don't show again" is ticked. Report on GitHub opens a new issue, filled in.
   async function warnIfBlurUnavailable () {
     const failure = windowEffects.blurFailure
     if (!failure) return
-    const versions = { app: app.getVersion(), os: process.getSystemVersion() }
+    const running = { build, os: process.getSystemVersion() }
     const check = {
       backgroundEffect: core.settings().background.effect,
       warnedThisLaunch: blurWarnedThisLaunch,
       dismissedFor: blurWarningFile.dismissedFor(),
-      versions,
+      running,
     }
     if (!shouldWarnBlurUnavailable(check)) return
     blurWarnedThisLaunch = true
@@ -607,8 +607,8 @@ app.whenReady().then(async () => {
       cancelId: 1,
       checkboxLabel: "Don't show again",
     })
-    if (checkboxChecked) blurWarningFile.dismiss(versions)
-    if (response === 0) shell.openExternal(blurIssueUrl(versions, failure, homedir()))
+    if (checkboxChecked) blurWarningFile.dismiss(blurDismissal(running))
+    if (response === 0) shell.openExternal(blurIssueUrl(running, failure, homedir()))
   }
 
   if (!globalShortcut.register(hotkey, () => core.hotkeyPressed())) {
