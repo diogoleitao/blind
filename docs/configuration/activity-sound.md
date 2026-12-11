@@ -14,6 +14,6 @@ A Pane plays it once as it gains Activity, and again only once its Activity has 
 
 ## Choosing the sound
 
-The Change Activity Sound action, in the [Command Palette](../features/command-palette.md), lists the macOS sounds with the one in effect selected, and plays each one as you move through the list. Choosing one keeps it, and Escape goes back to the one from before.
+The Change Activity Sound action, in the [Command Palette](../features/command-palette.md), lists the macOS sounds with the one in effect selected and marked with `✓`, and plays each one as you move through the list. The `✓` stays on the one in effect wherever the selection moves. Choosing one keeps it, and Escape goes back to the one from before.
 
 Change Activity Sound sets [`activity.sound`](settings.md#activitysound) in the [config file](config-file.md), which you can also set by hand. The sounds it takes are listed in its entry in the [Settings](settings.md#activitysound) reference. `Purr` is the default.

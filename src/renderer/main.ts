@@ -623,6 +623,14 @@ function kindMarkerElement (marker: KindMarker) {
   return element
 }
 
+// The `✓` before the name of the Theme, menu bar icon or Activity sound in effect, while the picker lists them.
+function inEffectMark () {
+  const element = document.createElement('span')
+  element.className = 'in-effect-mark'
+  element.textContent = '✓'
+  return element
+}
+
 // How deep the result sits in the nested view; undefined outside it.
 function levelOf (result: PaletteResult | undefined) {
   return result && 'level' in result ? result.level : undefined
@@ -645,6 +653,7 @@ function renderPalette () {
       if (level) label.append('↳ ')
       if ('marker' in result && result.marker) label.append(kindMarkerElement(result.marker))
       if ('activity' in result && result.activity) label.append(activityDot())
+      if ('inEffect' in result && result.inEffect) label.append(inEffectMark())
       label.append(result.label)
       const detail = document.createElement('span')
       detail.className = 'detail'

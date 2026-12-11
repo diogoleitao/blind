@@ -2850,6 +2850,21 @@ describe('Themes', () => {
     expect((effects as Effect[]).some((effect) => effect.type === 'writeConfig')).toBe(false)
   })
 
+  it('marks the Theme the theme setting puts in effect, not the one previewed', () => {
+    const { core } = startCore(undefined, '{ "theme": "Gruvbox" }')
+
+    core.previewTheme('Catppuccin')
+
+    expect(inEffect(core.themeResults(''))).toEqual(['theme Gruvbox'])
+    expect(inEffect(core.themeResults('cat'))).toEqual([])
+  })
+
+  it('marks the Default Theme when the theme setting names no Theme', () => {
+    const { core } = startCore(undefined, '{ "theme": "Missing" }')
+
+    expect(inEffect(core.themeResults(''))).toEqual(['theme Default'])
+  })
+
   it("choosing a Theme keeps it, setting it in the config file with the file's comments and other settings kept", () => {
     const { core, effects } = startCore(
       undefined,
@@ -4860,6 +4875,14 @@ describe('the menu bar icon', () => {
     ])
   })
 
+  it('marks the icon the menuBarIcon setting puts in effect, not the one previewed', () => {
+    const { core } = startCore(undefined, '{ "menuBarIcon": "colour" }')
+
+    core.previewMenuBarIcon('monochrome')
+
+    expect(inEffect(core.menuBarIconResults(''))).toEqual(['menuBarIcon Colour'])
+  })
+
   it("choosing an icon keeps it, setting it in the config file with the file's comments and other settings kept", () => {
     const { core, effects } = startCore(undefined, '{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
     effects.length = 0
@@ -5567,6 +5590,14 @@ describe('the Activity sound', () => {
       { type: 'playActivitySound', sound: 'Tink' },
       { type: 'playActivitySound', sound: 'Frog' },
     ])
+  })
+
+  it('marks the sound activity.sound puts in effect, not the one previewed', () => {
+    const { core } = startCore(undefined, '{ "activity": { "sound": "Glass" } }')
+
+    core.previewActivitySound('Tink')
+
+    expect(inEffect(core.activitySoundResults(''))).toEqual(['activitySound Glass'])
   })
 
   it("choosing a sound keeps it, setting activity.sound in the config file with the file's comments and other settings kept", () => {
@@ -6307,12 +6338,17 @@ function chooseAction (core: ReturnType<typeof startCore>['core'], label: string
 
 // Chooses the Theme by its name, as the Command Palette does once it lists the Themes.
 function chooseTheme (core: ReturnType<typeof startCore>['core'], name: string) {
-  core.choosePaletteResult({ type: 'theme', name, label: name })
+  core.choosePaletteResult({ type: 'theme', name, label: name, inEffect: false })
 }
 
 // Each result as its type and label, e.g. `tab vim`.
 function summarize (results: PaletteResult[]) {
   return results.map((result) => `${result.type} ${result.label}`)
+}
+
+// The results marked as the choice in effect, summarized.
+function inEffect (results: PaletteResult[]) {
+  return summarize(results.filter((result) => 'inEffect' in result && result.inEffect))
 }
 
 // Each result as its level in the nested view, or else the field asked for, then its type and its label, e.g.

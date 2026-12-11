@@ -269,7 +269,8 @@ export type KindMarker = (typeof kindMarkers)[keyof typeof kindMarkers]
 // One entry the Command Palette offers. `current` marks the Current Session, Current Tab or Current Pane, where the
 // user already is, which the Command Palette lists and lets the user select but not choose. `activity` marks a Session,
 // Tab or Pane with Activity. `hiddenTab` marks a Hidden Tab and its Panes. `level` is set in the nested view alone.
-// `marker` is set while the commandPalette.kindMarkers setting shows them.
+// `marker` is set while the commandPalette.kindMarkers setting shows them. `inEffect` marks the Theme, menu bar icon or
+// Activity sound its setting puts in effect, whichever is previewed.
 export type PaletteResult =
   | {
     type: 'session';
@@ -306,10 +307,10 @@ export type PaletteResult =
   }
   | { type: 'action'; action: PaletteAction; label: string; level?: PaletteLevel }
   // A Theme, labelled with its name.
-  | { type: 'theme'; name: string; label: string }
-  | { type: 'menuBarIcon'; icon: MenuBarIcon; label: string }
+  | { type: 'theme'; name: string; label: string; inEffect: boolean }
+  | { type: 'menuBarIcon'; icon: MenuBarIcon; label: string; inEffect: boolean }
   // An Activity sound, labelled with its name.
-  | { type: 'activitySound'; sound: ActivitySound; label: string }
+  | { type: 'activitySound'; sound: ActivitySound; label: string; inEffect: boolean }
   // A part of a Build, e.g. `Commit: 45e9d74`, with what choosing it copies.
   | { type: 'build'; label: string; copies: string }
   // A Workflow, labelled with its name, which choosing starts.
@@ -662,10 +663,15 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return themes.find((theme) => theme.name === name)
   }
 
-  // The Theme being previewed, or else the one the theme setting names, or the Default Theme when none goes by that
-  // name. A previewed Theme whose file went is passed over.
+  // The Theme being previewed, or else the one the theme setting puts in effect. A previewed Theme whose file went is
+  // passed over.
   function themeInEffect () {
-    return findTheme(previewedTheme) ?? findTheme(settings.theme) ?? defaultTheme
+    return findTheme(previewedTheme) ?? themeOfSetting()
+  }
+
+  // The Theme the theme setting names, or the Default Theme when none goes by that name.
+  function themeOfSetting () {
+    return findTheme(settings.theme) ?? defaultTheme
   }
 
   // Sets the setting, or the setting in a group, in the config file too, unless the file can't be read as it is now.
@@ -2235,7 +2241,10 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       applyThemeInEffect()
     }),
     themeResults (query) {
-      const results = themes.map((theme): PaletteResult => ({ type: 'theme', name: theme.name, label: theme.name }))
+      const ofSetting = themeOfSetting().name
+      const results = themes.map(
+        (theme): PaletteResult => ({ type: 'theme', name: theme.name, label: theme.name, inEffect: theme.name === ofSetting })
+      )
       return searchResults(results, query)
     },
     previewMenuBarIcon: command((icon) => {
@@ -2245,7 +2254,12 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     }),
     menuBarIconResults (query) {
       const results = menuBarIcons.map(
-        (icon): PaletteResult => ({ type: 'menuBarIcon', icon, label: menuBarIconLabels[icon] })
+        (icon): PaletteResult => ({
+          type: 'menuBarIcon',
+          icon,
+          label: menuBarIconLabels[icon],
+          inEffect: icon === settings.menuBarIcon,
+        })
       )
       return searchResults(results, query)
     },
@@ -2253,7 +2267,9 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       if (activitySounds.includes(sound)) emit({ type: 'playActivitySound', sound })
     }),
     activitySoundResults (query) {
-      const results = activitySounds.map((sound): PaletteResult => ({ type: 'activitySound', sound, label: sound }))
+      const results = activitySounds.map(
+        (sound): PaletteResult => ({ type: 'activitySound', sound, label: sound, inEffect: sound === settings.activity.sound })
+      )
       return searchResults(results, query)
     },
     buildResults (query) {

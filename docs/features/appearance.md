@@ -6,7 +6,7 @@ A Theme colours both the terminal and blind's own chrome: the Tab bar, Tab divid
 
 blind has five built-in Themes: Default, Catppuccin, Tokyo Night, Rosé Pine and Gruvbox. You can add your own as `.jsonc` files in `~/.config/blind/themes/`; see [Theme files](../configuration/theme-files.md).
 
-The Change Theme action opens the picker, which previews each Theme as you move through the list, and sets [`theme`](../configuration/settings.md#theme).
+The Change Theme action opens the picker, which previews each Theme as you move through the list, and sets [`theme`](../configuration/settings.md#theme). The Theme in effect is marked with `✓`, which stays on it wherever the selection moves.
 
 ### Importing a Theme
 
