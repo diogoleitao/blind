@@ -468,6 +468,7 @@ function activityChip (text: string) {
 function renderTabBar (view: SessionView) {
   tabBar.hidden = false
   sessionLabelPill.textContent = view.sessionLabel
+  if (view.sessionActivity) sessionLabelPill.prepend(activityDot())
   sessionLabelRow.replaceChildren(sessionLabelPill, ...view.activityChips.map(activityChip))
   tabsElement.replaceChildren(
     ...view.tabs

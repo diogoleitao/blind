@@ -651,6 +651,7 @@ app.whenReady().then(async () => {
     if (!session) return undefined
     return {
       sessionLabel: core.shortSessionLabel(sessionId) ?? '',
+      sessionActivity: core.sessionShowsActivity(sessionId),
       activityChips: core.activityChips(sessionId),
       tabs: session.tabs.map((tab) => ({
         id: tab.id,

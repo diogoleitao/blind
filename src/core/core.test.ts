@@ -5127,6 +5127,66 @@ describe('Activity', () => {
     })
   })
 
+  describe("the Session label's dot", () => {
+    it('shows while a Pane of the Current Tab other than the Current Pane has Activity', () => {
+      const { core, sessionId, left } = startWithThreePanes()
+      expect(core.sessionShowsActivity(sessionId)).toBe(false)
+
+      core.notificationReceived(left)
+
+      expect(core.sessionShowsActivity(sessionId)).toBe(true)
+    })
+
+    it('shows while a Pane of another shown Tab has Activity, alongside that Tab', () => {
+      const { core } = startCore()
+      const sessionId = core.state().sessions[0].id
+      core.newTab(sessionId)
+      const first = core.state().sessions[0].tabs[0]
+
+      core.notificationReceived(first.panes[0].id)
+
+      expect(core.sessionShowsActivity(sessionId)).toBe(true)
+      expect(core.tabHasActivity(first.id)).toBe(true)
+    })
+
+    it('shows while only a Hidden Tab has Activity, alongside the Hidden Tabs count', () => {
+      const { core } = startCore()
+      const sessionId = core.state().sessions[0].id
+      core.newTab(sessionId)
+      core.focusTab(sessionId, 0)
+      core.hideTab(sessionId)
+      const hidden = core.state().sessions[0].tabs.find((tab) => tab.hidden)!
+
+      core.notificationReceived(hidden.panes[0].id)
+
+      expect(core.sessionShowsActivity(sessionId)).toBe(true)
+      expect(core.hiddenTabsWithActivity(sessionId)).toBe(1)
+    })
+
+    it("shows the Session's own Activity only, and goes once its last Pane with Activity loses it", () => {
+      const { core, sessionId, left } = startWithThreePanes()
+      core.newSession()
+      const other = core.state().currentSessionId!
+
+      core.notificationReceived(left)
+      expect(core.sessionShowsActivity(other)).toBe(false)
+      expect(core.sessionShowsActivity(sessionId)).toBe(true)
+
+      core.activitySidebarPaneChosen(left)
+      expect(core.sessionShowsActivity(sessionId)).toBe(false)
+    })
+
+    it('never shows for a Closed Session, whose Activity shows only in the Activity Sidebar', () => {
+      const { core, sessionId, left } = startWithThreePanes()
+      core.newSession()
+      core.closeSession(sessionId)
+
+      core.notificationReceived(left)
+
+      expect(core.sessionShowsActivity(sessionId)).toBe(false)
+    })
+  })
+
   describe('the Activity Sidebar', () => {
     // Open Sessions `blind`, with Tabs `editor` (Panes `vim` and `zsh`) and `tests` (Pane `vitest`), and `infra`, with
     // Tabs `terraform` (Panes `plan` and `apply`) and `logs` (Pane `tail`), each Pane titled by its running program. The

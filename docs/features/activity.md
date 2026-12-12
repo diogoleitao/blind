@@ -5,6 +5,7 @@ A Pane whose program asks for your attention while you're elsewhere has Activity
 ## Where Activity shows
 
 - A dot on the Pane's Tab in the Tab bar.
+- A dot on the Session's own label in its Tab bar, whichever of its Tabs the Pane is in, Hidden Tabs included.
 - A dot on its Session, Tab and Pane in the [Command Palette](command-palette.md).
 - The Tab bar names up to three other Sessions with Activity after the Session's name, or shows `3+` past that.
 - The Tab bar counts [Hidden Tabs](hidden-tabs.md) with Activity after the shown Tabs, such as `+2`.

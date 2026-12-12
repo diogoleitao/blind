@@ -13,7 +13,7 @@ Move to another Session with `` Cmd+` ``, or hide blind with the Hotkey. When Cl
 ## 3. Spot the dot and the Session's name
 
 - In the Tab bar of the Session you're in, the names of up to three other Sessions with Activity follow your Session's name, or `3+` past that.
-- In Claude Code's own Session, a dot marks the Tab its Pane is in, and the Tab bar counts [Hidden Tabs](../features/hidden-tabs.md) with Activity after the shown Tabs, such as `+2`.
+- In Claude Code's own Session, a dot marks the Session's label and the Tab its Pane is in, and the Tab bar counts [Hidden Tabs](../features/hidden-tabs.md) with Activity after the shown Tabs, such as `+2`.
 - The [Command Palette](../features/command-palette.md) puts a dot on the Session, Tab and Pane.
 
 See [Where Activity shows](../features/activity.md#where-activity-shows).

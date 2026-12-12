@@ -13,10 +13,12 @@ export interface TerminalSize {
   rows: number;
 }
 
-// What a Session's window draws: the Session's label, followed by the chips naming the other Sessions with Activity,
-// its Tabs, in order, each with where its Panes sit and whether it has Activity, and what its Activity Sidebar lists.
+// What a Session's window draws: the Session's label, marked while the Session has Activity, followed by the chips
+// naming the other Sessions with Activity, its Tabs, in order, each with where its Panes sit and whether it has
+// Activity, and what its Activity Sidebar lists.
 export interface SessionView {
   sessionLabel: string;
+  sessionActivity: boolean;
   activityChips: string[];
   // Every Tab, Hidden Tabs included, so their terminals stay open; the Tab bar shows only the others.
   tabs: { id: TabId; title: string; panes: PaneRect[]; focusedPaneId: PaneId; activity: boolean; hidden: boolean }[];

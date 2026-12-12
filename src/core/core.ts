@@ -563,6 +563,9 @@ export interface Core {
   tabHasActivity(tabId: TabId): boolean;
   // How many of the Session's Hidden Tabs have Activity, which the Tab bar shows after its shown Tabs while there are any.
   hiddenTabsWithActivity(sessionId: SessionId): number;
+  // Whether the dot on the Session's label in the Tab bar shows: while the Session has Activity, unless it's a Closed
+  // Session, whose Activity shows only in the Activity Sidebar.
+  sessionShowsActivity(sessionId: SessionId): boolean;
   // What the Session's Tab bar shows after its label: the other Sessions with Activity in cycle order, by their Tab bar
   // labels, up to three of them; past three, a single `3+`.
   activityChips(sessionId: SessionId): string[];
@@ -2332,6 +2335,10 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     },
     hiddenTabsWithActivity (sessionId) {
       return findSession(sessionId)?.tabs.filter((tab) => tab.hidden && tabHasActivity(tab)).length ?? 0
+    },
+    sessionShowsActivity (sessionId) {
+      const session = findSession(sessionId)
+      return session !== undefined && sessionShowsActivity(session)
     },
     activityChips (sessionId) {
       const labels = sessionsInCycleOrder()
