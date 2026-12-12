@@ -115,6 +115,10 @@ export function keyBindingsPage ({ defaults, paletteActionLabels, shortcutSyntax
     '}',
     '```',
   ]
+  // The ISO key left of 1 has no positional match in matchesShortcut, so it's bound by the characters it types.
+  const isoKeyboards = [
+    'On an ISO keyboard, the key left of 1 matches only by the character it types, so a shortcut names that character, with Shift as well: `Cmd+§` and `Cmd+Shift+±` on the U.S. layout. Other punctuation keys and digits match by their position too, so `Cmd+Shift+[` matches however Shift changes the character. When macOS\'s "Move focus to next window" shortcut uses the same key, Blind takes it while a Session\'s window is in front, and macOS keeps it in every other app.',
+  ]
   const table = [
     '| Action | Command Palette | Default |',
     '| --- | --- | --- |',
@@ -126,7 +130,7 @@ export function keyBindingsPage ({ defaults, paletteActionLabels, shortcutSyntax
   return generatedPage(
     "defaultKeyBindings in src/core/key-bindings.ts and the Command Palette's titles in src/core/core.ts",
     'Key bindings',
-    [rebinding, [shortcutSyntax], table]
+    [rebinding, [shortcutSyntax], isoKeyboards, table]
   )
 }
 

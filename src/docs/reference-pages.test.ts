@@ -192,4 +192,14 @@ describe('the Key bindings page', () => {
 
     expect(tableOf(page)).toContain('| `nextSession` |  | `` Cmd+` `` |')
   })
+
+  it('says how to bind the key left of 1 on an ISO keyboard, before the table', () => {
+    const page = keyBindingsPage({ defaults: {}, paletteActionLabels: {}, shortcutSyntax: '' })
+    const lines = page.split('\n')
+    const isoKeyboards =
+      'On an ISO keyboard, the key left of 1 matches only by the character it types, so a shortcut names that character, with Shift as well: `Cmd+§` and `Cmd+Shift+±` on the U.S. layout. Other punctuation keys and digits match by their position too, so `Cmd+Shift+[` matches however Shift changes the character. When macOS\'s "Move focus to next window" shortcut uses the same key, Blind takes it while a Session\'s window is in front, and macOS keeps it in every other app.'
+
+    expect(lines).toContain(isoKeyboards)
+    expect(lines.indexOf(isoKeyboards)).toBeLessThan(lines.indexOf('| Action | Command Palette | Default |'))
+  })
 })

@@ -15,6 +15,8 @@ Rebind an action under `keyBindings` in the [config file](config-file.md), by it
 
 Each action's shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Option, Ctrl) and one key or key name (Left, Right, Up, Down, Enter, Tab, Space, Backspace, Delete, Escape, Home, End, PageUp, PageDown, Plus, F1 to F20), joined by "+". Cmd or Ctrl is required. null unbinds an action; a shortcut given here is taken away from the action it is bound to by default.
 
+On an ISO keyboard, the key left of 1 matches only by the character it types, so a shortcut names that character, with Shift as well: `Cmd+§` and `Cmd+Shift+±` on the U.S. layout. Other punctuation keys and digits match by their position too, so `Cmd+Shift+[` matches however Shift changes the character. When macOS's "Move focus to next window" shortcut uses the same key, Blind takes it while a Session's window is in front, and macOS keeps it in every other app.
+
 | Action | Command Palette | Default |
 | --- | --- | --- |
 | `openCommandPalette` |  | `Cmd+K` |
