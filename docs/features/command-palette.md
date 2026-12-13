@@ -12,7 +12,7 @@ Start the query with `ss`, `tt`, `pp` or `wf` to search only Sessions, Tabs, Pan
 
 ## Nesting
 
-Before you type, the Command Palette lists every Tab, then every Pane, after the Sessions. It can instead list each Open Session's Tabs under it and each Tab's Panes under the Tab, or list only Sessions and actions until you type. Searching, and the `ss`, `tt` and `pp` prefixes, list them flat either way.
+Before you type, the Command Palette lists only Sessions and actions, leaving Tabs and Panes to a search. It can instead list every Tab, then every Pane, after the Sessions, or list each Open Session's Tabs under it and each Tab's Panes under the Tab. Searching, and the `ss`, `tt` and `pp` prefixes, list them flat either way.
 
 ## Kind markers
 

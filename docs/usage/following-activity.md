@@ -24,7 +24,7 @@ See [Where Activity shows](../features/activity.md#where-activity-shows).
 
 ## 5. Hear the Activity Sound
 
-While blind is hidden, a Pane gaining Activity plays the Activity Sound, Purr by default, so you hear Claude Code finish from another app. The Change Activity Sound action picks another macOS sound, and [`activity.ring`](../configuration/settings.md#activityring) can play it while blind is shown too, or never. See [Activity Sound](../features/activity.md#activity-sound).
+A Pane gaining Activity plays the Activity Sound, Purr by default, so you hear Claude Code finish from another Tab, another Session or another app. The Change Activity Sound action picks another macOS sound, and [`activity.ring`](../configuration/settings.md#activityring) can play it only while blind is hidden, or never. See [Activity Sound](../features/activity.md#activity-sound).
 
 ## 6. Clear it
 

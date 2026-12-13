@@ -6,8 +6,8 @@ The Activity Sound is the macOS sound blind plays when a Pane gains [Activity](.
 
 [`activity.ring`](settings.md#activityring) sets when it plays:
 
-- `whileHidden`, the default, plays it only while blind is hidden.
-- `always` plays it whether blind is shown or hidden.
+- `always`, the default, plays it whether blind is shown or hidden.
+- `whileHidden` plays it only while blind is hidden.
 - `never` doesn't play it.
 
 A Pane plays it once as it gains Activity, and again only once its Activity has cleared and it gains Activity anew.

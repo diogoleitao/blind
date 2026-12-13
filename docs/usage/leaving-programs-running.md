@@ -8,11 +8,11 @@ In a Pane, start claude, a build, or anything else you don't want to wait on.
 
 ## 2. Close its Session
 
-Choose Close Session in the [Command Palette](../features/command-palette.md). The Session becomes a Closed Session: it leaves the cycle of Open Sessions, and its Shells keep running in the background. See [Closed Sessions](../features/sessions.md#closed-sessions).
+Choose Close Session in the [Command Palette](../features/command-palette.md). The Session becomes a Closed Session: it leaves the cycle of Open Sessions, and its Shells keep running in the background. A Session with neither a name nor a Root directory is deleted instead, ending its programs, so give it one first with Rename Session or Set Session Root. See [Closed Sessions](../features/sessions.md#closed-sessions).
 
 ## 3. Or quit blind
 
-Press `Cmd+Q`, or choose Quit Blind in the Command Palette or the [Menu Bar Icon](../features/menu-bar-icon.md)'s menu. Every Shell keeps running, held by a background process, Blind Spot, until blind starts again. See [Shells that outlive the app](../features/shells-outlive-the-app.md).
+Press `Cmd+Q`, or choose Quit Blind in the Command Palette or the [Menu Bar Icon](../features/menu-bar-icon.md)'s menu. Every Shell keeps running, held by a background process, Blind Spot, until blind starts again, except in a Session with neither a name nor a Root directory, which quitting deletes after asking. See [Shells that outlive the app](../features/shells-outlive-the-app.md).
 
 While no window shows its Pane, a program can still raise Activity, so you can still find out when it finishes; see [Following Activity](following-activity.md).
 

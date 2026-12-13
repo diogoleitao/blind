@@ -59,7 +59,7 @@ The Pane of the Current Tab that is focused.
 _Avoid_: Active Pane
 
 **Closed Session**:
-A Session that is saved but out of the cycle. Closing a Session's window makes it a Closed Session; it can be opened again. Its Shells keep running while it is closed and once it is opened again. A Session with neither a name nor a Root directory, closed while the user has chosen to delete such Sessions, is deleted instead.
+A Session that is saved but out of the cycle. Closing a Session's window makes it a Closed Session; it can be opened again. Its Shells keep running while it is closed and once it is opened again. A Session with neither a name nor a Root directory is deleted instead, unless the user has chosen to keep such Sessions.
 _Avoid_: Detached, archived
 
 **Windowless Pane**:
@@ -67,7 +67,7 @@ A Pane whose Shell runs on while no window shows it: a Closed Session's, or any 
 _Avoid_: Detached Pane, background Pane, hidden Pane
 
 **Delete**:
-Permanently removing a Session, open or closed, which ends its Shells. Closing a window never deletes a Session with a name or a Root directory; one with neither is deleted on closing when the user has chosen so.
+Permanently removing a Session, open or closed, which ends its Shells. Closing a window never deletes a Session with a name or a Root directory; one with neither is deleted on closing unless the user has chosen to keep it.
 _Avoid_: Close (when the Session should go away)
 
 **Restore**:

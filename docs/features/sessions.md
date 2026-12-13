@@ -24,7 +24,7 @@ You can also jump to any Session from the [Command Palette](command-palette.md) 
 
 ## Closed Sessions
 
-Closing a Session's window, or the Close Session action, keeps the Session as a Closed Session, and its Shells keep running in the background. Reopen it from the [Command Palette](command-palette.md) or the [Menu Bar Icon](menu-bar-icon.md) to find each program as you left it, with everything it printed meanwhile. A Pane whose Shell exited meanwhile keeps its output and gets a fresh Shell.
+Closing a Session's window, or the Close Session action, keeps the Session as a Closed Session, and its Shells keep running in the background. A Session with neither a name nor a Root directory is deleted instead, stopping its Shells, unless [`session.withoutNameOrRootOnClose`](../configuration/settings.md#sessionwithoutnameorrootonclose) is `keep`; quitting deletes such Sessions too, and Cmd+Q or Quit Blind asks first, naming them. Reopen a Closed Session from the [Command Palette](command-palette.md) or the [Menu Bar Icon](menu-bar-icon.md) to find each program as you left it, with everything it printed meanwhile. A Pane whose Shell exited meanwhile keeps its output and gets a fresh Shell.
 
 ## Deleting a Session
 

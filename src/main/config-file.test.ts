@@ -133,7 +133,7 @@ describe('the schema written next to the settings file', () => {
     for (const [, group] of groups) expect(group.additionalProperties).toBe(false)
   })
 
-  it('gives grouped settings the defaults they had before they were grouped', () => {
+  it('gives grouped settings their defaults', () => {
     const { properties } = writtenSchema()
     const defaults = (group: string) =>
       Object.fromEntries(Object.entries(properties[group].properties as Record<string, { default: unknown }>)
@@ -141,14 +141,15 @@ describe('the schema written next to the settings file', () => {
     expect(defaults('session')).toEqual({
       cycleOrder: 'alphabetical',
       cycleMode: 'switcher',
-      withoutNameOrRootOnClose: 'keep',
+      withoutNameOrRootOnClose: 'delete',
     })
     expect(defaults('tab')).toEqual({ startDirectory: 'root', renameSuggestion: 'claude' })
     expect(defaults('pane')).toEqual({ scrollbackLines: 10_000, startDirectory: 'current', padding: 'padded', scrollBar: 'none' })
     expect(defaults('loginLaunch')).toEqual({ start: 'hidden', withNoOpenSessions: 'hotkey' })
     expect(defaults('commandPalette')).toEqual({
-      sessionSearchOrder: 'openFirst', tabSearchScope: 'all', paneSearchScope: 'all', nesting: 'flat', kindMarkers: false,
+      sessionSearchOrder: 'openFirst', tabSearchScope: 'all', paneSearchScope: 'all', nesting: 'hidden', kindMarkers: false,
     })
+    expect(defaults('activity')).toEqual({ sound: 'Purr', ring: 'always' })
     expect(defaults('background')).toEqual({ transparency: 25, effect: 'blur', blurRadius: 15 })
   })
 

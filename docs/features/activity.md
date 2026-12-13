@@ -29,7 +29,7 @@ Up, Down and Enter jump to a Pane. `Cmd+B` closes the Activity Sidebar.
 
 ## Activity Sound
 
-While blind is hidden, a Pane gaining Activity also plays the [Activity Sound](../configuration/activity-sound.md), Purr by default. The Change Activity Sound action picks another macOS sound, playing each one as you move through the list, and sets [`activity.sound`](../configuration/settings.md#activitysound).
+A Pane gaining Activity also plays the [Activity Sound](../configuration/activity-sound.md), Purr by default, whether blind is shown or hidden. The Change Activity Sound action picks another macOS sound, playing each one as you move through the list, and sets [`activity.sound`](../configuration/settings.md#activitysound).
 
 ## Settings
 

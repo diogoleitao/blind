@@ -31,7 +31,7 @@ What Cmd and the key left of 1 do: switcher opens the Session Switcher, listing 
 What closing a Session with neither a name nor a Root directory does: keep it as a Closed Session, or delete it. Quitting closes every Open Session, and delete also deletes such Closed Sessions then.
 
 - Values: `keep`, `delete`
-- Default: `keep`
+- Default: `delete`
 
 ## `tab`
 
@@ -160,7 +160,7 @@ Whose Panes the Command Palette lists when the query starts with pp: all lists e
 How the Command Palette lists Tabs and Panes when nothing is typed: flat lists every Tab, then every Pane, after the Sessions; nested lists each Open Session's Tabs under it and each Tab's Panes under the Tab, leaving out a Session's only Tab and a Tab's only Pane; hidden lists none, leaving them to a search. Searching, and the ss, tt and pp prefixes, list them flat either way.
 
 - Values: `flat`, `nested`, `hidden`
-- Default: `flat`
+- Default: `hidden`
 
 ### `commandPalette.kindMarkers`
 
@@ -185,7 +185,7 @@ The macOS system sound played when a Pane gains Activity. The Command Palette's 
 When a Pane gaining Activity plays activity.sound: always plays it whether Blind is shown or hidden; whileHidden only while Blind is hidden; never doesn't play it. A Pane plays it once as it gains Activity, and again only once its Activity has cleared.
 
 - Values: `always`, `whileHidden`, `never`
-- Default: `whileHidden`
+- Default: `always`
 
 ## `activitySidebar`
 

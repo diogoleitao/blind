@@ -1,6 +1,6 @@
 # Shells that outlive the app
 
-Quitting blind, however it stops, leaves every Shell running, so claude, vim or a build go on while blind is gone. The next time blind starts, it shows each program as you left it, with everything it printed meanwhile. A Pane whose Shell exited meanwhile keeps its output and gets a fresh Shell.
+Quitting blind, however it stops, leaves every Shell running, so claude, vim or a build go on while blind is gone. The exception is a Session with neither a name nor a Root directory, which quitting deletes, stopping its Shells, unless [`session.withoutNameOrRootOnClose`](../configuration/settings.md#sessionwithoutnameorrootonclose) is `keep`. The next time blind starts, it shows each program as you left it, with everything it printed meanwhile. A Pane whose Shell exited meanwhile keeps its output and gets a fresh Shell.
 
 While no window shows a Pane, its program can still raise [Activity](activity.md).
 

@@ -214,7 +214,7 @@ export const defaultSettings: Settings = {
   session: {
     cycleOrder: 'alphabetical',
     cycleMode: 'switcher',
-    withoutNameOrRootOnClose: 'keep',
+    withoutNameOrRootOnClose: 'delete',
   },
   tab: {
     startDirectory: 'root',
@@ -240,12 +240,12 @@ export const defaultSettings: Settings = {
     sessionSearchOrder: 'openFirst',
     tabSearchScope: 'all',
     paneSearchScope: 'all',
-    nesting: 'flat',
+    nesting: 'hidden',
     kindMarkers: false,
   },
   activity: {
     sound: 'Purr',
-    ring: 'whileHidden',
+    ring: 'always',
   },
   activitySidebar: {
     side: 'right',

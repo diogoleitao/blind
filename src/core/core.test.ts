@@ -34,6 +34,14 @@ function startCore (
   return { core, shellHost, clock, effects, stateStore, shown }
 }
 
+// A settings file keeping a Session with neither a name nor a Root directory as a Closed Session once it closes, rather
+// than deleting it, as it does by default.
+const keepingWithoutNameOrRoot = '{ "session": { "withoutNameOrRootOnClose": "keep" } }'
+
+// A settings file having the Command Palette list every Tab and Pane flat with nothing typed, rather than hiding them,
+// as it does by default.
+const listingFlat = '{ "commandPalette": { "nesting": "flat" } }'
+
 // Started with the keyboard shortcuts file's text.
 function startWithKeyboardShortcuts (keyboardShortcuts: string) {
   const started = startCore()
@@ -138,7 +146,7 @@ describe('the launch at login', () => {
     })
 
     it('with only Closed Sessions saved and set to open a new one, opens it alongside them', () => {
-      const before = startCore()
+      const before = startCore(undefined, keepingWithoutNameOrRoot)
       const closed = before.core.state().sessions[0].id
       before.core.closeSession(closed)
 
@@ -244,7 +252,7 @@ describe("an Unnamed Session's label", () => {
   })
 
   it('keeps its number while the Session is closed', () => {
-    const { core, shellHost } = startCore()
+    const { core, shellHost } = startCore(undefined, keepingWithoutNameOrRoot)
     const first = core.state().sessions[0]
     shellHost.exit(first.tabs[0].panes[0].id)
 
@@ -785,7 +793,7 @@ describe('cycling the Current Session', () => {
 
     it('never asks for the Session Banner for any other way of changing the Current Session, or for the Hotkey', () => {
       const { core, shellHost, effects } = startWithFiveSessions()
-      core.settingsChanged('{ "session": { "cycleMode": "banner" } }')
+      core.settingsChanged('{ "session": { "cycleMode": "banner", "withoutNameOrRootOnClose": "keep" } }')
       const [, sessionTwo, , api] = core.state().sessions
       const swaps = () => effectsOfType(effects, 'showSession').length
 
@@ -923,7 +931,7 @@ describe('the Hotkey', () => {
   })
 
   it('with no Open Sessions, opens a new Session at the home directory and shows it', () => {
-    const { core, shellHost, effects } = startCore()
+    const { core, shellHost, effects } = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = core.state().sessions[0]
     shellHost.changeWorkingDirectory(closed.tabs[0].panes[0].id, '/Users/me/code/api')
     shellHost.exit(closed.tabs[0].panes[0].id)
@@ -939,7 +947,10 @@ describe('the Hotkey', () => {
   })
 
   it('rejects an unknown setting, opening a new Session with no Open Sessions', () => {
-    const { core, shellHost, effects } = startCore(undefined, '{ "hotkeyWithNoOpenSessions": "palette" }')
+    const { core, shellHost, effects } = startCore(
+      undefined,
+      '{ "hotkeyWithNoOpenSessions": "palette", "session": { "withoutNameOrRootOnClose": "keep" } }'
+    )
     shellHost.exit(core.state().sessions[0].tabs[0].panes[0].id)
 
     core.hotkeyPressed()
@@ -1160,6 +1171,7 @@ describe('keyboard shortcuts', () => {
 
   it("take a configured shortcut away from the action it's bound to by default", () => {
     const { core } = startWithKeyboardShortcuts('{ "closeSession": "Cmd+W" }')
+    core.settingsChanged(keepingWithoutNameOrRoot)
     const sessionId = core.state().sessions[0].id
     core.splitPane(sessionId, 'vertical')
 
@@ -1501,7 +1513,7 @@ describe('closing a Pane', () => {
   })
 
   it('as the last Pane of the last Tab, closes the Session and requests its window to close', () => {
-    const { core, effects } = startCore()
+    const { core, effects } = startCore(undefined, keepingWithoutNameOrRoot)
     const sessionId = core.state().sessions[0].id
 
     core.closePane(sessionId)
@@ -1842,7 +1854,7 @@ describe('hiding a Tab', () => {
     })
 
     it('is offered in the Command Palette by results that mark the Hidden Tab and its Panes', () => {
-      const { core, a, b, session } = startWithHiddenTab()
+      const { core, a, b, session } = startWithHiddenTab(listingFlat)
       const [hiddenPane, shownPane] = [a, b].map((tabId) => session().tabs.find((tab) => tab.id === tabId)!.panes[0].id)
       const results = core.paletteResults('')
       const find = (id: string) =>
@@ -2145,7 +2157,7 @@ describe('state changes', () => {
 
 describe('a Shell exiting', () => {
   it('closes its Pane, and as the last Pane, closes the Session and requests its window to close', () => {
-    const { core, shellHost, effects } = startCore()
+    const { core, shellHost, effects } = startCore(undefined, keepingWithoutNameOrRoot)
     const session = core.state().sessions[0]
 
     shellHost.exit(session.tabs[0].panes[0].id)
@@ -2235,7 +2247,7 @@ describe('Restore', () => {
   })
 
   it('keeps Closed Sessions closed, without starting Shells for them', () => {
-    const before = startCore()
+    const before = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = before.core.state().sessions[0]
     before.core.newSession()
     before.shellHost.exit(closed.tabs[0].panes[0].id)
@@ -2247,7 +2259,7 @@ describe('Restore', () => {
   })
 
   it('with no Open Sessions saved, opens a new Session at the home directory as the Current Session', () => {
-    const before = startCore()
+    const before = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = before.core.state().sessions[0]
     before.shellHost.changeWorkingDirectory(closed.tabs[0].panes[0].id, '/Users/me/code/api')
     before.shellHost.exit(closed.tabs[0].panes[0].id)
@@ -2390,7 +2402,7 @@ describe('quitting', () => {
   })
 
   it('always asks before a restart, which anything can ask for, saying it is one', () => {
-    const { core, effects } = startCore()
+    const { core, effects } = startCore(undefined, keepingWithoutNameOrRoot)
 
     core.restartRequested()
 
@@ -2469,7 +2481,7 @@ describe('quitting', () => {
     })
 
     it('quits without asking when no program runs', () => {
-      const { core, effects } = startCore()
+      const { core, effects } = startCore(undefined, keepingWithoutNameOrRoot)
 
       core.menuBarActionChosen('quitAndEndShells')
 
@@ -2486,7 +2498,7 @@ describe('quitting', () => {
     })
 
     it('has no shortcut by default, and takes one from the keyboard shortcuts file', () => {
-      const { core, effects } = startCore()
+      const { core, effects } = startCore(undefined, keepingWithoutNameOrRoot)
       const sessionId = core.state().sessions[0].id
 
       expect(core.keyPressed(sessionId, press('q', 'KeyQ', 'meta', 'alt'))).toBe(false)
@@ -3506,7 +3518,7 @@ describe('reopening a Closed Session', () => {
   })
 
   it('closed through its last Tab, gives it one fresh Tab at the home directory', () => {
-    const { core, shellHost } = startCore()
+    const { core, shellHost } = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = core.state().sessions[0]
     shellHost.changeWorkingDirectory(closed.tabs[0].panes[0].id, '/Users/me/code/api')
     core.newSession()
@@ -3524,7 +3536,7 @@ describe('reopening a Closed Session', () => {
   })
 
   it('closed through its last Tab, starts that Tab at its Root directory when it has one', () => {
-    const before = startCore()
+    const before = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = before.core.state().sessions[0]
     before.core.newSession()
     before.shellHost.exit(closed.tabs[0].panes[0].id)
@@ -3784,6 +3796,7 @@ describe('closing a Session', () => {
   function startWithSessionToClose () {
     const started = startWithThreePanes()
     const { core, clock, sessionId, left } = started
+    core.settingsChanged(keepingWithoutNameOrRoot)
     core.closePane(sessionId)
     core.newTab(sessionId)
     core.scrollbackChanged(left, '$ ls\r\nsrc')
@@ -4107,22 +4120,26 @@ describe('the split Pane directory setting', () => {
 })
 
 describe('the setting for closing Sessions with neither a name nor a Root directory', () => {
-  it('keeps them by default', () => {
+  it('deletes them by default', () => {
     const { core } = startCore()
+    const kept = core.state().sessions[0].id
+    core.newSession()
+
+    chooseAction(core, 'Close Session')
+
+    expect(core.state().sessions.map((session) => session.id)).toEqual([kept])
+  })
+
+  it('takes keep', () => {
+    const { core } = startCore(undefined, '{ "session": { "withoutNameOrRootOnClose": "keep" } }')
 
     expect(core.settings().session.withoutNameOrRootOnClose).toBe('keep')
   })
 
-  it('takes delete', () => {
-    const { core } = startCore(undefined, '{ "session": { "withoutNameOrRootOnClose": "delete" } }')
-
-    expect(core.settings().session.withoutNameOrRootOnClose).toBe('delete')
-  })
-
-  it('rejects anything else, keeping them', () => {
+  it('rejects anything else, deleting them', () => {
     const { core, effects } = startCore(undefined, '{ "session": { "withoutNameOrRootOnClose": "archive" } }')
 
-    expect(core.settings().session.withoutNameOrRootOnClose).toBe('keep')
+    expect(core.settings().session.withoutNameOrRootOnClose).toBe('delete')
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['session.withoutNameOrRootOnClose'] }])
   })
 
@@ -4194,7 +4211,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
 
     // A restart or shutdown confirms the quit without asking, so this covers it too.
     it('deletes Open and Closed ones on quitting, Closed ones from before it was set included', () => {
-      const before = startCore()
+      const before = startCore(undefined, keepingWithoutNameOrRoot)
       const { core } = before
       core.newSession()
       const closed = core.state().sessions[1].id
@@ -4508,6 +4525,7 @@ describe('the Command Palette', () => {
 
     it('marks the Current Session, Current Tab and Current Pane wherever they are listed, and nothing else', () => {
       const { core } = startWithPaletteSessions()
+      core.settingsChanged(listingFlat)
 
       expect(currentIn(core.paletteResults(''))).toEqual(['session Session 1 (~)', 'tab me', 'pane me'])
       expect(currentIn(core.paletteResults('ss '))).toEqual(['session Session 1 (~)'])
@@ -4553,6 +4571,7 @@ describe('the Command Palette', () => {
 
     it('follows the Current Session, Current Tab and Current Pane as they change', () => {
       const { core, web } = startWithPaletteSessions()
+      core.settingsChanged(listingFlat)
       const [webSession] = core.state().sessions
 
       core.focusNextSession()
@@ -4568,35 +4587,37 @@ describe('the Command Palette', () => {
   })
 
   describe('the palette nesting setting', () => {
-    it('lists the Tabs and Panes flat by default', () => {
-      const { core } = startCore()
+    it('hides the Tabs and Panes by default, offering only the Sessions and the app actions', () => {
+      const { core } = startWithPaletteSessions()
 
-      expect(core.settings().commandPalette.nesting).toBe('flat')
+      const kinds = new Set(core.paletteResults('').map((result) => result.type))
+
+      expect([...kinds]).toEqual(['session', 'action'])
     })
 
-    it('set to nested, nests them, going back to flat once the settings file is gone', () => {
+    it('set to nested, nests them, going back to hidden once the settings file is gone', () => {
       const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
       expect(core.settings().commandPalette.nesting).toBe('nested')
 
       core.settingsChanged(undefined)
 
-      expect(core.settings().commandPalette.nesting).toBe('flat')
+      expect(core.settings().commandPalette.nesting).toBe('hidden')
     })
 
-    it('set to hidden, hides them, going back to flat once the settings file is gone', () => {
-      const { core, effects } = startCore(undefined, '{ "commandPalette": { "nesting": "hidden" } }')
-      expect(core.settings().commandPalette.nesting).toBe('hidden')
+    it('set to flat, lists them flat, going back to hidden once the settings file is gone', () => {
+      const { core, effects } = startCore(undefined, '{ "commandPalette": { "nesting": "flat" } }')
+      expect(core.settings().commandPalette.nesting).toBe('flat')
       expect(effects).toEqual([])
 
       core.settingsChanged(undefined)
 
-      expect(core.settings().commandPalette.nesting).toBe('flat')
+      expect(core.settings().commandPalette.nesting).toBe('hidden')
     })
 
-    it('rejects anything else, keeping flat, telling the user', () => {
+    it('rejects anything else, keeping hidden, telling the user', () => {
       const { core, effects } = startCore(undefined, '{ "commandPalette": { "nesting": "tree" } }')
 
-      expect(core.settings().commandPalette.nesting).toBe('flat')
+      expect(core.settings().commandPalette.nesting).toBe('hidden')
       expect(effects).toEqual([{ type: 'settingsRejected', settings: ['commandPalette.nesting'] }])
     })
 
@@ -4755,7 +4776,7 @@ describe('the Command Palette', () => {
     it('set on, marks each Session with Ⓢ, Tab with Ⓣ and Pane with Ⓟ, the Current ones too, and no app action', () => {
       const { core } = startWithPaletteSessions()
 
-      core.settingsChanged('{ "commandPalette": { "kindMarkers": true } }')
+      core.settingsChanged('{ "commandPalette": { "nesting": "flat", "kindMarkers": true } }')
 
       const results = core.paletteResults('')
       expect(outline(results.filter((result) => result.type !== 'action'), 'marker')).toEqual([
@@ -4881,6 +4902,7 @@ describe('the Command Palette', () => {
 
   it('without a prefix, offers every Session, then every Tab and Pane of Open Sessions, then every app action', () => {
     const { core } = startWithPaletteSessions()
+    core.settingsChanged(listingFlat)
 
     expect(summarize(core.paletteResults(''))).toEqual([
       'session api',
@@ -5086,6 +5108,7 @@ describe('the Command Palette', () => {
 
   it('choosing an app action runs it on the Current Session', () => {
     const { core, effects, unnamed } = startWithPaletteSessions()
+    core.settingsChanged(keepingWithoutNameOrRoot)
     const choose = (label: string) =>
       core.choosePaletteResult(core.paletteResults('').find((result) => result.label === label)!)
     const current = () => core.state().sessions.find((session) => session.id === unnamed)!
@@ -5128,7 +5151,7 @@ describe("the menu bar icon's menu", () => {
   }
 
   it('lists the Open Sessions and the Closed Sessions apart, each in cycle order, Unnamed Sessions by their labels', () => {
-    const { core, shellHost } = startCore()
+    const { core, shellHost } = startCore(undefined, keepingWithoutNameOrRoot)
     for (const name of ['web', undefined, 'api', 'zed']) {
       core.newSession()
       if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
@@ -5158,7 +5181,7 @@ describe("the menu bar icon's menu", () => {
   })
 
   it('reopens a Closed Session chosen from it and shows it, with no Open Sessions left', () => {
-    const { core, shellHost, effects } = startCore()
+    const { core, shellHost, effects } = startCore(undefined, keepingWithoutNameOrRoot)
     const session = core.state().sessions[0]
     core.closeSession(session.id)
     effects.length = 0
@@ -5209,7 +5232,7 @@ describe("the menu bar icon's menu", () => {
   })
 
   it('opens the settings file and the keyboard shortcuts file, and quits', () => {
-    const { core, effects } = startCore()
+    const { core, effects } = startCore(undefined, keepingWithoutNameOrRoot)
 
     core.menuBarActionChosen('openSettingsJson')
     core.menuBarActionChosen('openKeyboardShortcutsJson')
@@ -5422,6 +5445,7 @@ describe('Activity', () => {
 
   it('stays when its Session closes, whose Shells keep running, so the Session reopens with it', () => {
     const { core, sessionId, tabId, left } = startWithThreePanes()
+    core.settingsChanged(keepingWithoutNameOrRoot)
     core.newSession()
     core.notificationReceived(left)
 
@@ -5434,6 +5458,7 @@ describe('Activity', () => {
 
   it('is raised on a Pane of a Closed Session, whose Shell keeps running', () => {
     const { core, sessionId, tabId, left } = startWithThreePanes()
+    core.settingsChanged(keepingWithoutNameOrRoot)
     core.newSession()
     core.closeSession(sessionId)
 
@@ -5814,6 +5839,7 @@ describe('Activity', () => {
 
   it("marks the Command Palette's Session, Tab and Pane results that have it, flat, nested and hidden", () => {
     const { core, sessionId, tabId, left, topRight } = startWithThreePanes()
+    core.settingsChanged(listingFlat)
     core.newSession()
     core.notificationReceived(left)
     const withActivity = (results: PaletteResult[]) =>
@@ -5926,8 +5952,18 @@ describe('the Activity sound', () => {
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Glass' }])
   })
 
-  it('plays nothing by default while the app is shown, leaving Activity to show on its own', () => {
+  it('plays by default while the app is shown too', () => {
     const { core, effects, tabId, left } = startWithThreePanes()
+
+    core.notificationReceived(left)
+
+    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
+  })
+
+  it('plays nothing while the app is shown with activity.ring set to whileHidden, leaving Activity to show on its own', () => {
+    const { core, effects, tabId, left } = startWithThreePanes()
+    core.settingsChanged('{ "activity": { "ring": "whileHidden" } }')
 
     core.notificationReceived(left)
 
@@ -6102,7 +6138,7 @@ describe('the settings list', () => {
     expect(rows(core.settingResults(''))).toEqual([
       'session.cycleOrder: alphabetical',
       'session.cycleMode: switcher',
-      'session.withoutNameOrRootOnClose: keep',
+      'session.withoutNameOrRootOnClose: delete',
       'tab.startDirectory: root',
       'tab.renameSuggestion: claude',
       'hiddenTab.returnPosition: end',
@@ -6117,10 +6153,10 @@ describe('the settings list', () => {
       'commandPalette.sessionSearchOrder: openFirst',
       'commandPalette.tabSearchScope: all',
       'commandPalette.paneSearchScope: all',
-      'commandPalette.nesting: flat',
+      'commandPalette.nesting: hidden',
       'commandPalette.kindMarkers: false',
       'activity.sound: Purr',
-      'activity.ring: whileHidden',
+      'activity.ring: always',
       'activitySidebar.side: right',
       'theme: Default',
       'background.transparency: 25',
@@ -6153,7 +6189,7 @@ describe('the settings list', () => {
 
     const invalid = core.settingResults('').filter((result) => result.type === 'setting' && result.invalid)
 
-    expect(rows(invalid)).toEqual(['pane.scrollBar: none', 'activity.sound: Purr', 'activity.ring: whileHidden'])
+    expect(rows(invalid)).toEqual(['pane.scrollBar: none', 'activity.sound: Purr', 'activity.ring: always'])
   })
 
   it("lists only why the settings can't be changed while the settings file isn't JSON with comments", () => {
@@ -6379,7 +6415,7 @@ describe('Workflows', () => {
     })
 
     it('marks them with Ⓦ under the kind markers setting', () => {
-      const { core } = startCore(undefined, '{ "commandPalette": { "kindMarkers": true } }')
+      const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "flat", "kindMarkers": true } }')
 
       core.workflowFilesChanged([workflowFile('Deploy', 'make deploy')])
 
