@@ -291,8 +291,9 @@ app.whenReady().then(async () => {
     if (effect.type === 'showThemeImport') {
       windows.get(effect.sessionId)?.webContents.send(channels.showThemeImport, effect.themeImport)
     }
-    if (effect.type === 'writeThemeFile' && !themeFiles.write(effect.fileName, effect.text)) {
-      notify(`Couldn't save ${effect.fileName}`, 'The themes folder may have a file by that name already.')
+    if (effect.type === 'writeThemeFile') {
+      const saved = themeFiles.write(effect.fileName, effect.text)
+      if (!saved.written) notify(`Couldn't save ${effect.fileName}`, saved.reason)
     }
     if (effect.type === 'themesRejected') {
       // A file named alone was skipped; a field rejected in a file takes the Default Theme's value.
@@ -349,7 +350,7 @@ app.whenReady().then(async () => {
   // The schema is written too, in case the folder went since launch, so the new file's `$schema` finds it. A file that
   // couldn't be written, e.g. one made meanwhile by that name, is told over the window and not opened.
   function createWorkflowFile ({ sessionId, fileName, text }: Extract<Effect, { type: 'createWorkflowFile' }>) {
-    if (!workflowFiles.write(fileName, text)) {
+    if (!workflowFiles.write(fileName, text).written) {
       windows.get(sessionId)?.webContents.send(channels.showBanner, `Couldn't create ${fileName}`)
       return
     }
@@ -397,7 +398,7 @@ app.whenReady().then(async () => {
 
   // The schema is written too, as for a new Workflow file, so a file naming `./workflow.schema.json` finds it.
   function writeWorkflowFile ({ sessionId, fileName, text }: Extract<Effect, { type: 'writeWorkflowFile' }>) {
-    if (!workflowFiles.write(fileName, text)) {
+    if (!workflowFiles.write(fileName, text).written) {
       windows.get(sessionId)?.webContents.send(channels.showBanner, `Couldn't save ${fileName}`)
       return
     }

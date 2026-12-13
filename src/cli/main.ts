@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { loadThemes } from '../core/themes'
 import { createConfigFile } from '../main/config-file'
+import { errorMessage } from '../main/errors'
 import { createThemeFiles, readThemeSource } from '../main/theme-files'
 import { createWorkflowFiles } from '../main/workflow-files'
 import { installedApp, runCli } from './run'
@@ -18,7 +19,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const configDirectory = join(homedir(), '.config', 'blind')
 // A failure shows its error's message, e.g. `EACCES: permission denied, open '...'`, rather than its stack.
 function reportError (message: string, error: unknown) {
-  process.stderr.write(`${message} ${error instanceof Error ? error.message : String(error)}\n`)
+  process.stderr.write(`${message} ${errorMessage(error)}\n`)
 }
 const themeFiles = createThemeFiles(join(configDirectory, 'themes'), reportError)
 const workflowFiles = createWorkflowFiles(join(configDirectory, 'workflows'), reportError)

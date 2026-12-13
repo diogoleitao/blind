@@ -260,8 +260,9 @@ describe('blind themes import', () => {
         directory: fakeThemesFolder,
         read: () => themeFiles,
         write: (fileName, text) => {
-          if (writable) written.push({ fileName, text })
-          return writable
+          if (!writable) return { written: false, reason: 'denied' }
+          written.push({ fileName, text })
+          return { written: true }
         },
         writeSchema: () => { written.push('schema') },
       },
@@ -376,8 +377,9 @@ describe('blind workflows import', () => {
         directory: fakeWorkflowsFolder,
         read: () => workflowFiles,
         write: (fileName, text) => {
-          if (writable) written.push({ fileName, text })
-          return writable
+          if (!writable) return { written: false, reason: 'denied' }
+          written.push({ fileName, text })
+          return { written: true }
         },
         writeSchema: () => { written.push('schema') },
       },

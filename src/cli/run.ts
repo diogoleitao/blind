@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { importTheme, themeImportRefusalMessage, themeImportTargetFor, type ThemeSource } from '../core/theme-import'
 import { loadThemes, type ThemeFile } from '../core/themes'
 import { importWorkflow, workflowImportRefusalMessage, type WorkflowFile, type WorkflowSource } from '../core/workflows'
+import type { JsoncFileWrite } from '../main/jsonc-folder'
 import { editSettings, type SettingsEditorDependencies } from './settings-editor'
 
 const usage =
@@ -41,8 +42,9 @@ export interface CliDependencies extends SettingsEditorDependencies {
 export interface ImportFolder<File> {
   directory: string;
   read(): File[];
-  // Writes a new file, making the folder if need be, never over one already there; answers whether it did.
-  write(fileName: string, text: string): boolean;
+  // Writes a new file, making the folder if need be, never over one already there; answers whether it did, and if not,
+  // why.
+  write(fileName: string, text: string): JsoncFileWrite;
   // Writes the schema next to the files.
   writeSchema(): void;
 }
@@ -158,7 +160,7 @@ function saveImport<File> (folder: ImportFolder<File>, made: MadeImport, { stdou
     stderr(`${made.refusal.title}. ${made.refusal.detail}\n`)
     return 1
   }
-  if (!folder.write(made.fileName, made.text)) return 1
+  if (!folder.write(made.fileName, made.text).written) return 1
   folder.writeSchema()
   stdout(`Imported ${made.name} to ${join(folder.directory, made.fileName)}.\n`)
   return 0

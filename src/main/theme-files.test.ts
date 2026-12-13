@@ -18,18 +18,23 @@ describe('writing a Theme file', () => {
   it('writes it to the themes folder, making the folder', () => {
     const themeFiles = createThemeFiles(join(directory, 'themes'))
 
-    expect(themeFiles.write('Dracula.jsonc', '{ "name": "Dracula" }\n')).toBe(true)
+    expect(themeFiles.write('Dracula.jsonc', '{ "name": "Dracula" }\n')).toEqual({ written: true })
 
     expect(readFileSync(join(directory, 'themes', 'Dracula.jsonc'), 'utf8')).toBe('{ "name": "Dracula" }\n')
   })
 
-  it('never writes over a file already there', () => {
+  it('never writes over a file already there, answering why with the error\'s message and reporting it', () => {
     writeFileSync(join(directory, 'Dracula.jsonc'), '{ "name": "Dracula Pro" }')
-    const themeFiles = createThemeFiles(directory)
+    const reported: string[] = []
+    const themeFiles = createThemeFiles(directory, (message) => { reported.push(message) })
 
-    expect(themeFiles.write('Dracula.jsonc', '{ "name": "Dracula" }\n')).toBe(false)
+    expect(themeFiles.write('Dracula.jsonc', '{ "name": "Dracula" }\n')).toEqual({
+      written: false,
+      reason: `EEXIST: file already exists, open '${join(directory, 'Dracula.jsonc')}'`,
+    })
 
     expect(readFileSync(join(directory, 'Dracula.jsonc'), 'utf8')).toBe('{ "name": "Dracula Pro" }')
+    expect(reported).toEqual([`Couldn't write the Theme file ${join(directory, 'Dracula.jsonc')}:`])
   })
 })
 

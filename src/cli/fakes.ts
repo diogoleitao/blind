@@ -24,14 +24,14 @@ export function createFakeDependencies (overrides: Partial<CliDependencies> = {}
     themeFiles: {
       directory: fakeThemesFolder,
       read: () => [],
-      write: () => true,
+      write: () => ({ written: true }),
       writeSchema: () => {},
     },
     readThemeSource: (path) => ({ fileName: basename(path), text: undefined }),
     workflowFiles: {
       directory: fakeWorkflowsFolder,
       read: () => [],
-      write: () => true,
+      write: () => ({ written: true }),
       writeSchema: () => {},
     },
     readWorkflowSource: (path) => ({ fileName: basename(path), text: undefined }),
