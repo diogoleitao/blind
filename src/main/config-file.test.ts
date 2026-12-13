@@ -36,6 +36,20 @@ describe('creating the config file if missing', () => {
   })
 })
 
+describe('writing the config file', () => {
+  it('writes the text, creating its directory', () => {
+    const configFile = createConfigFile(join(directory, 'blind'))
+    expect(configFile.write('{ "theme": "mine" }')).toEqual({ written: true })
+    expect(readFileSync(configFile.path, 'utf8')).toBe('{ "theme": "mine" }')
+  })
+
+  it("answers why the file couldn't be written", () => {
+    writeFileSync(join(directory, 'blind'), 'a file where the directory should be')
+    const configFile = createConfigFile(join(directory, 'blind'))
+    expect(configFile.write('{}')).toEqual({ written: false, reason: expect.stringMatching(/^EEXIST: /) })
+  })
+})
+
 describe('the schema written next to the config file', () => {
   function writtenSchema () {
     createConfigFile(directory).writeSchema()

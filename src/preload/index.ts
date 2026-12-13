@@ -73,6 +73,11 @@ const api: BlindApi = {
     ipcRenderer.on(channels.pickWorkflow, () => listener())
   },
   searchWorkflows: (query) => ipcRenderer.invoke(channels.searchWorkflows, query),
+  onPickSetting: (listener) => {
+    ipcRenderer.on(channels.pickSetting, () => listener())
+  },
+  searchSettings: (query) => ipcRenderer.invoke(channels.searchSettings, query),
+  searchSettingValues: (setting, query) => ipcRenderer.invoke(channels.searchSettingValues, setting, query),
   onShowBanner: (listener) => {
     ipcRenderer.on(channels.showBanner, (_event, text) => listener(text))
   },

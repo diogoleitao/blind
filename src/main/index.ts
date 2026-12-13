@@ -266,7 +266,8 @@ app.whenReady().then(async () => {
     ) {
       windows.get(effect.sessionId)?.webContents.send(channels.promptPalette, effect)
     }
-    if (effect.type === 'openSettings') openSettings()
+    if (effect.type === 'openConfigFile') openConfigFile()
+    if (effect.type === 'pickSetting') windows.get(effect.sessionId)?.webContents.send(channels.pickSetting)
     if (effect.type === 'settingsRejected') {
       notify('Some settings were rejected', `${effect.settings.join(', ')} in config.jsonc use their defaults.`)
     }
@@ -274,7 +275,7 @@ app.whenReady().then(async () => {
       notify("Settings couldn't be read", "config.jsonc couldn't be read as JSON with comments; settings are unchanged.")
     }
     if (effect.type === 'applyTheme') windows.forEach(sendTheme)
-    if (effect.type === 'writeConfig') configFile.write(effect.text)
+    if (effect.type === 'writeConfig') writeConfig(effect.text)
     if (effect.type === 'pickTheme') windows.get(effect.sessionId)?.webContents.send(channels.pickTheme)
     if (effect.type === 'applyMenuBarIcon') menuBarIcon.show(effect.icon)
     if (effect.type === 'pickMenuBarIcon') {
@@ -408,9 +409,20 @@ app.whenReady().then(async () => {
     workflowFiles.writeSchema()
   }
 
-  function openSettings () {
+  function openConfigFile () {
     configFile.createIfMissing()
     openForEditing(configFile.path)
+  }
+
+  // The settings the core wrote are applied as a save by hand is, since the file's watch takes them as read. A file that
+  // couldn't be written is told in a notification giving why, and the settings go back to the file as it is.
+  function writeConfig (text: string) {
+    const saved = configFile.write(text)
+    if (saved.written) return applySettings()
+    notify("Couldn't save config.jsonc", saved.reason)
+    const read = configFile.read()
+    if (read.readable) core.configNotSaved(read.text)
+    else core.configUnreadable()
   }
 
   // With no app set to open `.jsonc` files, the file is shown in Finder instead.
@@ -714,6 +726,10 @@ app.whenReady().then(async () => {
   ipcMain.on(channels.dismissPalette, () => core.paletteDismissed())
   ipcMain.on(channels.chooseActivitySidebarPane, (_event, paneId: PaneId) => core.activitySidebarPaneChosen(paneId))
   ipcMain.handle(channels.searchWorkflows, (_event, query: string) => core.workflowResults(query))
+  ipcMain.handle(channels.searchSettings, (_event, query: string) => core.settingResults(query))
+  ipcMain.handle(channels.searchSettingValues, (_event, setting: string, query: string) =>
+    core.settingValueResults(setting, query)
+  )
   ipcMain.on(channels.answerPalettePrompt, (_event, prompt: PalettePrompt, answer: string) => {
     if (prompt.type === 'askSessionName') core.renameSession(prompt.sessionId, answer)
     else if (prompt.type === 'askTabTitle') core.renameTab(prompt.tabId, answer)
@@ -832,6 +848,17 @@ app.whenReady().then(async () => {
     else core.configUnreadable()
   }
 
+  // Puts the core's settings in effect beyond the core: in the windows, Blind Spot and the menu bar icon's menu.
+  function applySettings () {
+    windows.forEach(sendWindowSettings)
+    shellHost.setScrollbackLines(core.settings().pane.scrollbackLines)
+    shellHost.setOnQuit(core.settings().shell.onQuit)
+    windows.forEach(applyBackgroundEffect)
+    warnIfBlurUnavailable()
+    // The cycle order setting may have changed.
+    menuBarIcon.update()
+  }
+
   // Made before the config file is read, which can change the icon. The installed app carries `resources/` outside its
   // archive.
   const resourcesDirectory = app.isPackaged ? process.resourcesPath : app.getAppPath()
@@ -848,13 +875,7 @@ app.whenReady().then(async () => {
   applyConfig(configFile.read())
   configFile.watch((read) => {
     applyConfig(read)
-    windows.forEach(sendWindowSettings)
-    shellHost.setScrollbackLines(core.settings().pane.scrollbackLines)
-    shellHost.setOnQuit(core.settings().shell.onQuit)
-    windows.forEach(applyBackgroundEffect)
-    warnIfBlurUnavailable()
-    // The cycle order setting may have changed.
-    menuBarIcon.update()
+    applySettings()
   })
   // The installed app opens at login, hidden or shown as the loginLaunch.start setting says.
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true })

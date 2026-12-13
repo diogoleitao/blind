@@ -65,7 +65,8 @@ On an ISO keyboard, the key left of 1 matches only by the character it types, so
 | `changeMenuBarIcon` | Change Menu Bar Icon | unbound |
 | `changeActivitySound` | Change Activity Sound | unbound |
 | `resetCommandPalettePosition` | Reset Command Palette Position | unbound |
-| `openSettings` | Open Settings | unbound |
+| `openSettings` | Open Settings | `Cmd+,` |
+| `openSettingsJson` | Open Settings (JSON) | unbound |
 | `showBuild` | Show Build | unbound |
 | `quit` | Quit Blind | unbound |
 | `quitAndEndShells` | Quit and End Shells | unbound |

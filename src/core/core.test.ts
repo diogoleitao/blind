@@ -737,7 +737,7 @@ describe('key bindings', () => {
       "keyBindings": {
         "openCommandPalette": "Cmd+P",
         "closePane": null,
-        "openSettings": "cmd + option + ,",
+        "openSettingsJson": "cmd + option + ,",
         "focusPaneLeft": "Ctrl+Shift+Left",
       },
     }`)
@@ -748,7 +748,16 @@ describe('key bindings', () => {
     expect(core.keyPressed(sessionId, press('≤', 'Comma', 'meta', 'alt'))).toBe(true)
     expect(core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'control', 'shift'))).toBe(true)
     expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(true)
-    expect(effects).toEqual([{ type: 'openPalette', sessionId }, { type: 'openSettings' }])
+    expect(effects).toEqual([{ type: 'openPalette', sessionId }, { type: 'openConfigFile' }])
+  })
+
+  it('bind Cmd+Comma to Open Settings, and leave Open Settings (JSON) unbound', () => {
+    const { core, effects } = startCore()
+    const sessionId = core.state().sessions[0].id
+
+    expect(core.settings().keyBindings.openSettingsJson).toBeNull()
+    expect(core.keyPressed(sessionId, press(',', 'Comma', 'meta'))).toBe(true)
+    expect(effects).toEqual([{ type: 'pickSetting', sessionId }])
   })
 
   it('leave Reset Command Palette Position unbound until the config file binds it', () => {
@@ -763,12 +772,12 @@ describe('key bindings', () => {
   })
 
   it("match a letter by its key's position while Option turns it into another character", () => {
-    const { core, effects } = startCore(undefined, '{ "keyBindings": { "openSettings": "Cmd+Alt+D" } }')
+    const { core, effects } = startCore(undefined, '{ "keyBindings": { "openSettingsJson": "Cmd+Alt+D" } }')
     const sessionId = core.state().sessions[0].id
 
     expect(core.keyPressed(sessionId, press('∂', 'KeyD', 'meta', 'alt'))).toBe(true)
     expect(core.keyPressed(sessionId, press('∂', 'KeyD', 'meta'))).toBe(false)
-    expect(effects).toEqual([{ type: 'openSettings' }])
+    expect(effects).toEqual([{ type: 'openConfigFile' }])
   })
 
   it("take a configured shortcut away from the action it's bound to by default", () => {
@@ -4561,18 +4570,27 @@ describe('the Command Palette', () => {
       'action Change Activity Sound',
       'action Reset Command Palette Position',
       'action Open Settings',
+      'action Open Settings (JSON)',
       'action Show Build',
       'action Quit Blind',
       'action Quit and End Shells',
     ])
   })
 
-  it('choosing Open Settings opens the config file', () => {
+  it('choosing Open Settings has the Command Palette list the settings', () => {
     const { core, effects } = startCore()
 
     chooseAction(core, 'Open Settings')
 
-    expect(effects).toEqual([{ type: 'openSettings' }])
+    expect(effects).toEqual([{ type: 'pickSetting', sessionId: core.state().currentSessionId }])
+  })
+
+  it('choosing Open Settings (JSON) opens the config file', () => {
+    const { core, effects } = startCore()
+
+    chooseAction(core, 'Open Settings (JSON)')
+
+    expect(effects).toEqual([{ type: 'openConfigFile' }])
   })
 
   it('choosing Reset Command Palette Position puts the Command Palette back where it starts', () => {
@@ -4620,6 +4638,7 @@ describe('the Command Palette', () => {
       'action Change Activity Sound',
       'action Reset Command Palette Position',
       'action Open Settings',
+      'action Open Settings (JSON)',
     ])
     expect(summarize(core.paletteResults('ab'))).toEqual([
       'action Focus Pane Above',
@@ -4815,24 +4834,24 @@ describe("the menu bar icon's menu", () => {
     expect(effects).toEqual([{ type: 'showApp', sessionId: session.id }])
   })
 
-  it('offers New Session, Open Settings, Quit Blind and Quit and End Shells after the Sessions, under their Command Palette labels', () => {
+  it('offers New Session, Open Settings (JSON), Quit Blind and Quit and End Shells after the Sessions, under their Command Palette labels', () => {
     const { core } = startCore()
 
     expect(core.menuBar().actions.map((action) => action.label)).toEqual([
       'New Session',
-      'Open Settings',
+      'Open Settings (JSON)',
       'Quit Blind',
       'Quit and End Shells',
     ])
   })
 
-  it('opens the settings and quits', () => {
+  it('opens the config file and quits', () => {
     const { core, effects } = startCore()
 
-    core.menuBarActionChosen('openSettings')
+    core.menuBarActionChosen('openSettingsJson')
     core.menuBarActionChosen('quit')
 
-    expect(effects).toEqual([{ type: 'openSettings' }, { type: 'saveForQuit' }])
+    expect(effects).toEqual([{ type: 'openConfigFile' }, { type: 'saveForQuit' }])
   })
 })
 
@@ -5700,6 +5719,233 @@ describe('the Activity sound', () => {
 
     expect(core.settings().activity.sound).toBe('Tink')
     expect(effects).toEqual([{ type: 'configUnreadable' }])
+  })
+})
+
+describe('the settings list', () => {
+  // Each setting row as its name and the value it shows, e.g. `pane.scrollBar: none`.
+  function rows (results: PaletteResult[]) {
+    return results.map((result) => (result.type === 'setting' ? `${result.label}: ${result.value}` : `${result.type} ${result.label}`))
+  }
+
+  it('lists every setting but keyBindings, in the order the Settings reference lists them, each with its value', () => {
+    const { core } = startCore()
+
+    expect(rows(core.settingResults(''))).toEqual([
+      'session.cycleOrder: alphabetical',
+      'session.withoutNameOrRootOnClose: keep',
+      'tab.startDirectory: root',
+      'tab.renameSuggestion: claude',
+      'hiddenTab.returnPosition: end',
+      'pane.scrollbackLines: 10000',
+      'pane.startDirectory: current',
+      'pane.padding: padded',
+      'pane.scrollBar: none',
+      'shell.program: login shell',
+      'shell.onQuit: keepRunning',
+      'loginLaunch.start: hidden',
+      'loginLaunch.withNoOpenSessions: hotkey',
+      'sessionBanner: true',
+      'commandPalette.sessionSearchOrder: openFirst',
+      'commandPalette.tabSearchScope: all',
+      'commandPalette.paneSearchScope: all',
+      'commandPalette.nesting: flat',
+      'commandPalette.kindMarkers: false',
+      'activity.sound: Purr',
+      'activity.ring: whileHidden',
+      'activitySidebar.side: right',
+      'theme: Default',
+      'background.transparency: 25',
+      'background.effect: blur',
+      'background.blurRadius: 15',
+      'menuBarIcon: monochrome',
+      'workflow.tab: new',
+    ])
+  })
+
+  it('gives each setting its description', () => {
+    const { core } = startCore()
+
+    const [scrollBar] = core.settingResults('pane.scrollBar')
+
+    expect(scrollBar).toMatchObject({ type: 'setting', name: 'pane.scrollBar', label: 'pane.scrollBar' })
+    expect(scrollBar.type === 'setting' && scrollBar.description).toMatch(/scroll bar/i)
+  })
+
+  it('searches the settings by name alone, not by description', () => {
+    const { core } = startCore()
+
+    expect(rows(core.settingResults('scroll'))).toEqual(['pane.scrollbackLines: 10000', 'pane.scrollBar: none'])
+    // In activity.sound's description, "The macOS system sound played when a Pane gains Activity".
+    expect(core.settingResults('system')).toEqual([])
+  })
+
+  it('marks a setting the config file gets wrong, showing the default it takes instead', () => {
+    const { core } = startCore(undefined, '{ "pane": { "scrollBar": "sometimes" }, "activity": "loud" }')
+
+    const invalid = core.settingResults('').filter((result) => result.type === 'setting' && result.invalid)
+
+    expect(rows(invalid)).toEqual(['pane.scrollBar: none', 'activity.sound: Purr', 'activity.ring: whileHidden'])
+  })
+
+  it("lists only why the settings can't be changed while the config file isn't JSON with comments", () => {
+    const { core } = startCore()
+    core.configChanged('{ "pane": ')
+
+    expect(summarize(core.settingResults(''))).toEqual([
+      "settingNotice config.jsonc couldn't be read as JSON with comments; fix it with Open Settings (JSON)",
+    ])
+  })
+
+  describe("a setting's values", () => {
+    it("lists a setting's values in the schema's order, marking the one in effect", () => {
+      const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
+
+      expect(summarize(core.settingValueResults('commandPalette.nesting', ''))).toEqual([
+        'settingValue flat',
+        'settingValue nested',
+        'settingValue hidden',
+      ])
+      expect(inEffect(core.settingValueResults('commandPalette.nesting', ''))).toEqual(['settingValue nested'])
+      expect(summarize(core.settingValueResults('commandPalette.nesting', 'hid'))).toEqual(['settingValue hidden'])
+    })
+
+    it('lists true and false for a setting that is on or off', () => {
+      const { core } = startCore()
+
+      expect(summarize(core.settingValueResults('sessionBanner', ''))).toEqual(['settingValue true', 'settingValue false'])
+      expect(inEffect(core.settingValueResults('sessionBanner', ''))).toEqual(['settingValue true'])
+    })
+
+    it("choosing a value sets it in the config file, keeping the file's comments and other settings", () => {
+      const { core, effects } = startCore(undefined, '{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
+
+      core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'visible')[0])
+
+      expect(effects).toEqual([
+        {
+          type: 'writeConfig',
+          text: '{\n  // Mine.\n  "session": { "cycleOrder": "created" },\n  "pane": {\n    "scrollBar": "visible"\n  }\n}\n',
+        },
+      ])
+      expect(core.settings().pane.scrollBar).toBe('visible')
+      expect(rows(core.settingResults('pane.scrollBar'))).toEqual(['pane.scrollBar: visible'])
+    })
+
+    it('choosing a value for a setting the config file gets wrong replaces it, unmarking the setting', () => {
+      const { core } = startCore(undefined, '{ "pane": { "scrollBar": "sometimes" } }')
+
+      core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'visible')[0])
+
+      expect(core.settingResults('pane.scrollBar')).toMatchObject([{ value: 'visible', invalid: false }])
+    })
+
+    it('choosing a value with no config file writes a new one with the setting', () => {
+      const { core, effects } = startCore()
+
+      core.choosePaletteResult(core.settingValueResults('commandPalette.kindMarkers', 'true')[0])
+
+      expect(effects).toEqual([{ type: 'writeConfig', text: expect.stringContaining('"kindMarkers": true') }])
+      expect(core.settings().commandPalette.kindMarkers).toBe(true)
+    })
+
+    it("goes back to the file's settings when the value chosen couldn't be saved, without telling of rejected ones again", () => {
+      const onDisk = '{ "pane": { "scrollBar": "visible" }, "colour": "blue" }'
+      const { core, effects } = startCore(undefined, onDisk)
+      effects.length = 0
+
+      core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'none')[0])
+      core.configNotSaved(onDisk)
+
+      expect(core.settings().pane.scrollBar).toBe('visible')
+      expect(rows(core.settingResults('pane.scrollBar'))).toEqual(['pane.scrollBar: visible'])
+      expect(effects).toEqual([{ type: 'writeConfig', text: expect.any(String) }])
+    })
+
+    it("puts the Theme from before back in effect when the Theme chosen couldn't be saved", () => {
+      const { core, effects } = startCore()
+      chooseTheme(core, 'Gruvbox')
+      effects.length = 0
+
+      core.configNotSaved(undefined)
+
+      expect(core.theme()).toEqual(defaultTheme)
+      expect(effects).toEqual([{ type: 'applyTheme', theme: defaultTheme }])
+    })
+  })
+
+  describe('a typed value', () => {
+    it("shows the value in effect and the values the setting takes until something's typed", () => {
+      const { core } = startCore()
+
+      const results = core.settingValueResults('background.transparency', '')
+
+      expect(summarize(results)).toEqual([
+        'settingNotice 25',
+        'settingNotice background.transparency takes a whole number from 0 to 100',
+      ])
+      expect(inEffect(results)).toEqual(['settingNotice 25'])
+    })
+
+    it('offers the whole number typed within the range, and choosing it sets it', () => {
+      const { core, effects } = startCore()
+
+      const results = core.settingValueResults('background.transparency', '40')
+      core.choosePaletteResult(results[0])
+
+      expect(summarize(results)).toEqual(['settingValue 40'])
+      expect(effects).toEqual([{ type: 'writeConfig', text: expect.stringContaining('"transparency": 40') }])
+      expect(core.settings().background.transparency).toBe(40)
+    })
+
+    it('offers nothing to choose for a number out of range or not whole, saying what it takes', () => {
+      const { core } = startCore()
+
+      for (const typed of ['101', '4.5', 'lots']) {
+        expect(summarize(core.settingValueResults('background.transparency', typed))).toEqual([
+          'settingNotice background.transparency takes a whole number from 0 to 100',
+        ])
+      }
+    })
+
+    it('offers unlimited for the scrollback lines, and choosing it sets it', () => {
+      const { core } = startCore()
+
+      expect(summarize(core.settingValueResults('pane.scrollbackLines', ''))).toEqual([
+        'settingNotice 10000',
+        'settingNotice pane.scrollbackLines takes a whole number from 0 to 1000000 or unlimited',
+        'settingValue unlimited',
+      ])
+      expect(summarize(core.settingValueResults('pane.scrollbackLines', '500'))).toEqual(['settingValue 500'])
+      const [unlimited] = core.settingValueResults('pane.scrollbackLines', 'unl')
+      core.choosePaletteResult(unlimited)
+
+      expect(summarize([unlimited])).toEqual(['settingValue unlimited'])
+      expect(rows(core.settingResults('pane.scrollbackLines'))).toEqual(['pane.scrollbackLines: unlimited'])
+    })
+
+    it('offers unlimited only for what it starts with, saying what the setting takes for anything else', () => {
+      const { core } = startCore()
+
+      expect(summarize(core.settingValueResults('pane.scrollbackLines', 'nt'))).toEqual([
+        'settingNotice pane.scrollbackLines takes a whole number from 0 to 1000000 or unlimited',
+      ])
+    })
+
+    it("offers the program typed for the shell, and says an empty one can't be set", () => {
+      const { core } = startCore()
+
+      expect(summarize(core.settingValueResults('shell.program', ''))).toEqual([
+        'settingNotice login shell',
+        "settingNotice shell.program can't be empty; remove it with Open Settings (JSON)",
+      ])
+      expect(summarize(core.settingValueResults('shell.program', '  '))).toEqual([
+        "settingNotice shell.program can't be empty; remove it with Open Settings (JSON)",
+      ])
+      core.choosePaletteResult(core.settingValueResults('shell.program', '/opt/homebrew/bin/fish')[0])
+
+      expect(core.settings().shell.program).toBe('/opt/homebrew/bin/fish')
+    })
   })
 })
 

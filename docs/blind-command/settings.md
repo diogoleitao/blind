@@ -1,6 +1,6 @@
 # `blind settings`
 
-In the app: `blind settings` changes the settings listed on the [Settings](../configuration/settings.md) page, and `blind settings open` opens the config file as the Open Settings action does, but differently: the command opens it in `$EDITOR`, and in its default app only without one, while the action opens it in its default app, or shows it in Finder when no app opens `.jsonc` files (see [Config file](../configuration/config-file.md)).
+In the app: `blind settings` changes the settings listed on the [Settings](../configuration/settings.md) page, as the [Open Settings](../features/command-palette.md#open-settings) action does in the Command Palette, and `blind settings open` opens the config file as the Open Settings (JSON) action does, but differently: the command opens it in `$EDITOR`, and in its default app only without one, while the action opens it in its default app, or shows it in Finder when no app opens `.jsonc` files (see [Config file](../configuration/config-file.md)).
 
 ## Changing settings
 

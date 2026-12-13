@@ -18,7 +18,7 @@ export function createFakeDependencies (overrides: Partial<CliDependencies> = {}
       path: fakeConfigPath,
       createIfMissing: () => true,
       read: () => ({ readable: true, text: starterConfig }),
-      write: () => true,
+      write: () => ({ written: true }),
     },
     themeNames: () => ['Default'],
     themeFiles: {

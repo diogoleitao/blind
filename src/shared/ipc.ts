@@ -81,6 +81,9 @@ export const channels = {
   searchBuild: 'build:search',
   pickWorkflow: 'workflow:pick',
   searchWorkflows: 'workflow:search',
+  pickSetting: 'setting:pick',
+  searchSettings: 'setting:search',
+  searchSettingValues: 'settingValue:search',
   showBanner: 'banner:show',
   showThemeImport: 'themeImport:show',
   saveThemeImport: 'themeImport:save',
@@ -163,6 +166,11 @@ export interface BlindApi {
   // Called when the Command Palette should list the Workflows instead of searching.
   onPickWorkflow(listener: () => void): void;
   searchWorkflows(query: string): Promise<PaletteResult[]>;
+  // Called when the Command Palette should list the settings instead of searching.
+  onPickSetting(listener: () => void): void;
+  searchSettings(query: string): Promise<PaletteResult[]>;
+  // The values the Command Palette lists for the setting, as it's named in the settings list.
+  searchSettingValues(setting: string, query: string): Promise<PaletteResult[]>;
   // Called with the text of a Banner to show, e.g. naming a Workflow that stopped.
   onShowBanner(listener: (text: string) => void): void;
   // Called when the Command Palette should show the Theme file an Import makes, to be saved, or why it was refused.

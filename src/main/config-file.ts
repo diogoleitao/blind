@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { configSchema, configSchemaFileName, starterConfig } from '../core/config'
+import { errorMessage } from './errors'
+import type { JsoncFileWrite } from './jsonc-folder'
 
 // How long after a change the file is read, so an editor's burst of writes for one save is read once.
 const settleDelayMilliseconds = 100
@@ -51,16 +53,16 @@ export function createConfigFile (directory: string) {
         console.error(`Couldn't write the config schema to ${directory}:`, error)
       }
     },
-    // Taken as read, since the core already holds the settings it wrote. Answers whether it was written.
-    write (text: string) {
+    // Taken as read, since the core already holds the settings it wrote. Answers whether it was written, or why not.
+    write (text: string): JsoncFileWrite {
       try {
         mkdirSync(directory, { recursive: true })
         writeFileSync(path, text)
         lastRead = { readable: true, text }
-        return true
+        return { written: true }
       } catch (error) {
         console.error(`Couldn't write the config file ${path}:`, error)
-        return false
+        return { written: false, reason: errorMessage(error) }
       }
     },
     // Leaves an existing file alone. Answers whether there's a file afterwards. The directory is made apart from the

@@ -1,6 +1,8 @@
 # Config file
 
-Every setting lives in one file, `~/.config/blind/config.jsonc`: JSON with comments allowed. The Open Settings action, in the [Command Palette](../features/command-palette.md) and the [Menu Bar Icon](../features/menu-bar-icon.md)'s menu, opens it in the app macOS opens `.jsonc` files with, creating it first if it's missing, or shows it in Finder when no app opens them.
+Every setting lives in one file, `~/.config/blind/config.jsonc`: JSON with comments allowed. The Open Settings (JSON) action, in the [Command Palette](../features/command-palette.md) and the [Menu Bar Icon](../features/menu-bar-icon.md)'s menu, opens it in the app macOS opens `.jsonc` files with, creating it first if it's missing, or shows it in Finder when no app opens them.
+
+The Open Settings action, `Cmd+,`, lists every setting but `keyBindings` in the Command Palette and changes them there, writing them to this file; see [Open Settings](../features/command-palette.md#open-settings).
 
 From the terminal: [`blind settings open`](../blind-command/settings.md#blind-settings-open) opens it in `$EDITOR`, or in its default app without one, creating it first if it's missing.
 

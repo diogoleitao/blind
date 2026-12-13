@@ -17,7 +17,7 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 - [Restore](features/restore.md): every Session comes back with its Tabs, splits, working directories and scrollback.
 - [Tabs and Panes](features/tabs-and-panes.md): Tabs, nested splits, titles, start directories and closing.
 - [Hidden Tabs](features/hidden-tabs.md): take a Tab out of the Tab bar without closing it.
-- [Command Palette](features/command-palette.md): search every Session, Tab, Pane, Workflow and action with `Cmd+K`.
+- [Command Palette](features/command-palette.md): search every Session, Tab, Pane, Workflow and action with `Cmd+K`, and change settings with Open Settings, `Cmd+,`.
 - [Workflows](features/workflows.md): start a fixed list of Steps you set up for something you do regularly, filling in values as it starts, and create one from an example or import one.
 - [Activity](features/activity.md): see which Panes want your attention, and list them in the Activity Sidebar.
 - [Inside a Pane](features/inside-a-pane.md): clickable links, Find in Pane and terminal identity.

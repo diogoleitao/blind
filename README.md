@@ -21,7 +21,7 @@ Terminal windows get buried under everything else, and each project's tabs and s
 - [**Activity**](docs/features/activity.md): a dot on every Pane whose program wants your attention, listed in the Activity Sidebar.
 - [**Inside a Pane**](docs/features/inside-a-pane.md): clickable links, Find in Pane, and `TERM_PROGRAM=blind`.
 - [**Appearance**](docs/features/appearance.md): built-in and imported Themes, and see-through, blurred windows.
-- [**One config file**](docs/configuration/config-file.md): every setting and shortcut in `~/.config/blind/config.jsonc`, with editor autocomplete, applied as you save.
+- [**One config file**](docs/configuration/config-file.md): every setting and shortcut in `~/.config/blind/config.jsonc`, with editor autocomplete, applied as you save, or changed from the Command Palette with Open Settings, `Cmd+,`.
 - [**Menu Bar Icon**](docs/features/menu-bar-icon.md): your Open and Closed Sessions, one click away.
 - [**Show Build**](docs/features/show-build.md): the version and commit blind and Blind Spot are running.
 

@@ -1,6 +1,20 @@
-import { configSchema, parseConfig, type Settings, unlimitedScrollbackLines } from '../core/config'
+import { parseConfig } from '../core/config'
+import {
+  choicesOf,
+  descriptionOf,
+  editableSettings,
+  invalidMark,
+  isRejected,
+  pathOf,
+  propertyOf,
+  settingIn,
+  shownValueOf,
+  typedValue,
+  unreadableConfig,
+} from '../core/editable-settings'
 import { readJsonc, setJsoncProperty } from '../core/jsonc'
 import type { ConfigRead } from '../main/config-file'
+import type { JsoncFileWrite } from '../main/jsonc-folder'
 
 // A key pressed: a named one, or the character it types.
 export type Key = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'backspace' | 'interrupt' | { char: string }
@@ -12,8 +26,8 @@ export interface SettingsEditorDependencies {
     // Writes the starter config, leaving an existing file alone; answers whether there's a file afterwards.
     createIfMissing(): boolean;
     read(): ConfigRead;
-    // Answers whether the text was written.
-    write(text: string): boolean;
+    // Answers whether the text was written, or why not.
+    write(text: string): JsoncFileWrite;
   };
   // Every Theme's name, built in and from Theme files, in the order the Command Palette lists them.
   themeNames(): string[];
@@ -31,71 +45,10 @@ export interface SettingsEditorDependencies {
   stderr(text: string): void;
 }
 
-// What the editor reads of a setting's schema, or of a group's.
-interface SettingSchema {
-  description?: string;
-  type?: string | readonly string[];
-  enum?: readonly unknown[];
-  minimum?: number;
-  maximum?: number;
-  const?: unknown;
-  oneOf?: readonly SettingSchema[];
-  properties?: Record<string, SettingSchema>;
-}
+// What fixes a config file the editor can't edit, or removes a setting it can't empty.
+const configFileFix = 'blind settings open'
 
-const topLevelSchemas = configSchema.properties as Record<string, SettingSchema>
-
-// Every setting the editor changes, in its order: all but keyBindings, whose shortcuts are edited in the file. A setting
-// in a group goes by its group's name and its own, joined by a dot, such as `pane.scrollBar`. Editors read `$schema`, so
-// it's no setting.
-export const editableSettings = Object.entries(topLevelSchemas).flatMap(([name, schema]) => {
-  if (name === '$schema' || name === 'keyBindings') return []
-  return schema.properties ? Object.keys(schema.properties).map((key) => `${name}.${key}`) : [name]
-})
-
-// The setting's group and its name within it, or its name alone for one in no group.
-function pathOf (name: string): [group: string | undefined, key: string] {
-  const [first, key] = name.split('.')
-  return key === undefined ? [undefined, first] : [first, key]
-}
-
-function schemaOf (name: string): SettingSchema {
-  const [group, key] = pathOf(name)
-  return group === undefined ? topLevelSchemas[key] : topLevelSchemas[group].properties![key]
-}
-
-function settingIn (settings: Settings, name: string): unknown {
-  const [group, key] = pathOf(name)
-  if (group === undefined) return settings[key as keyof Settings]
-  return (settings[group as keyof Settings] as Record<string, unknown>)[key]
-}
-
-const unreadable = "config.jsonc couldn't be read as JSON with comments; fix it with blind settings open"
-
-// The values a setting is picked from with left and right, or undefined for one whose value is typed. The theme
-// setting's are the Themes there are.
-function choicesOf (name: string, themeNames: readonly string[]): readonly unknown[] | undefined {
-  const schema = schemaOf(name)
-  if (name === 'theme') return themeNames
-  if (schema.enum) return schema.enum
-  if (schema.type === 'boolean') return [true, false]
-  return undefined
-}
-
-// The value `typed` gives the setting, or why it can't take it. A whole number takes the schema's range, and the words
-// it allows besides, such as pane.scrollbackLines' unlimited; anything else takes any text but none.
-function typedValue (name: string, typed: string): { value: unknown } | { refusal: string } {
-  const schema = schemaOf(name)
-  const range = [schema, ...(schema.oneOf ?? [])].find((part) => part.type === 'integer')
-  const text = typed.trim()
-  if (!range) return text === '' ? { refusal: `${name} can't be empty; remove it with blind settings open` } : { value: text }
-  const words = (schema.oneOf ?? []).flatMap((part) => (typeof part.const === 'string' ? [part.const] : []))
-  if (words.includes(text)) return { value: text }
-  const number = /^\d+$/.test(text) ? Number(text) : NaN
-  if (number >= range.minimum! && number <= range.maximum!) return { value: number }
-  const besides = words.map((word) => ` or ${word}`).join('')
-  return { refusal: `${name} takes a whole number from ${range.minimum} to ${range.maximum}${besides}` }
-}
+const unreadable = unreadableConfig(configFileFix)
 
 // The config file's text as it is on disk, or why it can't be edited: undefined when the file couldn't be read, which
 // the file reports itself. A file that isn't JSON with comments is left to be fixed by hand rather than written over.
@@ -149,10 +102,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
 
   // `text` with the changes not yet saved written onto it.
   function withPending (text: string) {
-    return pendingNames().reduce((written, name) => {
-      const [group, key] = pathOf(name)
-      return setJsoncProperty(written, group === undefined ? key : [group, key], pending.get(name))
-    }, text)
+    return pendingNames().reduce((written, name) => setJsoncProperty(written, propertyOf(name), pending.get(name)), text)
   }
 
   function show () {
@@ -177,7 +127,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
     const current = readEditable(configFile)
     if (!('text' in current)) return current.problem ?? "Couldn't read config.jsonc"
     const text = withPending(current.text)
-    if (!configFile.write(text)) return "Couldn't save config.jsonc"
+    if (!configFile.write(text).written) return "Couldn't save config.jsonc"
     onDisk = text
     pending.clear()
     show()
@@ -198,7 +148,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
     else if (typeof key === 'object') typing = typed + key.char
     else if (key === 'enter') {
       typing = undefined
-      const result = typedValue(editableSettings[selected], typed)
+      const result = typedValue(editableSettings[selected], typed, configFileFix)
       if ('value' in result) change(editableSettings[selected], result.value)
       else refusal = result.refusal
     }
@@ -220,10 +170,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
   }
 
   function valueOf (name: string) {
-    const value = settingIn(settings, name)
-    if (name === 'shell.program' && value === undefined) return 'login shell'
-    if (name === 'pane.scrollbackLines' && value === unlimitedScrollbackLines) return 'unlimited'
-    return String(value)
+    return shownValueOf(settings, name)
   }
 
   // Each setting's value as the editor opened, as shown, for listing what's changed since.
@@ -233,11 +180,9 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
     return settingIn(settings, name) !== openingValues.get(name)
   }
 
-  // A setting is invalid when the file gets it wrong, or gets its whole group wrong.
   function shownValue (name: string) {
-    const [group] = pathOf(name)
-    const invalid = rejected.includes(name) || (group !== undefined && rejected.includes(group))
-    return `${valueOf(name)}${invalid ? '  (invalid in config.jsonc)' : ''}${changed(name) ? ' *' : ''}`
+    const invalid = isRejected(rejected, name)
+    return `${valueOf(name)}${invalid ? invalidMark : ''}${changed(name) ? ' *' : ''}`
   }
 
   // A setting in a group by its name within it, indented under the group's heading.
@@ -261,7 +206,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
     const keys = typing === undefined
       ? '↑↓ move  ←→ change  enter type a value  q save and quit  ctrl+c quit without saving'
       : 'enter save  escape leave as it was'
-    terminal.draw([...rows, '', schemaOf(editableSettings[selected]).description ?? '', '', refusal ?? keys])
+    terminal.draw([...rows, '', descriptionOf(editableSettings[selected]), '', refusal ?? keys])
   }
 
   function saves (key: Key) {

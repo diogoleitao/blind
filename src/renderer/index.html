@@ -335,6 +335,21 @@
       .result .in-effect-mark {
         margin-right: 5px;
       }
+      /* The selected setting's description, on its own lines under its name and value. */
+      .result.described {
+        flex-wrap: wrap;
+      }
+      .result .description {
+        flex-basis: 100%;
+        white-space: normal;
+        font-size: 11px;
+        color: var(--palette-muted-text);
+      }
+      /* Why nothing can be chosen, e.g. why a typed value can't be set, which can be selected but not chosen. */
+      .result.notice {
+        white-space: normal;
+        color: var(--palette-muted-text);
+      }
       /* An Import's Theme file or Workflow, to be saved, or why the Import was refused, under the input, its text where
          the input's starts. */
       #palette-import {

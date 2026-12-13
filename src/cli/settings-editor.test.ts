@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { configSchema, starterConfig } from '../core/config'
 import { createFakeDependencies, createFakeTerminal } from './fakes'
 import { runCli } from './run'
-import { editableSettings, type Key } from './settings-editor'
+import { editableSettings } from '../core/editable-settings'
+import type { Key } from './settings-editor'
 
 // The keys that move the selection from the first setting to `name`.
 function downTo (name: string): Key[] {
@@ -68,8 +69,9 @@ async function editSettings (keys: Key[], options: Options = {}) {
       },
       write: (written) => {
         writes++
-        if (writable) file = written
-        return writable
+        if (!writable) return { written: false, reason: 'EACCES: permission denied' }
+        file = written
+        return { written: true }
       },
     },
   })

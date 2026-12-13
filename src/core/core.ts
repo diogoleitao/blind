@@ -23,6 +23,18 @@ import {
   starterConfig,
   type TabSearchScope,
 } from './config'
+import {
+  choicesOf,
+  descriptionOf,
+  editableSettings,
+  isRejected,
+  propertyOf,
+  settingIn,
+  shownValueOf,
+  typedValue,
+  unreadableConfig,
+  wordsOf,
+} from './editable-settings'
 import { fuzzyScore } from './fuzzy'
 import { setJsoncProperty } from './jsonc'
 import { type BoundAction, type KeyPress, matchesShortcut } from './key-bindings'
@@ -129,7 +141,9 @@ export type Effect =
   // Asks the user for the title of a Tab in the Session, offering `suggestion`, answered with `renameTab`.
   | { type: 'askTabTitle'; sessionId: SessionId; tabId: TabId; suggestion: string }
   // Opens the config file for editing.
-  | { type: 'openSettings' }
+  | { type: 'openConfigFile' }
+  // Has the Command Palette list the settings over the Session's window, like `pickTheme`.
+  | { type: 'pickSetting'; sessionId: SessionId }
   // Everything is saved; the app can exit.
   | { type: 'quit' }
   // Tells the user the config file's settings that were rejected and fell back to their defaults.
@@ -188,7 +202,7 @@ export type Effect =
   // Asks the user, over the Session's window, for the name of a new Workflow, answered with `newWorkflowNamed`.
   | { type: 'askWorkflowName'; sessionId: SessionId }
   // Writes a new Workflow file to the workflows folder, never over one already there, then opens it for editing as
-  // `openSettings` opens the config file. Failing to write it is told with why.
+  // `openConfigFile` opens the config file. Failing to write it is told with why.
   | { type: 'createWorkflowFile'; fileName: string; text: string }
   // Tells the user, over the Session's window, why New Workflow created nothing for the name.
   | ({ type: 'workflowNotCreated'; sessionId: SessionId; name: string } & NewWorkflowRefusal)
@@ -251,6 +265,7 @@ export const paletteActionLabels = {
   changeActivitySound: 'Change Activity Sound',
   resetCommandPalettePosition: 'Reset Command Palette Position',
   openSettings: 'Open Settings',
+  openSettingsJson: 'Open Settings (JSON)',
   showBuild: 'Show Build',
   quit: 'Quit Blind',
   quitAndEndShells: 'Quit and End Shells',
@@ -315,14 +330,25 @@ export type PaletteResult =
   | { type: 'build'; label: string; copies: string }
   // A Workflow, labelled with its name, which choosing starts.
   | { type: 'workflow'; name: string; label: string; marker?: KindMarker }
+  // A setting, labelled with its name, e.g. `pane.scrollBar`, with its value as shown and its description. `invalid`
+  // marks one the config file gets wrong, whose value is its default.
+  | { type: 'setting'; name: string; label: string; value: string; description: string; invalid: boolean }
+  // Why nothing can be chosen, e.g. why the settings can't be changed, which the Command Palette lists but never
+  // chooses. `inEffect` marks one showing the value in effect.
+  | { type: 'settingNotice'; label: string; inEffect?: boolean }
+  // A value for the setting, which choosing sets in the config file, labelled as the settings list shows it.
+  | { type: 'settingValue'; setting: string; value: unknown; label: string; inEffect: boolean }
 
 const menuBarIconLabels: Record<MenuBarIcon, string> = {
   monochrome: 'Monochrome',
   colour: 'Colour',
 }
 
+// What fixes a config file the settings list can't edit, or removes a setting it can't empty.
+const configFileFix = paletteActionLabels.openSettingsJson
+
 // The app actions the menu bar icon's menu offers after the Sessions, in order.
-const menuBarActions = ['newSession', 'openSettings', 'quit', 'quitAndEndShells'] as const satisfies PaletteAction[]
+const menuBarActions = ['newSession', 'openSettingsJson', 'quit', 'quitAndEndShells'] as const satisfies PaletteAction[]
 
 export type MenuBarAction = (typeof menuBarActions)[number]
 
@@ -422,6 +448,9 @@ export interface Core {
   configChanged(config: string | undefined): void;
   // The config file exists but couldn't be opened; the settings stay as they were.
   configUnreadable(): void;
+  // The config file's text the core last wrote couldn't be saved; the settings go back to the file's text as it is, or
+  // undefined without a file, without telling of the settings it rejects again.
+  configNotSaved(config: string | undefined): void;
   settings(): Settings;
   // The Theme in effect.
   theme(): Theme;
@@ -458,6 +487,11 @@ export interface Core {
   workflowImportPicked(sessionId: SessionId, source: WorkflowSource): void;
   // Saves the Workflow file the Command Palette shows. It joins the Workflows once the workflows folder is read again.
   workflowImportSaved(): void;
+  // The settings the Command Palette offers for a query, by name, in the schema's order: every one but keyBindings.
+  settingResults(query: string): PaletteResult[];
+  // The values the Command Palette offers the setting for a query: those it's picked from, in the schema's order, the
+  // one in effect marked.
+  settingValueResults(setting: string, query: string): PaletteResult[];
   // The menu bar icons the Command Palette offers for a query, monochrome first.
   menuBarIconResults(query: string): PaletteResult[];
   // Like `previewTheme`, for the menu bar icon.
@@ -615,6 +649,8 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   let configReadable = true
   // Whether the theme setting names no Theme loaded, so the user hears of it once.
   let themeSettingRejected = false
+  // The settings, or groups, the config file got wrong when last read, which take their defaults.
+  let rejectedSettings: string[] = []
   let themes: Theme[] = builtInThemes
   // What an Import checks a new Theme file against: the Themes, and the themes folder's files as last read.
   let themeImportTarget: ThemeImportTarget = {
@@ -677,13 +713,15 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return findTheme(settings.theme) ?? defaultTheme
   }
 
-  // Sets the setting, or the setting in a group, in the config file too, unless the file can't be read as it is now.
+  // Sets the setting, or the setting in a group, in the config file too, unless the file can't be read as it is now. The
+  // settings are taken from the text written, so a value the file got wrong before is no longer marked.
   function writeSetting<Group extends keyof Settings> (
     name: keyof Settings | readonly [group: Group, name: keyof Settings[Group] & string],
-    value: string
+    value: unknown
   ) {
     if (!configReadable) return emit({ type: 'configUnreadable' })
     configText = setJsoncProperty(configText ?? starterConfig, name, value)
+    takeSettings(parseConfig(configText, themeNames())!)
     emit({ type: 'writeConfig', text: configText })
   }
 
@@ -712,10 +750,54 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     writeSetting(['activity', 'sound'], sound)
   }
 
-  // Noting whether the theme setting names no Theme loaded.
+  // Sets the setting, as the settings list names it, to the value chosen, and puts it in effect. A setting no longer in
+  // the schema is left alone.
+  function chooseSetting (name: string, value: unknown) {
+    if (!editableSettings.includes(name)) return
+    writeSetting(propertyOf(name) as Parameters<typeof writeSetting>[0], value)
+    applyChoicesInEffect()
+  }
+
+  // The values offered a setting whose value is typed: until something's typed, the value in effect and what the setting
+  // takes; then the value typed, or why it can't be set. The words it takes besides, such as pane.scrollbackLines'
+  // unlimited, are offered while the query starts them, in place of saying why the query can't be set.
+  function typedSettingResults (setting: string, query: string): PaletteResult[] {
+    const shown = shownValueOf(settings, setting)
+    const words = wordsOf(setting)
+      .filter((word) => word.startsWith(query.trim()))
+      .map((word): PaletteResult => ({ type: 'settingValue', setting, value: word, label: word, inEffect: word === shown }))
+    const typed = typedValue(setting, query, configFileFix)
+    if (query === '') {
+      const takes = 'refusal' in typed ? [{ type: 'settingNotice', label: typed.refusal } as const] : []
+      return [{ type: 'settingNotice', label: shown, inEffect: true }, ...takes, ...words]
+    }
+    if ('refusal' in typed) return words.length > 0 ? words : [{ type: 'settingNotice', label: typed.refusal }]
+    if (words.some((word) => word.type === 'settingValue' && word.value === typed.value)) return words
+    return [{ type: 'settingValue', setting, value: typed.value, label: String(typed.value), inEffect: false }, ...words]
+  }
+
+  // Noting the settings the file got wrong, and whether the theme setting names no Theme loaded.
   function takeSettings (parsed: ParsedConfig) {
     settings = parsed.settings
+    rejectedSettings = parsed.rejected
     themeSettingRejected = parsed.rejected.includes('theme')
+  }
+
+  // Takes the settings from the config file's text, or undefined without a file, answering what it read; undefined for
+  // text that isn't a JSON object, which leaves the settings as they were.
+  function takeConfig (config: string | undefined) {
+    const parsed = parseConfig(config, themeNames())
+    configReadable = parsed !== undefined
+    if (!parsed) return undefined
+    configText = config
+    takeSettings(parsed)
+    return parsed
+  }
+
+  // Puts the Theme and the menu bar icon in effect, as previewed or else as the settings name them.
+  function applyChoicesInEffect () {
+    applyThemeInEffect()
+    applyMenuBarIconInEffect()
   }
 
   function themeNames () {
@@ -1931,7 +2013,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
 
   // The app actions on the Current Session, by the core's own commands.
   const sessionActions: Record<
-    Exclude<PaletteAction, 'newSession' | 'resetCommandPalettePosition' | 'openSettings' | 'quit' | 'quitAndEndShells'>,
+    Exclude<PaletteAction, 'newSession' | 'resetCommandPalettePosition' | 'openSettingsJson' | 'quit' | 'quitAndEndShells'>,
     (sessionId: SessionId) => void
   > = {
     renameSession: (sessionId) =>
@@ -1975,6 +2057,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     importTheme: (sessionId) => emit({ type: 'pickThemeImport', sessionId }),
     changeMenuBarIcon: (sessionId) => emit({ type: 'pickMenuBarIcon', sessionId }),
     changeActivitySound: (sessionId) => emit({ type: 'pickActivitySound', sessionId }),
+    openSettings: (sessionId) => emit({ type: 'pickSetting', sessionId }),
     showBuild: (sessionId) => emit({ type: 'pickBuild', sessionId }),
     runWorkflow: (sessionId) => {
       if (workflows.length > 0) emit({ type: 'pickWorkflow', sessionId })
@@ -1987,7 +2070,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   function runAction (action: BoundAction, sessionId: SessionId | undefined) {
     if (action === 'newSession') return core.newSession()
     if (action === 'resetCommandPalettePosition') return emit({ type: 'resetPalettePosition' })
-    if (action === 'openSettings') return emit({ type: 'openSettings' })
+    if (action === 'openSettingsJson') return emit({ type: 'openConfigFile' })
     if (action === 'quit') return core.quitRequested()
     if (action === 'quitAndEndShells') return core.quitAndEndShellsRequested()
     if (sessionId === undefined) return
@@ -2022,8 +2105,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       themeImportToSave = undefined
       previewedTheme = undefined
       previewedMenuBarIcon = undefined
-      applyThemeInEffect()
-      applyMenuBarIconInEffect()
+      applyChoicesInEffect()
     }),
     focusLost: command(() => {
       if (!appShown) return
@@ -2040,18 +2122,17 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       emit({ type: 'quit' })
     }),
     configChanged: command((config) => {
-      const parsed = parseConfig(config, themeNames())
-      configReadable = parsed !== undefined
+      const parsed = takeConfig(config)
       if (!parsed) return emit({ type: 'configUnreadable' })
-      configText = config
-      takeSettings(parsed)
       if (parsed.rejected.length > 0) emit({ type: 'settingsRejected', settings: parsed.rejected })
-      applyThemeInEffect()
-      applyMenuBarIconInEffect()
+      applyChoicesInEffect()
     }),
     configUnreadable: command(() => {
       configReadable = false
       emit({ type: 'configUnreadable' })
+    }),
+    configNotSaved: command((config) => {
+      if (takeConfig(config)) applyChoicesInEffect()
     }),
     settings: () => settings,
     theme: () => appliedTheme,
@@ -2251,6 +2332,29 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       previewedMenuBarIcon = icon
       applyMenuBarIconInEffect()
     }),
+    settingResults (query) {
+      if (!configReadable) return [{ type: 'settingNotice', label: unreadableConfig(configFileFix) }]
+      const results = editableSettings.map(
+        (name): PaletteResult => ({
+          type: 'setting',
+          name,
+          label: name,
+          value: shownValueOf(settings, name),
+          description: descriptionOf(name),
+          invalid: isRejected(rejectedSettings, name),
+        })
+      )
+      return searchResults(results, query)
+    },
+    settingValueResults (setting, query) {
+      const inEffect = settingIn(settings, setting)
+      const choices = choicesOf(setting, themeNames())
+      if (!choices) return typedSettingResults(setting, query)
+      const results = choices.map(
+        (value): PaletteResult => ({ type: 'settingValue', setting, value, label: String(value), inEffect: value === inEffect })
+      )
+      return searchResults(results, query)
+    },
     menuBarIconResults (query) {
       const results = menuBarIcons.map(
         (icon): PaletteResult => ({
@@ -2294,6 +2398,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       if (result.type === 'menuBarIcon') chooseMenuBarIcon(result.icon)
       if (result.type === 'activitySound') chooseActivitySound(result.sound)
       if (result.type === 'workflow') startWorkflow(result.name)
+      if (result.type === 'settingValue') chooseSetting(result.setting, result.value)
       if (result.type === 'build' && state.currentSessionId !== undefined) {
         emit({ type: 'copyToClipboard', sessionId: state.currentSessionId, text: result.copies })
       }

@@ -4,7 +4,7 @@ A Workflow is a named, fixed list of Steps for something you do regularly, such 
 
 ## Creating one
 
-The New Workflow action asks for the Workflow's name, then creates its Workflow file in the workflows folder and opens it in the app macOS opens `.jsonc` files with, as Open Settings opens the config file. Without such an app, it shows the file in Finder. New Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).
+The New Workflow action asks for the Workflow's name, then creates its Workflow file in the workflows folder and opens it in the app macOS opens `.jsonc` files with, as Open Settings (JSON) opens the config file. Without such an app, it shows the file in Finder. New Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).
 
 - The file is named after the name in snake_case: lowercased, each run of characters other than letters and digits made one `_`, with none at either end. `PR review` goes in `pr_review.jsonc`.
 - The file holds the name as you typed it and a commented example: a Type Step and an Action Step using a placeholder. It's a valid Workflow as written, so it shows in Run Workflow straight away; edit the Steps into your own.
