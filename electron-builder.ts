@@ -17,6 +17,7 @@ const configuration: Configuration = {
   extraResources: [
     { from: 'resources', to: 'resources' },
     { from: 'native/build/Release/window_effects.node', to: 'native/window_effects.node' },
+    { from: 'native/build/Release/keyboard.node', to: 'native/keyboard.node' },
     { from: versionFile, to: 'version' },
   ],
   extraFiles: [

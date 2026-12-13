@@ -562,10 +562,13 @@ function hideSessionSwitcher () {
 }
 
 // The main process has already worked the Session Switcher with its key, which it leaves to the page so the key-up of
-// Cmd still arrives; the page keeps it from the Pane's terminal. A mouse move without Cmd while the Session Switcher
-// shows catches up with Cmd let go while the window didn't see it.
+// Cmd still arrives; the page keeps it from the Pane's terminal. The page can't tell the keyboard's layout, so it keeps
+// back that key for either layout, which also leaves an ISO keyboard's Cmd+` to do nothing. A mouse move without Cmd
+// while the Session Switcher shows catches up with Cmd let go while the window didn't see it.
 window.addEventListener('keydown', (event) => {
-  if (!isSessionCycleKey(keyPress(event))) return
+  const pressed = keyPress(event)
+  const onEither = (['ansi', 'iso'] as const).some((keyboard) => isSessionCycleKey({ ...pressed, keyboard }))
+  if (!onEither) return
   event.preventDefault()
   event.stopImmediatePropagation()
 }, true)

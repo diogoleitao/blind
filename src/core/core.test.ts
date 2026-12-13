@@ -4,6 +4,7 @@ import { defaultSettings } from './config'
 import { createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
 import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
+import type { KeyPress } from './key-bindings'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
 import { idsIn, panesIn, type Session } from './state'
 import { defaultTheme } from './themes'
@@ -445,16 +446,27 @@ describe('cycling the Current Session', () => {
       expect(currentLabel(core)).toBe('zed')
     })
 
-    it('opens on an ISO keyboard with Cmd and the key left of 1, which types § and ± with Shift', () => {
+    it('opens on an ISO keyboard with Cmd and the key left of 1, matched by the § and ± it types on the U.S. layout', () => {
       const { core } = startWithFiveSessions()
+      const onIso = (keyPress: KeyPress): KeyPress => ({ ...keyPress, keyboard: 'iso' })
 
-      core.keyPressed(core.state().currentSessionId!, press('§', 'IntlBackslash', 'meta'))
+      core.keyPressed(core.state().currentSessionId!, onIso(press('§', 'Unidentified', 'meta')))
       core.cmdReleased()
       expect(currentLabel(core)).toBe('zed')
 
-      core.keyPressed(core.state().currentSessionId!, press('±', 'IntlBackslash', 'meta', 'shift'))
+      core.keyPressed(core.state().currentSessionId!, onIso(press('±', 'IntlBackslash', 'meta', 'shift')))
       core.cmdReleased()
       expect(currentLabel(core)).toBe('web')
+    })
+
+    it("doesn't open on an ISO keyboard with Cmd and the backtick key next to left Shift", () => {
+      const { core, effects } = startWithFiveSessions()
+
+      const taken = core.keyPressed(core.state().currentSessionId!, { ...press('`', 'Backquote', 'meta'), keyboard: 'iso' })
+      core.cmdReleased()
+
+      expect(taken).toBe(false)
+      expect(effects).toEqual([])
     })
 
     it('moves the highlight one Session on with each press, and one back with Shift, wrapping around', () => {

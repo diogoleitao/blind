@@ -31,6 +31,7 @@ import { createBlurWarningFile } from './blur-warning-file'
 import { type ConfigRead, createConfigFile } from './config-file'
 import { fadeWindow } from './fade'
 import { createFileStateStore } from './file-state-store'
+import { loadKeyboardType } from './keyboard-type'
 import { createMenuBarIcon } from './menu-bar-icon'
 import { createBlindSpotShellHost } from './blind-spot-shell-host'
 import { createPalettePositionFile } from './palette-position-file'
@@ -136,6 +137,11 @@ app.whenReady().then(async () => {
     app.isPackaged
       ? join(process.resourcesPath, 'native', 'window_effects.node')
       : join(app.getAppPath(), 'native', 'build', 'Release', 'window_effects.node')
+  )
+  const keyboardType = loadKeyboardType(
+    app.isPackaged
+      ? join(process.resourcesPath, 'native', 'keyboard.node')
+      : join(app.getAppPath(), 'native', 'build', 'Release', 'keyboard.node')
   )
   const blurWarningFile = createBlurWarningFile(dataDirectory)
   let blurWarnedThisLaunch = false
@@ -848,8 +854,10 @@ app.whenReady().then(async () => {
     // key-down, Cmd's included, so the Session Switcher's own key goes on to the page, which swallows it.
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyUp' && (input.key === 'Meta' || !input.meta)) core.cmdReleased()
-      if (input.type !== 'keyDown' || !core.keyPressed(sessionId, input)) return
-      if (!isSessionCycleKey(input)) event.preventDefault()
+      if (input.type !== 'keyDown') return
+      const keyboard = keyboardType()
+      const keyPress = { ...input, ...(keyboard === undefined ? {} : { keyboard }) }
+      if (core.keyPressed(sessionId, keyPress) && !isSessionCycleKey(keyPress)) event.preventDefault()
     })
     loadPage(window)
     return window

@@ -1,7 +1,11 @@
 import type { PaletteAction } from './core'
 
+// The physical layout of the keyboard a key was pressed on, as macOS reports it.
+export type KeyboardType = 'ansi' | 'iso' | 'jis'
+
 // A key pressed in a Session's window as the keyboard reports it: `key` is what the key produces under the layout and
-// modifiers, e.g. `}` for Shift+], and `code` names the physical key, e.g. `BracketRight`.
+// modifiers, e.g. `}` for Shift+], and `code` names the physical key, e.g. `BracketRight`. `keyboard` is the keyboard's
+// physical layout, absent when it isn't known.
 export interface KeyPress {
   key: string;
   code: string;
@@ -9,6 +13,7 @@ export interface KeyPress {
   shift: boolean;
   alt: boolean;
   control: boolean;
+  keyboard?: KeyboardType;
 }
 
 // A key with the modifiers that must be held, and no others. `key` is lowercase, or a key name like `arrowleft`.
@@ -168,10 +173,14 @@ export function matchesShortcut (keyPress: KeyPress, shortcut: Shortcut) {
   return [key, unshiftedKeys[key], positionalKeys[keyPress.code], optionLetter(keyPress)].includes(shortcut.key)
 }
 
-// The Session Switcher's shortcut, which isn't configurable: Cmd and the key left of 1, Shift going backwards, matched by
-// position whatever the layout. That key is Backquote on an ANSI keyboard and IntlBackslash on an ISO one.
-export function isSessionCycleKey ({ meta, alt, control, code }: KeyPress) {
-  return meta && !alt && !control && ['Backquote', 'IntlBackslash'].includes(code)
+// The Session Switcher's shortcut, which isn't configurable: Cmd and the key left of 1, Shift going backwards. That key
+// is Backquote on an ANSI keyboard, where an ISO keyboard has the key next to left Shift instead. On an ISO keyboard
+// it's IntlBackslash, which it may not report, so it's also matched by the `§` it types on the U.S. layout, `±` with
+// Shift.
+export function isSessionCycleKey ({ meta, alt, control, code, key, keyboard }: KeyPress) {
+  if (!meta || alt || control) return false
+  if (keyboard === 'iso') return code === 'IntlBackslash' || ['§', '±'].includes(key)
+  return code === 'Backquote'
 }
 
 // Option turns a letter into another character, e.g. `∂` for D, so with Option held a letter matches by its key's
