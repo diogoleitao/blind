@@ -61,12 +61,12 @@ describe('the schema written next to the config file', () => {
     const groups = Object.entries(schema.properties as Record<string, { type?: string; properties?: object; additionalProperties?: boolean }>)
       .filter(([, property]) => property.type === 'object' && property.properties)
     expect(Object.keys(schema.properties)).toEqual([
-      '$schema', 'session', 'tab', 'hiddenTab', 'pane', 'shell', 'loginLaunch', 'sessionBanner', 'commandPalette', 'activity',
+      '$schema', 'session', 'tab', 'hiddenTab', 'pane', 'shell', 'loginLaunch', 'commandPalette', 'activity',
       'activitySidebar', 'theme', 'background', 'menuBarIcon', 'workflow', 'keyBindings',
     ])
     expect(schema.additionalProperties).toBe(false)
     expect(Object.fromEntries(groups.map(([name, group]) => [name, Object.keys(group.properties!)]))).toMatchObject({
-      session: ['cycleOrder', 'withoutNameOrRootOnClose'],
+      session: ['cycleOrder', 'cycleMode', 'withoutNameOrRootOnClose'],
       tab: ['startDirectory', 'renameSuggestion'],
       hiddenTab: ['returnPosition'],
       pane: ['scrollbackLines', 'startDirectory', 'padding', 'scrollBar'],
@@ -85,7 +85,11 @@ describe('the schema written next to the config file', () => {
     const defaults = (group: string) =>
       Object.fromEntries(Object.entries(properties[group].properties as Record<string, { default: unknown }>)
         .map(([name, setting]) => [name, setting.default]))
-    expect(defaults('session')).toEqual({ cycleOrder: 'alphabetical', withoutNameOrRootOnClose: 'keep' })
+    expect(defaults('session')).toEqual({
+      cycleOrder: 'alphabetical',
+      cycleMode: 'switcher',
+      withoutNameOrRootOnClose: 'keep',
+    })
     expect(defaults('tab')).toEqual({ startDirectory: 'root', renameSuggestion: 'claude' })
     expect(defaults('pane')).toEqual({ scrollbackLines: 10_000, startDirectory: 'current', padding: 'padded', scrollBar: 'none' })
     expect(defaults('loginLaunch')).toEqual({ start: 'hidden', withNoOpenSessions: 'hotkey' })

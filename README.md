@@ -11,7 +11,7 @@ Terminal windows get buried under everything else, and each project's tabs and s
 ## Features
 
 - [**Hotkey**](docs/features/hotkey.md): `F12` brings blind down over every app, and the same key puts it back up.
-- [**Sessions**](docs/features/sessions.md): one Session per project, cycled through with `` Cmd+` ``, closed and reopened with its programs still running.
+- [**Sessions**](docs/features/sessions.md): one Session per project, cycled through in the Session Switcher with `` Cmd+` ``, closed and reopened with its programs still running.
 - [**Shells that outlive the app**](docs/features/shells-outlive-the-app.md): quitting blind leaves every program running, shown as you left it on the next start.
 - [**Restore**](docs/features/restore.md): after a quit or an OS restart, every Session comes back with its Tabs, splits, working directories and scrollback.
 - [**Tabs and Panes**](docs/features/tabs-and-panes.md): splits that nest without limit, and Tab titles that follow the running program.

@@ -7,6 +7,12 @@ const cycleOrders = ['alphabetical', 'recent', 'created'] as const
 // The order Open Sessions are cycled through: by name, by most recent use, or by creation.
 export type CycleOrder = (typeof cycleOrders)[number]
 
+const cycleModes = ['switcher', 'banner', 'none'] as const
+
+// What Cmd and the key left of 1 do: open the Session Switcher, or swap in the next Open Session at each press, showing
+// the Session Banner or nothing.
+export type CycleMode = (typeof cycleModes)[number]
+
 const sessionSearchOrders = ['openFirst', 'cycle'] as const
 
 // The order the Command Palette's `ss ` lists Sessions in: the Open ones before the Closed ones, or Open and Closed
@@ -139,6 +145,7 @@ export const unlimitedScrollbackLines = 1_000_000
 export interface Settings {
   session: {
     cycleOrder: CycleOrder;
+    cycleMode: CycleMode;
     withoutNameOrRootOnClose: SessionsWithoutNameOrRootOnClose;
   };
   tab: {
@@ -165,8 +172,6 @@ export interface Settings {
     start: LoginLaunchStart;
     withNoOpenSessions: LoginLaunchWithNoOpenSessions;
   };
-  // Whether cycling Open Sessions shows the Session Banner.
-  sessionBanner: boolean;
   commandPalette: {
     sessionSearchOrder: SessionSearchOrder;
     tabSearchScope: TabSearchScope;
@@ -202,6 +207,7 @@ export interface Settings {
 export const defaultSettings: Settings = {
   session: {
     cycleOrder: 'alphabetical',
+    cycleMode: 'switcher',
     withoutNameOrRootOnClose: 'keep',
   },
   tab: {
@@ -224,7 +230,6 @@ export const defaultSettings: Settings = {
     start: 'hidden',
     withNoOpenSessions: 'hotkey',
   },
-  sessionBanner: true,
   commandPalette: {
     sessionSearchOrder: 'openFirst',
     tabSearchScope: 'all',
@@ -293,6 +298,7 @@ function wholeNumberFrom (minimum: number, maximum: number): SettingParser<numbe
 const settingParsers = (themeNames: readonly string[]): SettingParsers<Settings> => ({
   session: groupOf(defaultSettings.session, {
     cycleOrder: oneOf(cycleOrders),
+    cycleMode: oneOf(cycleModes),
     withoutNameOrRootOnClose: oneOf(sessionsWithoutNameOrRootOnCloseBehaviours),
   }),
   tab: groupOf(defaultSettings.tab, {
@@ -321,7 +327,6 @@ const settingParsers = (themeNames: readonly string[]): SettingParsers<Settings>
     start: oneOf(loginLaunchStarts),
     withNoOpenSessions: oneOf(loginLaunchesWithNoOpenSessions),
   }),
-  sessionBanner: (value) => (typeof value === 'boolean' ? value : invalid),
   commandPalette: groupOf(defaultSettings.commandPalette, {
     sessionSearchOrder: oneOf(sessionSearchOrders),
     tabSearchScope: oneOf(tabSearchScopes),
@@ -393,6 +398,12 @@ export const configSchema = {
             'The order Open Sessions are cycled through and listed in: by name, by most recent use, or by creation.',
           enum: cycleOrders,
           default: defaultSettings.session.cycleOrder,
+        },
+        cycleMode: {
+          description:
+            'What Cmd and the key left of 1 do: switcher opens the Session Switcher, listing the Open Sessions while Cmd is held and switching to the highlighted one when it is let go; banner swaps in the next Open Session at each press and names it in the Session Banner; none swaps it in at each press and shows nothing.',
+          enum: cycleModes,
+          default: defaultSettings.session.cycleMode,
         },
         withoutNameOrRootOnClose: {
           description:
@@ -503,11 +514,6 @@ export const configSchema = {
           default: defaultSettings.loginLaunch.withNoOpenSessions,
         },
       },
-    },
-    sessionBanner: {
-      description: 'Whether cycling Open Sessions shows the Session Banner, naming the Session in the middle of its window.',
-      type: 'boolean',
-      default: defaultSettings.sessionBanner,
     },
     commandPalette: {
       description: 'What the Command Palette lists, and in what order.',

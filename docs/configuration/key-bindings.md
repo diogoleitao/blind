@@ -15,7 +15,7 @@ Rebind an action under `keyBindings` in the [config file](config-file.md), by it
 
 Each action's shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Option, Ctrl) and one key or key name (Left, Right, Up, Down, Enter, Tab, Space, Backspace, Delete, Escape, Home, End, PageUp, PageDown, Plus, F1 to F20), joined by "+". Cmd or Ctrl is required. null unbinds an action; a shortcut given here is taken away from the action it is bound to by default.
 
-On an ISO keyboard, the key left of 1 matches only by the character it types, so a shortcut names that character, with Shift as well: `Cmd+§` and `Cmd+Shift+±` on the U.S. layout. Other punctuation keys and digits match by their position too, so `Cmd+Shift+[` matches however Shift changes the character. When macOS's "Move focus to next window" shortcut uses the same key, Blind takes it while a Session's window is in front, and macOS keeps it in every other app.
+Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an ISO one, cycle through your Open Sessions, Shift going backwards, and can't be rebound: [`session.cycleMode`](settings.md#sessioncyclemode) chooses whether they open the [Session Switcher](../features/sessions.md#cycling-through-sessions) or swap in the next Session at each press. When macOS's "Move focus to next window" shortcut uses the same key, Blind takes it while a Session's window is in front, and macOS keeps it in every other app. On an ISO keyboard, a shortcut on that key without Cmd matches only by the character it types, such as `Ctrl+§` on the U.S. layout. Other punctuation keys and digits match by their position, so `Cmd+Shift+[` matches however Shift changes the character.
 
 | Action | Command Palette | Default |
 | --- | --- | --- |
@@ -33,8 +33,6 @@ On an ISO keyboard, the key left of 1 matches only by the character it types, so
 | `splitPaneVertically` | Split Pane Vertically | `Cmd+D` |
 | `splitPaneHorizontally` | Split Pane Horizontally | `Cmd+Shift+D` |
 | `closePane` | Close Pane | `Cmd+W` |
-| `nextSession` | Next Session | `` Cmd+` `` |
-| `previousSession` | Previous Session | `` Cmd+Shift+` `` |
 | `nextTab` | Next Tab | `Cmd+Right` |
 | `previousTab` | Previous Tab | `Cmd+Left` |
 | `nextPane` | Next Pane | `Cmd+]` |

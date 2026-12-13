@@ -95,6 +95,10 @@ _Avoid_: Toast, HUD, flash, OSD
 **Session Banner**:
 The Banner naming the Session that cycling has just made the Current Session.
 
+**Session Switcher**:
+The list of Open Sessions shown while Cmd and the key left of 1 are held, each press of that key highlighting the next one; letting go of Cmd makes the highlighted Session the Current Session.
+_Avoid_: Switcher HUD, app switcher, Session picker, Session list
+
 **Copy Banner**:
 The Banner confirming what the Command Palette has just copied.
 
@@ -119,7 +123,7 @@ _Avoid_: Ring, notification sound, alert
 ### Appearance
 
 **Theme**:
-A named set of colours covering both the terminal and the app's own chrome (Tab bar, Tab dividers, Command Palette, Activity Sidebar, Session Banner, Pane dividers, Bezel).
+A named set of colours covering both the terminal and the app's own chrome (Tab bar, Tab dividers, Command Palette, Activity Sidebar, Session Banner, Session Switcher, Pane dividers, Bezel).
 _Avoid_: Colour scheme, profile
 
 **Theme file**:

@@ -19,6 +19,13 @@ The order Open Sessions are cycled through and listed in: by name, by most recen
 - Values: `alphabetical`, `recent`, `created`
 - Default: `alphabetical`
 
+### `session.cycleMode`
+
+What Cmd and the key left of 1 do: switcher opens the Session Switcher, listing the Open Sessions while Cmd is held and switching to the highlighted one when it is let go; banner swaps in the next Open Session at each press and names it in the Session Banner; none swaps it in at each press and shows nothing.
+
+- Values: `switcher`, `banner`, `none`
+- Default: `switcher`
+
 ### `session.withoutNameOrRootOnClose`
 
 What closing a Session with neither a name nor a Root directory does: keep it as a Closed Session, or delete it. Quitting closes every Open Session, and delete also deletes such Closed Sessions then.
@@ -122,13 +129,6 @@ What a hidden Login Launch with no Open Sessions opens: a new Session, which the
 
 - Values: `new`, `hotkey`
 - Default: `hotkey`
-
-## `sessionBanner`
-
-Whether cycling Open Sessions shows the Session Banner, naming the Session in the middle of its window.
-
-- Values: `true`, `false`
-- Default: `true`
 
 ## `commandPalette`
 

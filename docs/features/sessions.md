@@ -14,7 +14,11 @@ The Tab bar shows the Session's label on a row below its Tabs.
 
 ## Cycling through Sessions
 
-`` Cmd+` `` (Next Session) cycles through your Open Sessions, and `` Cmd+Shift+` `` (Previous Session) goes back. Each Session is named in the middle of the window as it lands, in the Session Banner. `Cmd+N` (New Session) opens a new one.
+Hold Cmd and press the key left of 1, `` ` `` on an ANSI keyboard and `§` on an ISO one, to open the Session Switcher: a list of your Open Sessions in the middle of the window, with the one after the Current Session highlighted. Each further press moves the highlight down, and adding Shift moves it up. Let go of Cmd to switch to the highlighted Session. A quick press and release switches to the next Session without drawing the list, which appears only once Cmd has been held for a moment.
+
+While the Session Switcher is open, press a row's number, 1 to 9, to switch to that Session at once, Enter to switch to the highlighted one, or Escape to stay where you are. It closes without switching when blind stops being the active app or the Hotkey hides it, and opening it closes the [Command Palette](command-palette.md). It lists Open Sessions only, and does nothing with fewer than two.
+
+This shortcut can't be rebound. [`session.cycleMode`](../configuration/settings.md#sessioncyclemode) can make each press swap in the next Session at once instead, naming it in the Session Banner or showing nothing. The Next Session and Previous Session actions in the Command Palette always swap at once. `Cmd+N` (New Session) opens a new Session.
 
 You can also jump to any Session from the [Command Palette](command-palette.md) or the [Menu Bar Icon](menu-bar-icon.md).
 
@@ -28,6 +32,6 @@ The Delete Session action removes a Session for good, open or closed, and stops 
 
 ## Settings
 
-- [`sessionBanner`](../configuration/settings.md#sessionbanner): whether cycling shows the Session Banner.
 - [`session.cycleOrder`](../configuration/settings.md#sessioncycleorder): the order Open Sessions are cycled through and listed in.
+- [`session.cycleMode`](../configuration/settings.md#sessioncyclemode): whether Cmd and the key left of 1 open the Session Switcher or swap in the next Session at each press, with the Session Banner or without.
 - [`session.withoutNameOrRootOnClose`](../configuration/settings.md#sessionwithoutnameorrootonclose): what closing a Session with neither a name nor a Root directory does to it.

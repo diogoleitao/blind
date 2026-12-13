@@ -1,7 +1,7 @@
 import type { ActivitySidebarRow } from '../core/activity-sidebar'
 import type { ProgramStatusReport } from '../core/attention'
 import type { ActivitySound, MenuBarIcon, Settings } from '../core/config'
-import type { Effect, PaletteResult, ShownWorkflowImport } from '../core/core'
+import type { Effect, PaletteResult, SessionSwitcherView, ShownWorkflowImport } from '../core/core'
 import type { PaneRect } from '../core/layout'
 import type { PaneId, TabId } from '../core/state'
 import type { ThemeImport } from '../core/theme-import'
@@ -46,6 +46,10 @@ export const channels = {
   sessionView: 'session:view',
   windowSettings: 'settings:window',
   showSessionBanner: 'session:banner',
+  showSessionSwitcher: 'sessionSwitcher:show',
+  hideSessionSwitcher: 'sessionSwitcher:hide',
+  cmdReleased: 'sessionSwitcher:cmdReleased',
+  closePalette: 'palette:close',
   focusPane: 'pane:focus',
   attachPane: 'pane:attach',
   writeToPane: 'pane:write',
@@ -109,6 +113,14 @@ export interface BlindApi {
   onWindowSettings(listener: (settings: WindowSettings) => void): void;
   // Called with the Session's label when cycling has just swapped this window in, to show the Session Banner.
   onShowSessionBanner(listener: (label: string) => void): void;
+  // Called to draw the Session Switcher over this window, or redraw it with the highlight moved.
+  onShowSessionSwitcher(listener: (view: SessionSwitcherView) => void): void;
+  // Called to take the Session Switcher away from over this window.
+  onHideSessionSwitcher(listener: () => void): void;
+  // The mouse moved without Cmd held while the Session Switcher showed, so Cmd was let go unseen.
+  cmdReleased(): void;
+  // Called to close the Command Palette, if it's open, as closing it without a choice does.
+  onClosePalette(listener: () => void): void;
   focusPane(paneId: PaneId): void;
   attachPane(paneId: PaneId, size: TerminalSize): Promise<void>;
   writeToPane(paneId: PaneId, data: string): void;

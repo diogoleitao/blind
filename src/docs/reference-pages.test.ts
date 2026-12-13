@@ -188,18 +188,18 @@ describe('the Key bindings page', () => {
   })
 
   it('writes a shortcut holding a backtick as code all the same', () => {
-    const page = keyBindingsPage({ defaults: { nextSession: 'Cmd+`' }, paletteActionLabels: {}, shortcutSyntax: '' })
+    const page = keyBindingsPage({ defaults: { newTab: 'Cmd+`' }, paletteActionLabels: {}, shortcutSyntax: '' })
 
-    expect(tableOf(page)).toContain('| `nextSession` |  | `` Cmd+` `` |')
+    expect(tableOf(page)).toContain('| `newTab` |  | `` Cmd+` `` |')
   })
 
-  it('says how to bind the key left of 1 on an ISO keyboard, before the table', () => {
+  it('names the fixed shortcut for cycling Sessions, which no binding takes, before the table', () => {
     const page = keyBindingsPage({ defaults: {}, paletteActionLabels: {}, shortcutSyntax: '' })
     const lines = page.split('\n')
-    const isoKeyboards =
-      'On an ISO keyboard, the key left of 1 matches only by the character it types, so a shortcut names that character, with Shift as well: `Cmd+§` and `Cmd+Shift+±` on the U.S. layout. Other punctuation keys and digits match by their position too, so `Cmd+Shift+[` matches however Shift changes the character. When macOS\'s "Move focus to next window" shortcut uses the same key, Blind takes it while a Session\'s window is in front, and macOS keeps it in every other app.'
+    const cycling =
+      'Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an ISO one, cycle through your Open Sessions, Shift going backwards, and can\'t be rebound: [`session.cycleMode`](settings.md#sessioncyclemode) chooses whether they open the [Session Switcher](../features/sessions.md#cycling-through-sessions) or swap in the next Session at each press. When macOS\'s "Move focus to next window" shortcut uses the same key, Blind takes it while a Session\'s window is in front, and macOS keeps it in every other app. On an ISO keyboard, a shortcut on that key without Cmd matches only by the character it types, such as `Ctrl+§` on the U.S. layout. Other punctuation keys and digits match by their position, so `Cmd+Shift+[` matches however Shift changes the character.'
 
-    expect(lines).toContain(isoKeyboards)
-    expect(lines.indexOf(isoKeyboards)).toBeLessThan(lines.indexOf('| Action | Command Palette | Default |'))
+    expect(lines).toContain(cycling)
+    expect(lines.indexOf(cycling)).toBeLessThan(lines.indexOf('| Action | Command Palette | Default |'))
   })
 })

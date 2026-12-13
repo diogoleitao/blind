@@ -19,6 +19,7 @@ import type { ProgramStatusReport } from '../core/attention'
 import { blurDismissal, blurIssueUrl, shouldWarnBlurUnavailable } from '../core/blur-warning'
 import { type ActivitySound, type MenuBarIcon, minimumBlurRadius } from '../core/config'
 import { createCore, type Effect, type PaletteResult } from '../core/core'
+import { isSessionCycleKey } from '../core/key-bindings'
 import { defaultPalettePosition } from '../core/palette-position'
 import type { PaneId, SessionId } from '../core/state'
 import type { ThemeSource } from '../core/theme-import'
@@ -253,6 +254,13 @@ app.whenReady().then(async () => {
     if (effect.type === 'hideApp') hideApp()
     if (effect.type === 'showSession') swapToWindow(effect.sessionId)
     if (effect.type === 'showSessionBanner') showSessionBanner(effect.sessionId)
+    if (effect.type === 'showSessionSwitcher') {
+      windows.get(effect.sessionId)?.webContents.send(channels.showSessionSwitcher, effect.view)
+    }
+    if (effect.type === 'hideSessionSwitcher') {
+      windows.get(effect.sessionId)?.webContents.send(channels.hideSessionSwitcher)
+    }
+    if (effect.type === 'closePalette') windows.get(effect.sessionId)?.webContents.send(channels.closePalette)
     if (effect.type === 'confirmQuit') confirmQuit(effect)
     if (effect.type === 'saveForQuit') quitUnasked(effect)
     if (effect.type === 'shellsLost') shellsLost()
@@ -724,6 +732,7 @@ app.whenReady().then(async () => {
   ipcMain.handle(channels.searchPalette, (_event, query: string) => core.paletteResults(query))
   ipcMain.on(channels.choosePaletteResult, (_event, result: PaletteResult) => core.choosePaletteResult(result))
   ipcMain.on(channels.dismissPalette, () => core.paletteDismissed())
+  ipcMain.on(channels.cmdReleased, () => core.cmdReleased())
   ipcMain.on(channels.chooseActivitySidebarPane, (_event, paneId: PaneId) => core.activitySidebarPaneChosen(paneId))
   ipcMain.handle(channels.searchWorkflows, (_event, query: string) => core.workflowResults(query))
   ipcMain.handle(channels.searchSettings, (_event, query: string) => core.settingResults(query))
@@ -834,9 +843,13 @@ app.whenReady().then(async () => {
       if (windows.get(sessionId) === window) windows.delete(sessionId)
     })
     window.webContents.on('did-finish-load', () => sendSessionView(sessionId, window))
-    // Bound shortcuts are taken before the Pane's terminal sees them.
+    // Bound shortcuts are taken before the Pane's terminal sees them. Letting go of Cmd, or of any key once Cmd is up,
+    // tells the Session Switcher Cmd was let go. Preventing a key-down makes Chromium drop every key-up until the next
+    // key-down, Cmd's included, so the Session Switcher's own key goes on to the page, which swallows it.
     window.webContents.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown' && core.keyPressed(sessionId, input)) event.preventDefault()
+      if (input.type === 'keyUp' && (input.key === 'Meta' || !input.meta)) core.cmdReleased()
+      if (input.type !== 'keyDown' || !core.keyPressed(sessionId, input)) return
+      if (!isSessionCycleKey(input)) event.preventDefault()
     })
     loadPage(window)
     return window

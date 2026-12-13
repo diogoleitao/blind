@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProgramState } from './attention'
 import { defaultSettings } from './config'
-import { createCore, type Effect, type PaletteResult } from './core'
+import { createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
 import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
@@ -428,16 +428,262 @@ describe('cycling the Current Session', () => {
     expect(effects).toEqual([])
   })
 
-  describe('the Session Banner', () => {
-    const banners = (effects: unknown[]) => effectsOfType(effects, 'showSessionBanner')
+  describe('the Session Switcher', () => {
+    const cycleKey = press('`', 'Backquote', 'meta')
 
-    it('is asked for in each Session a press makes the Current Session, right after swapping it in', () => {
+    function pressCycleKey (core: ReturnType<typeof startCore>['core'], times = 1) {
+      for (let pressed = 0; pressed < times; pressed += 1) core.keyPressed(core.state().currentSessionId!, cycleKey)
+    }
+
+    it('makes the Session after the Current Session current once Cmd is let go, not before', () => {
+      const { core } = startWithFiveSessions()
+
+      pressCycleKey(core)
+      expect(currentLabel(core)).toBe('web')
+
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('zed')
+    })
+
+    it('opens on an ISO keyboard with Cmd and the key left of 1, which types § and ± with Shift', () => {
+      const { core } = startWithFiveSessions()
+
+      core.keyPressed(core.state().currentSessionId!, press('§', 'IntlBackslash', 'meta'))
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('zed')
+
+      core.keyPressed(core.state().currentSessionId!, press('±', 'IntlBackslash', 'meta', 'shift'))
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('web')
+    })
+
+    it('moves the highlight one Session on with each press, and one back with Shift, wrapping around', () => {
+      const { core } = startWithFiveSessions()
+
+      pressCycleKey(core, 2)
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('Session 1 (~)')
+
+      for (let pressed = 0; pressed < 4; pressed += 1) {
+        core.keyPressed(core.state().currentSessionId!, press('~', 'Backquote', 'meta', 'shift'))
+      }
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('Session 2 (~)')
+    })
+
+    it("is drawn over the Current Session's window only once Cmd has been held past the delay, listing every Open Session", () => {
+      const { core, clock, effects } = startWithFiveSessions()
+      const web = core.state().currentSessionId!
+
+      pressCycleKey(core)
+      clock.advance(sessionSwitcherDelayMilliseconds - 1)
+      expect(effectsOfType(effects, 'showSessionSwitcher')).toEqual([])
+
+      clock.advance(1)
+      expect(effectsOfType(effects, 'showSessionSwitcher')).toEqual([
+        {
+          type: 'showSessionSwitcher',
+          sessionId: web,
+          view: {
+            rows: [
+              { label: 'api', activity: false, current: false, number: 1 },
+              { label: 'web', activity: false, current: true, number: 2 },
+              { label: 'zed', activity: false, current: false, number: 3 },
+              { label: 'Session 1 (~)', activity: false, current: false, number: 4 },
+              { label: 'Session 2 (~)', activity: false, current: false, number: 5 },
+            ],
+            highlighted: 2,
+          },
+        },
+      ])
+    })
+
+    it('switches with nothing drawn when Cmd is let go before the delay', () => {
+      const { core, clock, effects } = startWithFiveSessions()
+
+      pressCycleKey(core)
+      clock.advance(sessionSwitcherDelayMilliseconds - 1)
+      core.cmdReleased()
+      clock.advance(sessionSwitcherDelayMilliseconds)
+
+      expect(effects).toEqual([
+        { type: 'closePalette', sessionId: expect.any(String) },
+        { type: 'showSession', sessionId: core.state().currentSessionId },
+      ])
+      expect(currentLabel(core)).toBe('zed')
+    })
+
+    it('is redrawn with each press once drawn, and closed before the highlighted Session is swapped in', () => {
+      const { core, clock, effects } = startWithFiveSessions()
+      const [, , sessionOne] = core.state().sessions.map((session) => session.id)
+      const web = core.state().currentSessionId!
+
+      pressCycleKey(core)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      pressCycleKey(core)
+      core.cmdReleased()
+
+      const highlightOnly = (effect: Effect) =>
+        effect.type === 'showSessionSwitcher' ? { ...effect, view: { highlighted: effect.view.highlighted } } : effect
+      expect((effects as Effect[]).map(highlightOnly)).toEqual([
+        { type: 'closePalette', sessionId: web },
+        { type: 'showSessionSwitcher', sessionId: web, view: { highlighted: 2 } },
+        { type: 'showSessionSwitcher', sessionId: web, view: { highlighted: 3 } },
+        { type: 'hideSessionSwitcher', sessionId: web },
+        { type: 'showSession', sessionId: sessionOne },
+      ])
+    })
+
+    it("closes the Command Palette over the Current Session's window, if it's open, at the first press only", () => {
       const { core, effects } = startWithFiveSessions()
-      const [zed, , sessionOne] = core.state().sessions.map((session) => session.id)
+      const web = core.state().currentSessionId!
 
-      core.focusNextSession()
-      core.focusNextSession()
-      core.focusPreviousSession()
+      pressCycleKey(core, 3)
+
+      expect(effects).toEqual([{ type: 'closePalette', sessionId: web }])
+    })
+
+    it('drops a Session that stops being open while it is open, never switching to it', () => {
+      const { core, shellHost, clock, effects } = startWithFiveSessions()
+      const zed = core.state().sessions[0]
+
+      pressCycleKey(core)
+      shellHost.exit(zed.tabs[0].panes[0].id)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      const [drawn] = effectsOfType(effects, 'showSessionSwitcher') as Extract<Effect, { type: 'showSessionSwitcher' }>[]
+      expect(drawn.view.rows.map((row) => row.label)).toEqual(['api', 'web', 'Session 1 (~)', 'Session 2 (~)'])
+      core.cmdReleased()
+
+      expect(currentLabel(core)).toBe('Session 1 (~)')
+    })
+
+    it("doesn't open for a key that types a backtick somewhere other than left of 1", () => {
+      const { core, effects } = startWithFiveSessions()
+
+      expect(core.keyPressed(core.state().currentSessionId!, press('`', 'KeyX', 'meta'))).toBe(false)
+      core.cmdReleased()
+
+      expect(effects).toEqual([])
+    })
+
+    it('does nothing with a single Open Session, still taking the key', () => {
+      const { core, clock, effects } = startCore()
+
+      expect(core.keyPressed(core.state().currentSessionId!, cycleKey)).toBe(true)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      core.cmdReleased()
+
+      expect(effects).toEqual([])
+    })
+
+    it('leaves out Closed Sessions', () => {
+      const { core, clock, effects } = startWithFiveSessions()
+      const [zed, sessionTwo] = core.state().sessions.map((session) => session.id)
+      core.closeSession(zed)
+      core.closeSession(sessionTwo)
+      effects.length = 0
+
+      pressCycleKey(core)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+
+      const [drawn] = effectsOfType(effects, 'showSessionSwitcher') as Extract<Effect, { type: 'showSessionSwitcher' }>[]
+      expect(drawn.view.rows.map((row) => row.label)).toEqual(['api', 'web', 'Session 1 (~)'])
+    })
+
+    it('switches at once to the Session a digit numbers, with Cmd held or not, instead of focusing that Tab', () => {
+      const { core } = startWithFiveSessions()
+      const web = core.state().currentSessionId!
+      core.newTab(web)
+      const focusedTab = () => core.state().sessions.find((session) => session.id === web)!.focusedTabId
+
+      const tabBefore = focusedTab()
+      pressCycleKey(core)
+      expect(core.keyPressed(web, press('1', 'Digit1', 'meta'))).toBe(true)
+      expect(currentLabel(core)).toBe('api')
+      expect(focusedTab()).toBe(tabBefore)
+
+      pressCycleKey(core)
+      core.keyPressed(core.state().currentSessionId!, press('3', 'Digit3'))
+      expect(currentLabel(core)).toBe('zed')
+    })
+
+    it('ignores a digit with no row, staying open', () => {
+      const { core } = startWithFiveSessions()
+
+      pressCycleKey(core)
+      expect(core.keyPressed(core.state().currentSessionId!, press('7', 'Digit7', 'meta'))).toBe(true)
+      expect(currentLabel(core)).toBe('web')
+
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('zed')
+    })
+
+    it('closes on Escape, staying on the Current Session, and switches on Enter', () => {
+      const { core, clock, effects } = startWithFiveSessions()
+      const web = core.state().currentSessionId!
+
+      pressCycleKey(core)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      expect(core.keyPressed(web, press('Escape', 'Escape', 'meta'))).toBe(true)
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('web')
+      expect(effects.at(-1)).toEqual({ type: 'hideSessionSwitcher', sessionId: web })
+
+      pressCycleKey(core, 2)
+      core.keyPressed(web, press('Enter', 'Enter', 'meta'))
+      expect(currentLabel(core)).toBe('Session 1 (~)')
+    })
+
+    it("takes a key pressed without Cmd as Cmd let go, for a release the window didn't see", () => {
+      const { core } = startWithFiveSessions()
+
+      pressCycleKey(core)
+      expect(core.keyPressed(core.state().currentSessionId!, press('a', 'KeyA'))).toBe(true)
+
+      expect(currentLabel(core)).toBe('zed')
+    })
+
+    it('closes without switching when Blind stops being the active app or the Hotkey hides it', () => {
+      const { core, clock, effects } = startWithFiveSessions()
+      const web = core.state().currentSessionId!
+
+      pressCycleKey(core)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      core.focusLost()
+      core.cmdReleased()
+      expect(effects.slice(-2)).toEqual([{ type: 'hideSessionSwitcher', sessionId: web }, { type: 'hideApp' }])
+
+      core.hotkeyPressed()
+      pressCycleKey(core)
+      core.hotkeyPressed()
+      core.cmdReleased()
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      expect(currentLabel(core)).toBe('web')
+      expect(effectsOfType(effects, 'showSessionSwitcher')).toHaveLength(1)
+    })
+  })
+
+  describe('the session.cycleMode setting', () => {
+    const banners = (effects: unknown[]) => effectsOfType(effects, 'showSessionBanner')
+    const cycleKey = press('`', 'Backquote', 'meta')
+    const backwardsCycleKey = press('~', 'Backquote', 'meta', 'shift')
+
+    it('is switcher by default', () => {
+      const { core } = startCore()
+
+      expect(core.settings().session.cycleMode).toBe('switcher')
+    })
+
+    it('banner: each press of the shortcut swaps in the next Session at once, asking for the Session Banner there', () => {
+      const { core, clock, effects } = startWithFiveSessions()
+      const [zed, , sessionOne] = core.state().sessions.map((session) => session.id)
+      core.configChanged('{ "session": { "cycleMode": "banner" } }')
+
+      core.keyPressed(core.state().currentSessionId!, cycleKey)
+      core.keyPressed(core.state().currentSessionId!, cycleKey)
+      core.keyPressed(core.state().currentSessionId!, backwardsCycleKey)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      core.cmdReleased()
 
       expect(effects).toEqual([
         { type: 'showSession', sessionId: zed },
@@ -449,8 +695,68 @@ describe('cycling the Current Session', () => {
       ])
     })
 
-    it('is not asked for by any other way of changing the Current Session, or by the Hotkey', () => {
+    it('none: each press swaps in the next Session at once, with no Session Banner', () => {
+      const { core, clock, effects } = startWithFiveSessions()
+      const [zed, , sessionOne] = core.state().sessions.map((session) => session.id)
+      core.configChanged('{ "session": { "cycleMode": "none" } }')
+
+      core.keyPressed(core.state().currentSessionId!, cycleKey)
+      core.keyPressed(core.state().currentSessionId!, cycleKey)
+      clock.advance(sessionSwitcherDelayMilliseconds)
+      core.cmdReleased()
+
+      expect(effects).toEqual([
+        { type: 'showSession', sessionId: zed },
+        { type: 'showSession', sessionId: sessionOne },
+      ])
+    })
+
+    it("swaps at once with the Command Palette's Next Session and Previous Session, asking for the Session Banner only in banner mode", () => {
+      const { core, effects } = startWithFiveSessions()
+      const [zed] = core.state().sessions.map((session) => session.id)
+
+      for (const mode of ['switcher', 'none', 'banner']) {
+        core.configChanged(`{ "session": { "cycleMode": "${mode}" } }`)
+        chooseAction(core, 'Next Session')
+        chooseAction(core, 'Previous Session')
+      }
+
+      expect(effectsOfType(effects, 'showSession')).toHaveLength(6)
+      expect(effectsOfType(effects, 'showSessionSwitcher')).toEqual([])
+      expect(banners(effects)).toEqual([
+        { type: 'showSessionBanner', sessionId: zed },
+        { type: 'showSessionBanner', sessionId: core.state().currentSessionId },
+      ])
+    })
+
+    it('rejects anything but switcher, banner or none, keeping switcher, telling the user', () => {
+      const { core, effects } = startCore(undefined, '{ "session": { "cycleMode": "off" } }')
+
+      expect(core.settings().session.cycleMode).toBe('switcher')
+      expect(effects).toEqual([{ type: 'settingsRejected', settings: ['session.cycleMode'] }])
+    })
+
+    it('replaces sessionBanner, which is rejected by name', () => {
+      const { effects } = startCore(undefined, '{ "sessionBanner": false }')
+
+      expect(effects).toEqual([{ type: 'settingsRejected', settings: ['sessionBanner'] }])
+    })
+
+    it('leaves Next Session and Previous Session out of the key bindings, rejecting them by name', () => {
+      const { core, effects } = startCore(
+        undefined,
+        '{ "keyBindings": { "nextSession": "Cmd+J", "previousSession": null, "newTab": "Cmd+Y" } }'
+      )
+
+      expect(effects).toEqual([
+        { type: 'settingsRejected', settings: ['keyBindings.nextSession', 'keyBindings.previousSession'] },
+      ])
+      expect(core.keyPressed(core.state().currentSessionId!, press('j', 'KeyJ', 'meta'))).toBe(false)
+    })
+
+    it('never asks for the Session Banner for any other way of changing the Current Session, or for the Hotkey', () => {
       const { core, shellHost, effects } = startWithFiveSessions()
+      core.configChanged('{ "session": { "cycleMode": "banner" } }')
       const [, sessionTwo, , api] = core.state().sessions
       const swaps = () => effectsOfType(effects, 'showSession').length
 
@@ -470,31 +776,14 @@ describe('cycling the Current Session', () => {
       expect(banners(effects)).toEqual([])
     })
 
-    it('is not asked for while the app is hidden', () => {
+    it('never asks for the Session Banner while the app is hidden', () => {
       const { core, effects } = startWithFiveSessions()
+      core.configChanged('{ "session": { "cycleMode": "banner" } }')
       core.hotkeyPressed()
 
       core.focusNextSession()
 
       expect(banners(effects)).toEqual([])
-    })
-
-    it('is not asked for with the sessionBanner setting false, which is true by default', () => {
-      const { core, effects } = startWithFiveSessions()
-      expect(core.settings().sessionBanner).toBe(true)
-
-      core.configChanged('{ "sessionBanner": false }')
-      core.focusNextSession()
-
-      expect(effectsOfType(effects, 'showSession')).toHaveLength(1)
-      expect(banners(effects)).toEqual([])
-    })
-
-    it('rejects anything but true or false for the setting, keeping true, telling the user', () => {
-      const { core, effects } = startCore(undefined, '{ "sessionBanner": "off" }')
-
-      expect(core.settings().sessionBanner).toBe(true)
-      expect(effects).toEqual([{ type: 'settingsRejected', settings: ['sessionBanner'] }])
     })
   })
 })
@@ -671,12 +960,14 @@ describe('key bindings', () => {
     expect(tab().panes).toHaveLength(2)
     core.keyPressed(sessionId, press('n', 'KeyN', 'meta'))
     expect(core.state().sessions).toHaveLength(2)
-    core.keyPressed(sessionId, press('`', 'Backquote', 'meta'))
+    core.keyPressed(core.state().currentSessionId!, press('`', 'Backquote', 'meta'))
+    core.cmdReleased()
     expect(core.state().currentSessionId).toBe(sessionId)
     core.keyPressed(sessionId, press('~', 'Backquote', 'meta', 'shift'))
+    core.cmdReleased()
     expect(core.state().currentSessionId).not.toBe(sessionId)
-    // A new Session and the two presses each swap a Session in, and each press shows the Session Banner.
-    expect(effects).toHaveLength(5)
+    // A new Session and the two Session Switcher presses, each let go of at once, each swap a Session in.
+    expect(effectsOfType(effects, 'showSession')).toHaveLength(3)
   })
 
   it('move to the shown Tab to the right with Cmd+Right and to the left with Cmd+Left, wrapping around at the ends and passing over Hidden Tabs', () => {
@@ -5733,6 +6024,7 @@ describe('the settings list', () => {
 
     expect(rows(core.settingResults(''))).toEqual([
       'session.cycleOrder: alphabetical',
+      'session.cycleMode: switcher',
       'session.withoutNameOrRootOnClose: keep',
       'tab.startDirectory: root',
       'tab.renameSuggestion: claude',
@@ -5745,7 +6037,6 @@ describe('the settings list', () => {
       'shell.onQuit: keepRunning',
       'loginLaunch.start: hidden',
       'loginLaunch.withNoOpenSessions: hotkey',
-      'sessionBanner: true',
       'commandPalette.sessionSearchOrder: openFirst',
       'commandPalette.tabSearchScope: all',
       'commandPalette.paneSearchScope: all',
@@ -5813,8 +6104,11 @@ describe('the settings list', () => {
     it('lists true and false for a setting that is on or off', () => {
       const { core } = startCore()
 
-      expect(summarize(core.settingValueResults('sessionBanner', ''))).toEqual(['settingValue true', 'settingValue false'])
-      expect(inEffect(core.settingValueResults('sessionBanner', ''))).toEqual(['settingValue true'])
+      expect(summarize(core.settingValueResults('commandPalette.kindMarkers', ''))).toEqual([
+        'settingValue true',
+        'settingValue false',
+      ])
+      expect(inEffect(core.settingValueResults('commandPalette.kindMarkers', ''))).toEqual(['settingValue false'])
     })
 
     it("choosing a value sets it in the config file, keeping the file's comments and other settings", () => {

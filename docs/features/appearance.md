@@ -2,7 +2,7 @@
 
 ## Themes
 
-A Theme colours both the terminal and blind's own chrome: the Tab bar, Tab dividers, Command Palette, Activity Sidebar, Session Banner, Pane dividers and the Bezel.
+A Theme colours both the terminal and blind's own chrome: the Tab bar, Tab dividers, Command Palette, Activity Sidebar, Session Banner, Session Switcher, Pane dividers and the Bezel.
 
 blind has five built-in Themes: Default, Catppuccin, Tokyo Night, Rosé Pine and Gruvbox. You can add your own as `.jsonc` files in `~/.config/blind/themes/`; see [Theme files](../configuration/theme-files.md).
 

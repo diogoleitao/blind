@@ -22,13 +22,18 @@ export interface Shortcut {
 
 type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
-// Every app action, plus opening the Command Palette, copying and pasting, and focusing the Tab at each of the first
-// nine positions.
-export type BoundAction = PaletteAction | 'openCommandPalette' | 'copy' | 'paste' | `focusTab${TabNumber}`
+// Every app action but Next Session and Previous Session, whose keys the Session Switcher's fixed shortcut has, plus
+// opening the Command Palette, copying and pasting, and focusing the Tab at each of the first nine positions.
+export type BoundAction =
+  | Exclude<PaletteAction, 'nextSession' | 'previousSession'>
+  | 'openCommandPalette'
+  | 'copy'
+  | 'paste'
+  | `focusTab${TabNumber}`
 
-// iTerm2's shortcuts, plus Cmd+K for the Command Palette, Cmd+Backtick for cycling Sessions, Cmd+B for the Activity
-// Sidebar, Cmd+H for hiding a Tab and Cmd+Shift+K for clearing the screen. Cmd+Right and Cmd+Left move to the next and
-// previous Tab, leaving Cmd+Shift+] and Cmd+Shift+[ unbound. Null leaves an action unbound.
+// iTerm2's shortcuts, plus Cmd+K for the Command Palette, Cmd+B for the Activity Sidebar, Cmd+H for hiding a Tab and
+// Cmd+Shift+K for clearing the screen. Cmd+Right and Cmd+Left move to the next and previous Tab, leaving Cmd+Shift+]
+// and Cmd+Shift+[ unbound. Null leaves an action unbound.
 export const defaultKeyBindings: Record<BoundAction, string | null> = {
   openCommandPalette: 'Cmd+K',
   newSession: 'Cmd+N',
@@ -44,8 +49,6 @@ export const defaultKeyBindings: Record<BoundAction, string | null> = {
   splitPaneVertically: 'Cmd+D',
   splitPaneHorizontally: 'Cmd+Shift+D',
   closePane: 'Cmd+W',
-  nextSession: 'Cmd+`',
-  previousSession: 'Cmd+Shift+`',
   nextTab: 'Cmd+Right',
   previousTab: 'Cmd+Left',
   nextPane: 'Cmd+]',
@@ -163,6 +166,12 @@ export function matchesShortcut (keyPress: KeyPress, shortcut: Shortcut) {
   }
   const key = keyPress.key.toLowerCase()
   return [key, unshiftedKeys[key], positionalKeys[keyPress.code], optionLetter(keyPress)].includes(shortcut.key)
+}
+
+// The Session Switcher's shortcut, which isn't configurable: Cmd and the key left of 1, Shift going backwards, matched by
+// position whatever the layout. That key is Backquote on an ANSI keyboard and IntlBackslash on an ISO one.
+export function isSessionCycleKey ({ meta, alt, control, code }: KeyPress) {
+  return meta && !alt && !control && ['Backquote', 'IntlBackslash'].includes(code)
 }
 
 // Option turns a letter into another character, e.g. `∂` for D, so with Option held a letter matches by its key's

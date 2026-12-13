@@ -12,7 +12,7 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 ## Features
 
 - [Hotkey](features/hotkey.md): bring blind down over every app on one key, and keep it out of the Dock and `Cmd+Tab`.
-- [Sessions](features/sessions.md): one Session per project, named or not, cycled through, closed and reopened, or deleted.
+- [Sessions](features/sessions.md): one Session per project, named or not, cycled through in the Session Switcher, closed and reopened, or deleted.
 - [Shells that outlive the app](features/shells-outlive-the-app.md): quit blind and every program keeps running, held by Blind Spot.
 - [Restore](features/restore.md): every Session comes back with its Tabs, splits, working directories and scrollback.
 - [Tabs and Panes](features/tabs-and-panes.md): Tabs, nested splits, titles, start directories and closing.

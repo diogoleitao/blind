@@ -14,10 +14,10 @@ import { isNotification, notificationOscs, programStatus, programStatusSupported
 import { clearScreen } from '../core/clear-screen'
 import { mixColours, withOpacity } from '../core/colours'
 import { defaultSettings } from '../core/config'
-import type { KindMarker, PaletteResult, QuitSession, ShownWorkflowImport } from '../core/core'
+import type { KindMarker, PaletteResult, QuitSession, SessionSwitcherView, ShownWorkflowImport } from '../core/core'
 import { invalidMark } from '../core/editable-settings'
 import { matchCountText } from '../core/find-in-pane'
-import type { KeyPress } from '../core/key-bindings'
+import { isSessionCycleKey, type KeyPress } from '../core/key-bindings'
 import type { PaneRect } from '../core/layout'
 import { findLinks } from '../core/links'
 import { defaultPalettePosition, palettePositionWithinWindow } from '../core/palette-position'
@@ -524,6 +524,55 @@ function hideBanner () {
 banner.addEventListener('transitionend', hideBanner)
 // Cycling away hides this window, and it keeps no Banner for when it's shown again.
 window.addEventListener('blur', hideBanner)
+
+const sessionSwitcher = document.getElementById('session-switcher')!
+
+// Each Open Session's row: its Activity dot, its label, "current" on the Current Session's, and its number, if it has
+// one.
+function showSessionSwitcher ({ rows, highlighted }: SessionSwitcherView) {
+  sessionSwitcher.replaceChildren(
+    ...rows.map((row, index) => {
+      const element = document.createElement('div')
+      element.className = index === highlighted ? 'row highlighted' : 'row'
+      const dotSlot = document.createElement('span')
+      dotSlot.className = 'dot-slot'
+      if (row.activity) dotSlot.append(activityDot())
+      const label = document.createElement('span')
+      label.className = 'label'
+      label.textContent = row.label
+      element.append(dotSlot, label)
+      if (row.current) {
+        const current = document.createElement('span')
+        current.className = 'current'
+        current.textContent = 'current'
+        element.append(current)
+      }
+      const number = document.createElement('span')
+      number.className = 'number'
+      number.textContent = row.number === undefined ? '' : String(row.number)
+      element.append(number)
+      return element
+    })
+  )
+  sessionSwitcher.hidden = false
+}
+
+function hideSessionSwitcher () {
+  sessionSwitcher.hidden = true
+}
+
+// The main process has already worked the Session Switcher with its key, which it leaves to the page so the key-up of
+// Cmd still arrives; the page keeps it from the Pane's terminal. A mouse move without Cmd while the Session Switcher
+// shows catches up with Cmd let go while the window didn't see it.
+window.addEventListener('keydown', (event) => {
+  if (!isSessionCycleKey(keyPress(event))) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}, true)
+window.addEventListener('mousemove', (event) => {
+  if (!sessionSwitcher.hidden && !event.metaKey) blind.cmdReleased()
+}, true)
+window.addEventListener('blur', hideSessionSwitcher)
 
 // Every Pane's terminal stays open, hidden but laid out, so switching Tabs keeps its scrollback and size.
 function render (view: SessionView) {
@@ -1393,6 +1442,9 @@ blind.onAskQuit(openQuitDialog)
 blind.onWindowSettings(applyWindowSettings)
 blind.onShowSessionBanner((label) => showBanner(label))
 blind.onShowCopyBanner(() => showBanner('Copied!', { overPalette: true }))
+blind.onShowSessionSwitcher(showSessionSwitcher)
+blind.onHideSessionSwitcher(hideSessionSwitcher)
+blind.onClosePalette(dismissPalette)
 blind.onTheme(applyTheme)
 blind.onOpenPalette(openPalette)
 blind.onToggleActivitySidebar(toggleActivitySidebar)

@@ -11,6 +11,16 @@ const api: BlindApi = {
   onShowSessionBanner: (listener) => {
     ipcRenderer.on(channels.showSessionBanner, (_event, label) => listener(label))
   },
+  onShowSessionSwitcher: (listener) => {
+    ipcRenderer.on(channels.showSessionSwitcher, (_event, view) => listener(view))
+  },
+  onHideSessionSwitcher: (listener) => {
+    ipcRenderer.on(channels.hideSessionSwitcher, () => listener())
+  },
+  cmdReleased: () => ipcRenderer.send(channels.cmdReleased),
+  onClosePalette: (listener) => {
+    ipcRenderer.on(channels.closePalette, () => listener())
+  },
   focusPane: (paneId) => ipcRenderer.send(channels.focusPane, paneId),
   attachPane: (paneId, size) => ipcRenderer.invoke(channels.attachPane, paneId, size),
   writeToPane: (paneId, data) => ipcRenderer.send(channels.writeToPane, paneId, data),

@@ -84,7 +84,7 @@ describe('blind settings', () => {
     for (const name of editableSettings) expect(screen).toContain(name.split('.').at(-1))
     expect(screen).not.toContain('keyBindings')
     expect(screen).toMatch(/cycleOrder +recent/)
-    expect(screen).toMatch(/sessionBanner +true/)
+    expect(screen).toMatch(/cycleMode +switcher/)
     expect(code).toBe(0)
     expect(closed).toBe(true)
   })
@@ -167,14 +167,14 @@ describe('blind settings', () => {
     })
 
     it('are discarded on Ctrl+C, listed as such', async () => {
-      const { code, file, stdout } = await editSettings([...downTo('sessionBanner'), 'right', 'interrupt'])
+      const { code, file, stdout } = await editSettings([...downTo('commandPalette.kindMarkers'), 'right', 'interrupt'])
       expect(file).toBe(starterConfig)
-      expect(stdout).toBe('Discarded:\nsessionBanner: true → false\n')
+      expect(stdout).toBe('Discarded:\ncommandPalette.kindMarkers: false → true\n')
       expect(code).toBe(0)
     })
 
     it('leave nothing to list on Ctrl+C when there are none', async () => {
-      const { stdout } = await editSettings([...downTo('sessionBanner'), 'right', 'left', 'interrupt'])
+      const { stdout } = await editSettings([...downTo('commandPalette.kindMarkers'), 'right', 'left', 'interrupt'])
       expect(stdout).toBe('')
     })
 
@@ -320,7 +320,9 @@ describe('blind settings', () => {
 
     it('toggles the boolean setting on space as well as left and right', async () => {
       for (const key of [{ char: ' ' }, 'right', 'left'] as Key[]) {
-        expect((await editSettings([...downTo('sessionBanner'), key, quit])).file).toContain('"sessionBanner": false')
+        expect((await editSettings([...downTo('commandPalette.kindMarkers'), key, quit])).file).toContain(
+          '"kindMarkers": true'
+        )
       }
     })
 

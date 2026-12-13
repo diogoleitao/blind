@@ -117,9 +117,10 @@ export function keyBindingsPage ({ defaults, paletteActionLabels, shortcutSyntax
     '}',
     '```',
   ]
-  // The ISO key left of 1 has no positional match in matchesShortcut, so it's bound by the characters it types.
-  const isoKeyboards = [
-    'On an ISO keyboard, the key left of 1 matches only by the character it types, so a shortcut names that character, with Shift as well: `Cmd+§` and `Cmd+Shift+±` on the U.S. layout. Other punctuation keys and digits match by their position too, so `Cmd+Shift+[` matches however Shift changes the character. When macOS\'s "Move focus to next window" shortcut uses the same key, Blind takes it while a Session\'s window is in front, and macOS keeps it in every other app.',
+  // Cmd and the key left of 1 are the Session Switcher's, outside keyBindings. The ISO key left of 1 has no positional
+  // match in matchesShortcut, so other shortcuts on it are bound by the characters it types.
+  const cycling = [
+    'Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an ISO one, cycle through your Open Sessions, Shift going backwards, and can\'t be rebound: [`session.cycleMode`](settings.md#sessioncyclemode) chooses whether they open the [Session Switcher](../features/sessions.md#cycling-through-sessions) or swap in the next Session at each press. When macOS\'s "Move focus to next window" shortcut uses the same key, Blind takes it while a Session\'s window is in front, and macOS keeps it in every other app. On an ISO keyboard, a shortcut on that key without Cmd matches only by the character it types, such as `Ctrl+§` on the U.S. layout. Other punctuation keys and digits match by their position, so `Cmd+Shift+[` matches however Shift changes the character.',
   ]
   const table = [
     '| Action | Command Palette | Default |',
@@ -132,7 +133,7 @@ export function keyBindingsPage ({ defaults, paletteActionLabels, shortcutSyntax
   return generatedPage(
     "defaultKeyBindings in src/core/key-bindings.ts and the Command Palette's titles in src/core/core.ts",
     'Key bindings',
-    [rebinding, [shortcutSyntax], isoKeyboards, table]
+    [rebinding, [shortcutSyntax], cycling, table]
   )
 }
 

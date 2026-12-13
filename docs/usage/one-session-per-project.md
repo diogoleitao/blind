@@ -20,7 +20,7 @@ New Panes from a split start in the split Pane's directory; [`pane.startDirector
 
 ## 4. Switch with `` Cmd+` ``
 
-`` Cmd+` `` moves to the next Open Session and `` Cmd+Shift+` `` back to the previous one. The Session Banner names each Session as it lands. Open Sessions are cycled through by name by default; [`session.cycleOrder`](../configuration/settings.md#sessioncycleorder) can cycle by most recent use or by creation instead. See [Cycling through Sessions](../features/sessions.md#cycling-through-sessions).
+Hold Cmd and press `` ` `` (`§` on an ISO keyboard) to open the Session Switcher, which lists your Open Sessions with the next one highlighted. Press `` ` `` again to move down, add Shift to move up, and let go of Cmd to switch. A quick `` Cmd+` `` switches to the next Session straight away. Open Sessions are cycled through by name by default; [`session.cycleOrder`](../configuration/settings.md#sessioncycleorder) can cycle by most recent use or by creation instead. See [Cycling through Sessions](../features/sessions.md#cycling-through-sessions).
 
 ## 5. Jump with the Command Palette
 

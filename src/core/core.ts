@@ -37,7 +37,7 @@ import {
 } from './editable-settings'
 import { fuzzyScore } from './fuzzy'
 import { setJsoncProperty } from './jsonc'
-import { type BoundAction, type KeyPress, matchesShortcut } from './key-bindings'
+import { type BoundAction, isSessionCycleKey, type KeyPress, matchesShortcut } from './key-bindings'
 import { type LinkTarget, linkTarget } from './links'
 import type {
   Build,
@@ -101,6 +101,25 @@ export interface QuitSession {
   programs: RunningProgram[];
 }
 
+// An Open Session as the Session Switcher lists it: by its label, marked while it has Activity and when it's the
+// Current Session, and numbered for the rows 1 to 9 that a digit switches to.
+export interface SessionSwitcherRow {
+  label: string;
+  activity: boolean;
+  current: boolean;
+  number?: number;
+}
+
+// What the Session Switcher draws: every Open Session's row, and the position of the highlighted one.
+export interface SessionSwitcherView {
+  rows: SessionSwitcherRow[];
+  highlighted: number;
+}
+
+// How long Cmd is held after a press of the Session Switcher's shortcut before it's drawn, about as long as macOS's
+// Cmd+Tab waits; letting go sooner switches with nothing drawn.
+export const sessionSwitcherDelayMilliseconds = 200
+
 export type Effect =
   | { type: 'closeWindow'; sessionId: SessionId }
   // Fades the app in with the Session visible.
@@ -114,6 +133,12 @@ export type Effect =
   | { type: 'showSession'; sessionId: SessionId }
   // Shows the Session Banner over the Session's window, which cycling has just swapped in.
   | { type: 'showSessionBanner'; sessionId: SessionId }
+  // Draws the Session Switcher over the Session's window, or redraws it there.
+  | { type: 'showSessionSwitcher'; sessionId: SessionId; view: SessionSwitcherView }
+  // Takes the Session Switcher away from over the Session's window.
+  | { type: 'hideSessionSwitcher'; sessionId: SessionId }
+  // Closes the Command Palette over the Session's window, if it's open, as closing it without a choice does.
+  | { type: 'closePalette'; sessionId: SessionId }
   // Asks the user whether to quit, or to restart, which quits and starts Blind again, over the Current Session's window,
   // shown first; answered with `quitConfirmed`, passing `endShells` on. It names, each by its label with the programs
   // quitting ends in it, the Sessions quitting deletes; while quitting ends the Shells, the Closed Sessions running
@@ -558,8 +583,10 @@ export interface Core {
   // Moves to the Pane across the focused Pane's edge, if there is one.
   focusPaneInDirection(sessionId: SessionId, direction: FocusDirection): void;
   // Runs the action the key is bound to on the Session whose window it was pressed in, answering whether one was, so
-  // the Pane's terminal gets the key only when none was.
+  // the Pane's terminal gets the key only when none was. Cmd and the key left of 1 always work the Session Switcher.
   keyPressed(sessionId: SessionId, keyPress: KeyPress): boolean;
+  // Cmd was let go, which makes the Session the Session Switcher highlights the Current Session.
+  cmdReleased(): void;
   // Focuses a Pane within its Tab, e.g. because it was clicked.
   focusPane(paneId: PaneId): void;
   // The title the Tab was renamed to, or else the focused Pane's running program, or its working directory's folder name
@@ -684,6 +711,12 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   let workflowToConfirm: { workflow: Workflow; tabId: TabId; values: Record<string, string> } | undefined
   // The Session order taken at the first of a run of consecutive cycle presses; absent outside one.
   let cycleStreak: SessionId[] | undefined
+  // While Cmd is held after a press of the Session Switcher's shortcut: the Open Sessions in cycle order as they were at
+  // that first press, the position of the one highlighted, whether it's drawn yet, and what stops the wait to draw it.
+  // Absent otherwise.
+  let sessionSwitcher:
+    | { order: SessionId[]; highlighted: number; drawn: boolean; cancelDraw: () => void }
+    | undefined
   const effectListeners: ((effect: Effect) => void)[] = []
   const stateListeners: ((state: CoreState) => void)[] = []
   let lastId = 0
@@ -1482,7 +1515,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   }
 
   // Consecutive presses keep the order from the first one, so that marking each Session as used on the way doesn't
-  // re-sort the `recent` order under them. Each Session swapped in shows the Session Banner unless the setting is off.
+  // re-sort the `recent` order under them. Each Session swapped in shows the Session Banner in the banner cycle mode.
   function focusSessionBy (offset: number) {
     const order = cycleStreak ?? sessionsInCycleOrder().map((session) => session.id)
     const open = order.filter((sessionId) => findSession(sessionId)?.status === 'open')
@@ -1490,8 +1523,94 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     const position = open.indexOf(state.currentSessionId!)
     const sessionId = open[(position + offset + open.length) % open.length]
     makeCurrent(sessionId)
-    if (appShown && settings.sessionBanner) emit({ type: 'showSessionBanner', sessionId })
+    if (appShown && settings.session.cycleMode === 'banner') emit({ type: 'showSessionBanner', sessionId })
     cycleStreak = order
+  }
+
+  // The first press closes the Command Palette, takes the Open Sessions in cycle order and highlights the one after the
+  // Current Session, or before it for a negative step; each later press moves the highlight, wrapping around.
+  function stepSessionSwitcher (step: number) {
+    pruneSessionSwitcher()
+    if (!sessionSwitcher) {
+      const order = openSessionsInCycleOrder().map((session) => session.id)
+      if (order.length < 2) return
+      const cancelDraw = clock.after(sessionSwitcherDelayMilliseconds, () => {
+        if (!sessionSwitcher) return
+        sessionSwitcher = { ...sessionSwitcher, drawn: true }
+        drawSessionSwitcher()
+      })
+      sessionSwitcher = { order, highlighted: order.indexOf(state.currentSessionId!), drawn: false, cancelDraw }
+      emit({ type: 'closePalette', sessionId: state.currentSessionId! })
+    }
+    const { order, highlighted } = sessionSwitcher
+    sessionSwitcher = { ...sessionSwitcher, highlighted: (highlighted + step + order.length) % order.length }
+    if (sessionSwitcher.drawn) drawSessionSwitcher()
+  }
+
+  // Drops the Sessions that stopped being open since the first press, keeping the highlighted Session highlighted, or
+  // else the highlight's position, and closes the Session Switcher with fewer than two left.
+  function pruneSessionSwitcher () {
+    if (!sessionSwitcher) return
+    const { order, highlighted } = sessionSwitcher
+    const stillOpen = order.filter((sessionId) => findSession(sessionId)?.status === 'open')
+    if (stillOpen.length === order.length) return
+    if (stillOpen.length < 2) return closeSessionSwitcher()
+    const kept = stillOpen.indexOf(order[highlighted])
+    sessionSwitcher = {
+      ...sessionSwitcher,
+      order: stillOpen,
+      highlighted: kept >= 0 ? kept : Math.min(highlighted, stillOpen.length - 1),
+    }
+  }
+
+  function drawSessionSwitcher () {
+    pruneSessionSwitcher()
+    if (!sessionSwitcher) return
+    const rows = sessionSwitcher.order.map((sessionId, index): SessionSwitcherRow => {
+      const session = findSession(sessionId)!
+      return {
+        label: labelOf(session),
+        activity: sessionShowsActivity(session),
+        current: sessionId === state.currentSessionId,
+        ...(index < 9 ? { number: index + 1 } : {}),
+      }
+    })
+    const view = { rows, highlighted: sessionSwitcher.highlighted }
+    emit({ type: 'showSessionSwitcher', sessionId: state.currentSessionId!, view })
+  }
+
+  // While the Session Switcher is open, it takes every key: a digit switches at once to the Session on that row, if
+  // there is one, Escape closes it without switching and Enter switches. Any other key pressed without Cmd means Cmd was
+  // let go without the window seeing it.
+  function sessionSwitcherKeyPressed (keyPress: KeyPress) {
+    pruneSessionSwitcher()
+    if (!sessionSwitcher) return
+    const digit = /^Digit([1-9])$/.exec(keyPress.code)
+    if (digit) {
+      const row = Number(digit[1]) - 1
+      if (row >= sessionSwitcher.order.length) return
+      sessionSwitcher = { ...sessionSwitcher, highlighted: row }
+      return commitSessionSwitcher()
+    }
+    if (keyPress.key === 'Escape') return closeSessionSwitcher()
+    if (keyPress.key === 'Enter' || !keyPress.meta) return commitSessionSwitcher()
+  }
+
+  // Closes the Session Switcher, then makes the highlighted Session the Current Session.
+  function commitSessionSwitcher () {
+    pruneSessionSwitcher()
+    if (!sessionSwitcher) return
+    const sessionId = sessionSwitcher.order[sessionSwitcher.highlighted]
+    closeSessionSwitcher()
+    makeCurrent(sessionId)
+  }
+
+  function closeSessionSwitcher () {
+    if (!sessionSwitcher) return
+    const { drawn, cancelDraw } = sessionSwitcher
+    cancelDraw()
+    sessionSwitcher = undefined
+    if (drawn) emit({ type: 'hideSessionSwitcher', sessionId: state.currentSessionId! })
   }
 
   // Opens a new Session as the Current Session.
@@ -2067,7 +2186,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   }
 
   // Without a Session, only the actions that don't act on one run.
-  function runAction (action: BoundAction, sessionId: SessionId | undefined) {
+  function runAction (action: BoundAction | PaletteAction, sessionId: SessionId | undefined) {
     if (action === 'newSession') return core.newSession()
     if (action === 'resetCommandPalettePosition') return emit({ type: 'resetPalettePosition' })
     if (action === 'openSettingsJson') return emit({ type: 'openConfigFile' })
@@ -2095,6 +2214,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     state: () => state,
     hotkeyPressed: command(() => {
       appShown = !appShown
+      closeSessionSwitcher()
       if (!appShown) return emit({ type: 'hideApp' })
       if (state.currentSessionId === undefined) addSession()
       emit({ type: 'showApp', sessionId: state.currentSessionId! })
@@ -2108,6 +2228,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       applyChoicesInEffect()
     }),
     focusLost: command(() => {
+      closeSessionSwitcher()
       if (!appShown) return
       appShown = false
       emit({ type: 'hideApp' })
@@ -2263,6 +2384,16 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     ),
     // Not a command itself, so that cycling Sessions by shortcut keeps its run of presses going.
     keyPressed (sessionId, keyPress) {
+      if (isSessionCycleKey(keyPress)) {
+        const step = keyPress.shift ? -1 : 1
+        if (settings.session.cycleMode === 'switcher') stepSessionSwitcher(step)
+        else focusSessionBy(step)
+        return true
+      }
+      if (sessionSwitcher) {
+        sessionSwitcherKeyPressed(keyPress)
+        return true
+      }
       const bound = Object.entries(settings.keyBindings).find(
         ([, shortcut]) => shortcut && matchesShortcut(keyPress, shortcut)
       )
@@ -2270,6 +2401,8 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       runAction(bound[0] as BoundAction, sessionId)
       return true
     },
+    // Not a command: it comes with every key let go, which mustn't end a run of cycle presses.
+    cmdReleased: commitSessionSwitcher,
     focusPane: command((paneId) => {
       const session = findSessionWithPane(paneId)
       if (!session) return

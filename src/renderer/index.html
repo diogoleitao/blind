@@ -126,6 +126,68 @@
         opacity: 0;
         transition: opacity 250ms linear;
       }
+      /* Centred over the Panes, above the Banner, in the Command Palette's colours, its highlighted row in the accent.
+         Each row: a slot for the Activity dot, the label, "current" on the Current Session's, and the row's number. */
+      #session-switcher {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        z-index: 2;
+        transform: translate(-50%, -50%);
+        width: min(440px, 80vw);
+        max-height: 70vh;
+        padding: 6px;
+        border: 1px solid var(--palette-border);
+        border-radius: 12px;
+        background: var(--palette-background);
+        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+        font: 13px system-ui, sans-serif;
+        color: var(--palette-text);
+        overflow: hidden;
+        pointer-events: none;
+      }
+      #session-switcher[hidden] {
+        display: none;
+      }
+      #session-switcher .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 10px;
+        border-radius: 7px;
+      }
+      #session-switcher .row.highlighted {
+        background: var(--accent);
+        color: var(--accent-text);
+      }
+      #session-switcher .dot-slot {
+        display: flex;
+        width: 6px;
+        flex: none;
+      }
+      #session-switcher .dot-slot .activity-dot {
+        margin-right: 0;
+      }
+      #session-switcher .label {
+        flex: 1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #session-switcher .current,
+      #session-switcher .number {
+        font-size: 11px;
+        color: var(--palette-muted-text);
+      }
+      #session-switcher .number {
+        min-width: 1ch;
+        font-variant-numeric: tabular-nums;
+      }
+      #session-switcher .row.highlighted .current,
+      #session-switcher .row.highlighted .number {
+        color: inherit;
+        opacity: 0.7;
+      }
       /* The Session's label on a row of its own, below the Tabs. */
       #tab-bar {
         display: flex;
@@ -656,7 +718,7 @@
     </style>
   </head>
   <body>
-    <div id="panes"><div id="banner" hidden></div></div>
+    <div id="panes"><div id="banner" hidden></div><div id="session-switcher" hidden></div></div>
     <div id="tab-bar" hidden>
       <div id="tabs"></div>
       <div id="session-label"><span class="pill"></span></div>
