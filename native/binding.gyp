@@ -25,7 +25,7 @@
         "MACOSX_DEPLOYMENT_TARGET": "12.0"
       },
       "link_settings": {
-        "libraries": ["-framework Carbon"]
+        "libraries": ["-framework AppKit", "-framework Carbon"]
       }
     }
   ]

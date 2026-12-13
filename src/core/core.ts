@@ -585,6 +585,9 @@ export interface Core {
   // Runs the action the key is bound to on the Session whose window it was pressed in, answering whether one was, so
   // the Pane's terminal gets the key only when none was. Cmd and the key left of 1 always work the Session Switcher.
   keyPressed(sessionId: SessionId, keyPress: KeyPress): boolean;
+  // Cmd and the key left of 1 were pressed, `backwards` with Shift, as keyPressed takes them, for a press caught before
+  // it reached a window's key events. It works the Session Switcher on the Current Session.
+  sessionCycleKeyPressed(options: { backwards: boolean }): void;
   // Cmd was let go, which makes the Session the Session Switcher highlights the Current Session.
   cmdReleased(): void;
   // Focuses a Pane within its Tab, e.g. because it was clicked.
@@ -2385,9 +2388,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     // Not a command itself, so that cycling Sessions by shortcut keeps its run of presses going.
     keyPressed (sessionId, keyPress) {
       if (isSessionCycleKey(keyPress)) {
-        const step = keyPress.shift ? -1 : 1
-        if (settings.session.cycleMode === 'switcher') stepSessionSwitcher(step)
-        else focusSessionBy(step)
+        core.sessionCycleKeyPressed({ backwards: keyPress.shift })
         return true
       }
       if (sessionSwitcher) {
@@ -2400,6 +2401,11 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       if (!bound) return false
       runAction(bound[0] as BoundAction, sessionId)
       return true
+    },
+    sessionCycleKeyPressed ({ backwards }) {
+      const step = backwards ? -1 : 1
+      if (settings.session.cycleMode === 'switcher') stepSessionSwitcher(step)
+      else focusSessionBy(step)
     },
     // Not a command: it comes with every key let go, which mustn't end a run of cycle presses.
     cmdReleased: commitSessionSwitcher,

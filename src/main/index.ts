@@ -31,7 +31,7 @@ import { createBlurWarningFile } from './blur-warning-file'
 import { type ConfigRead, createConfigFile } from './config-file'
 import { fadeWindow } from './fade'
 import { createFileStateStore } from './file-state-store'
-import { loadKeyboardType } from './keyboard-type'
+import { loadKeyboard } from './keyboard'
 import { createMenuBarIcon } from './menu-bar-icon'
 import { createBlindSpotShellHost } from './blind-spot-shell-host'
 import { createPalettePositionFile } from './palette-position-file'
@@ -138,11 +138,14 @@ app.whenReady().then(async () => {
       ? join(process.resourcesPath, 'native', 'window_effects.node')
       : join(app.getAppPath(), 'native', 'build', 'Release', 'window_effects.node')
   )
-  const keyboardType = loadKeyboardType(
+  const keyboard = loadKeyboard(
     app.isPackaged
       ? join(process.resourcesPath, 'native', 'keyboard.node')
       : join(app.getAppPath(), 'native', 'build', 'Release', 'keyboard.node')
   )
+  // Caught before any window's key events, so a macOS shortcut on the same key, which Chromium keeps from them, can't
+  // take it.
+  keyboard.watchSessionCycleKey((backwards) => core.sessionCycleKeyPressed({ backwards }))
   const blurWarningFile = createBlurWarningFile(dataDirectory)
   let blurWarnedThisLaunch = false
   const palettePositionFile = createPalettePositionFile(dataDirectory)
@@ -855,8 +858,8 @@ app.whenReady().then(async () => {
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyUp' && (input.key === 'Meta' || !input.meta)) core.cmdReleased()
       if (input.type !== 'keyDown') return
-      const keyboard = keyboardType()
-      const keyPress = { ...input, ...(keyboard === undefined ? {} : { keyboard }) }
+      const type = keyboard.type()
+      const keyPress = { ...input, ...(type === undefined ? {} : { keyboard: type }) }
       if (core.keyPressed(sessionId, keyPress) && !isSessionCycleKey(keyPress)) event.preventDefault()
     })
     loadPage(window)

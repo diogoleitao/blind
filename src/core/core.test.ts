@@ -459,6 +459,19 @@ describe('cycling the Current Session', () => {
       expect(currentLabel(core)).toBe('web')
     })
 
+    it("works the same from a press the native key monitor caught before the window's key events", () => {
+      const { core } = startWithFiveSessions()
+
+      core.sessionCycleKeyPressed({ backwards: false })
+      core.sessionCycleKeyPressed({ backwards: false })
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('Session 1 (~)')
+
+      core.sessionCycleKeyPressed({ backwards: true })
+      core.cmdReleased()
+      expect(currentLabel(core)).toBe('zed')
+    })
+
     it("doesn't open on an ISO keyboard with Cmd and the backtick key next to left Shift", () => {
       const { core, effects } = startWithFiveSessions()
 
