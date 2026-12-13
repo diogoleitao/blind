@@ -12,7 +12,7 @@ Choose Close Session in the [Command Palette](../features/command-palette.md). T
 
 ## 3. Or quit blind
 
-Choose Quit Blind in the Command Palette or the [Menu Bar Icon](../features/menu-bar-icon.md)'s menu. Every Shell keeps running, held by a background process, Blind Spot, until blind starts again. See [Shells that outlive the app](../features/shells-outlive-the-app.md).
+Press `Cmd+Q`, or choose Quit Blind in the Command Palette or the [Menu Bar Icon](../features/menu-bar-icon.md)'s menu. Every Shell keeps running, held by a background process, Blind Spot, until blind starts again. See [Shells that outlive the app](../features/shells-outlive-the-app.md).
 
 While no window shows its Pane, a program can still raise Activity, so you can still find out when it finishes; see [Following Activity](following-activity.md).
 

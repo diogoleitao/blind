@@ -9,6 +9,7 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  Menu,
   Notification,
   powerMonitor,
   screen,
@@ -27,6 +28,7 @@ import { build } from '../shared/build'
 import { channels, type PalettePrompt, type SessionView, type TerminalSize, type WindowSettings } from '../shared/ipc'
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
 import { createActivitySoundPlayer } from './activity-sound'
+import { applicationMenuTemplate } from './application-menu'
 import { createBlurWarningFile } from './blur-warning-file'
 import { type ConfigFile, type ConfigRead, createKeyboardShortcutsFile, createSettingsFile } from './config-file'
 import { fadeWindow } from './fade'
@@ -99,6 +101,8 @@ function launchBlindSpot () {
 app.whenReady().then(async () => {
   // Keeps the app out of the Dock and Cmd+Tab.
   app.setActivationPolicy('accessory')
+  // In place of Electron's default menu, whose Reload, zoom, Minimize and full screen keys would otherwise work.
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate({ developerTools: !app.isPackaged })))
 
   // The Shells run in Blind Spot, so they outlive the app. A windowless Pane's headless terminal reports to the core as
   // an attached Pane's window does.

@@ -115,6 +115,10 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
   const rejected = [
     "A shortcut given to an action that doesn't exist, that can't be read, or that another action in the file already has, is rejected, and that action keeps its default; a notification names it. A file that isn't JSON with comments leaves every shortcut as it was, and a notification says so. Either way, your settings are unaffected.",
   ]
+  // The application menu's keys, in src/main/application-menu.ts, which work unless an action in the file takes them.
+  const menuKeys = [
+    "`Cmd+Q` quits blind as Quit Blind does, and in text fields such as the Command Palette's, `Cmd+Z` undoes, `Cmd+Shift+Z` redoes, `Cmd+X` cuts and `Cmd+A` selects all. These aren't in the file, and an action you bind to one of these keys takes it over.",
+  ]
   // Cmd and the key left of 1 are the Session Switcher's, outside the file. The ISO key left of 1 has no positional
   // match in matchesShortcut, so other shortcuts on it are bound by the characters it types.
   const cycling = [
@@ -131,7 +135,7 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
   return generatedPage(
     "defaultKeyBindings in src/core/key-bindings.ts and the Command Palette's titles in src/core/core.ts",
     'Keyboard shortcuts',
-    [file, rebinding, [shortcutSyntax], rejected, cycling, table]
+    [file, rebinding, [shortcutSyntax], rejected, menuKeys, cycling, table]
   )
 }
 

@@ -22,6 +22,8 @@ Each action's shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Opt
 
 A shortcut given to an action that doesn't exist, that can't be read, or that another action in the file already has, is rejected, and that action keeps its default; a notification names it. A file that isn't JSON with comments leaves every shortcut as it was, and a notification says so. Either way, your settings are unaffected.
 
+`Cmd+Q` quits blind as Quit Blind does, and in text fields such as the Command Palette's, `Cmd+Z` undoes, `Cmd+Shift+Z` redoes, `Cmd+X` cuts and `Cmd+A` selects all. These aren't in the file, and an action you bind to one of these keys takes it over.
+
 Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an ISO one, cycle through your Open Sessions, Shift going backwards, and can't be rebound: [`session.cycleMode`](settings.md#sessioncyclemode) chooses whether they open the [Session Switcher](../features/sessions.md#cycling-through-sessions) or swap in the next Session at each press. When macOS's "Move focus to next window" shortcut uses the same key, Blind takes it while a Session's window is in front, and macOS keeps it in every other app. On an ISO keyboard, a shortcut on that key without Cmd matches only by the character it types, such as `Ctrl+§` on the U.S. layout. Other punctuation keys and digits match by their position, so `Cmd+Shift+[` matches however Shift changes the character.
 
 | Action | Command Palette | Default |
