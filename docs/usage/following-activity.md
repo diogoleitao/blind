@@ -20,7 +20,7 @@ See [Where Activity shows](../features/activity.md#where-activity-shows).
 
 ## 4. Open the Activity Sidebar
 
-`Cmd+B` slides the Activity Sidebar over the right of the window. It lists every Pane with Activity, across your Open Sessions and then your Closed Sessions, the latest first. Up, Down and Enter, or a click, take you to a Pane, reopening its Session if it was closed. See [Activity Sidebar](../features/activity.md#activity-sidebar).
+`Cmd+B` slides the Activity Sidebar over the right of the window. It lists every Pane with Activity, across your Open Sessions and then your Closed Sessions, the latest first. Up, Down and Enter take you to a Pane, reopening its Session if it was closed. See [Activity Sidebar](../features/activity.md#activity-sidebar).
 
 ## 5. Hear the Activity Sound
 

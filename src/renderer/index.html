@@ -572,7 +572,7 @@
       }
       /* The Activity Sidebar slides over the side of the window the activitySidebar.side setting names, the full height
          of it, above the Tab bar and the Panes. It is as wide as the Command Palette and takes its colours. While it is
-         open, the backdrop over the rest of the window takes clicks, which close it. */
+         open, the backdrop over the rest of the window swallows clicks, so they reach nothing beneath. */
       #activity-sidebar-backdrop {
         position: fixed;
         inset: 0;

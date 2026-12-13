@@ -1254,7 +1254,6 @@ function renderActivitySidebar () {
       element.classList.toggle('selected', paneId !== undefined && paneId === selectedActivityPane)
       element.textContent = label
       element.title = label
-      if (paneId !== undefined) element.addEventListener('mousedown', () => chooseActivitySidebarPane(paneId))
       return element
     })
   )
@@ -1321,12 +1320,10 @@ activitySidebar.addEventListener('keydown', (event) => {
   else return
   event.preventDefault()
 })
-// Clicks inside keep the keyboard with the sidebar. A click outside lands on the backdrop, which only closes it.
+// Clicks do nothing, on purpose: the keyboard is the only way to use it. Clicks inside keep the keyboard with the
+// sidebar. A click outside lands on the backdrop, which swallows it, so it reaches nothing beneath.
 activitySidebar.addEventListener('mousedown', (event) => event.preventDefault())
-activitySidebarBackdrop.addEventListener('mousedown', (event) => {
-  event.preventDefault()
-  closeActivitySidebar()
-})
+activitySidebarBackdrop.addEventListener('mousedown', (event) => event.preventDefault())
 // The keyboard going elsewhere closes it: to the Command Palette or the find bar, which keep it, or out of the window,
 // as the app hides, another Session's window takes its place, or another app is clicked, which leaves the focused
 // Pane's terminal to take it back when the window does.
