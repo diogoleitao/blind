@@ -1,6 +1,6 @@
 # Menu Bar Icon
 
-blind's icon in the macOS menu bar lists your Open and Closed Sessions, so any of them is one click away. Choosing a Closed Session reopens it; see [Sessions](sessions.md#closed-sessions).
+blind's icon in the macOS menu bar lists your Open Sessions at the top of its menu, so any of them is one click away. Your Closed Sessions are in the Closed Sessions submenu, right after New Session. The submenu is greyed out when there are none. Choosing a Closed Session reopens it; see [Sessions](sessions.md#closed-sessions).
 
 Its menu also offers New Session, [Open Settings (JSON)](../configuration/settings-file.md), [Open Keyboard Shortcuts (JSON)](../configuration/keyboard-shortcuts.md), Quit Blind and [Quit and End Shells](shells-outlive-the-app.md#quit-and-end-shells).
 

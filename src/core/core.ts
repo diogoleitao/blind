@@ -384,7 +384,8 @@ const menuBarIconLabels: Record<MenuBarIcon, string> = {
 // What fixes a settings file the settings list can't edit, or removes a setting it can't empty.
 const settingsFileFix = paletteActionLabels.openSettingsJson
 
-// The app actions the menu bar icon's menu offers after the Sessions, in order.
+// The app actions the menu bar icon's menu offers after the Open Sessions, in order. The Closed Sessions submenu
+// follows newSession.
 const menuBarActions = [
   'newSession',
   'openSettingsJson',

@@ -1,13 +1,36 @@
 import { join } from 'node:path'
 import { Menu, type MenuItemConstructorOptions, nativeImage, Tray } from 'electron'
 import type { MenuBarIcon } from '../core/config'
-import type { Core, MenuBarSession } from '../core/core'
+import type { Core, MenuBar, MenuBarSession } from '../core/core'
 
 // Each icon's image in the resources folder, found with its @2x next to it. macOS tints an image whose name ends in
 // `Template` to suit the menu bar, light or dark.
 const imageFileNames: Record<MenuBarIcon, string> = {
   monochrome: 'trayTemplate.png',
   colour: 'trayIcon.png',
+}
+
+// The menu bar icon's menu: the Open Sessions, then the actions, with the Closed Sessions in a submenu after New
+// Session, disabled when there are none. Choosing an item tells `core`.
+export function menuTemplate (
+  menuBar: MenuBar,
+  core: Pick<Core, 'menuBarSessionChosen' | 'menuBarActionChosen'>
+): MenuItemConstructorOptions[] {
+  const sessionItems = (sessions: MenuBarSession[]) =>
+    sessions.map(({ sessionId, label }) => ({ label, click: () => core.menuBarSessionChosen(sessionId) }))
+  const closedSessions: MenuItemConstructorOptions = {
+    label: 'Closed Sessions',
+    submenu: sessionItems(menuBar.closed),
+    enabled: menuBar.closed.length > 0,
+  }
+  return [
+    ...sessionItems(menuBar.open),
+    ...(menuBar.open.length > 0 ? [{ type: 'separator' as const }] : []),
+    ...menuBar.actions.flatMap(({ action, label }) => {
+      const item = { label, click: () => core.menuBarActionChosen(action) }
+      return action === 'newSession' ? [item, closedSessions] : [item]
+    }),
+  ]
 }
 
 // The menu bar icon, showing the icon in effect from `resourcesDirectory`. Its menu follows the state.
@@ -24,28 +47,12 @@ export function createMenuBarIcon (core: Core, resourcesDirectory: string) {
     tray.setTitle(image.isEmpty() ? 'Blind' : '')
   }
 
-  // Left out when there are no Sessions to list under the header.
-  function sessionSection (header: string, sessions: MenuBarSession[]): MenuItemConstructorOptions[] {
-    if (sessions.length === 0) return []
-    return [
-      { type: 'header', label: header },
-      ...sessions.map(({ sessionId, label }) => ({ label, click: () => core.menuBarSessionChosen(sessionId) })),
-      { type: 'separator' },
-    ]
-  }
-
   function update () {
     const menuBar = core.menuBar()
     const key = JSON.stringify(menuBar)
     if (key === builtFrom) return
     builtFrom = key
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        ...sessionSection('Open Sessions', menuBar.open),
-        ...sessionSection('Closed Sessions', menuBar.closed),
-        ...menuBar.actions.map(({ action, label }) => ({ label, click: () => core.menuBarActionChosen(action) })),
-      ])
-    )
+    tray.setContextMenu(Menu.buildFromTemplate(menuTemplate(menuBar, core)))
   }
 
   show(core.menuBarIcon())
