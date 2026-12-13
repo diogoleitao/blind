@@ -348,10 +348,11 @@ app.whenReady().then(async () => {
   })
 
   // The schema is written too, in case the folder went since launch, so the new file's `$schema` finds it. A file that
-  // couldn't be written, e.g. one made meanwhile by that name, is told over the window and not opened.
-  function createWorkflowFile ({ sessionId, fileName, text }: Extract<Effect, { type: 'createWorkflowFile' }>) {
-    if (!workflowFiles.write(fileName, text).written) {
-      windows.get(sessionId)?.webContents.send(channels.showBanner, `Couldn't create ${fileName}`)
+  // couldn't be written, e.g. one made meanwhile by that name, is told in a notification giving why, and not opened.
+  function createWorkflowFile ({ fileName, text }: Extract<Effect, { type: 'createWorkflowFile' }>) {
+    const created = workflowFiles.write(fileName, text)
+    if (!created.written) {
+      notify(`Couldn't create ${fileName}`, created.reason)
       return
     }
     workflowFiles.writeSchema()
@@ -396,10 +397,12 @@ app.whenReady().then(async () => {
     picked(readThemeSource(filePaths[0]))
   }
 
-  // The schema is written too, as for a new Workflow file, so a file naming `./workflow.schema.json` finds it.
-  function writeWorkflowFile ({ sessionId, fileName, text }: Extract<Effect, { type: 'writeWorkflowFile' }>) {
-    if (!workflowFiles.write(fileName, text).written) {
-      windows.get(sessionId)?.webContents.send(channels.showBanner, `Couldn't save ${fileName}`)
+  // The schema is written too, as for a new Workflow file, so a file naming `./workflow.schema.json` finds it. A file
+  // that couldn't be written is told in a notification giving why.
+  function writeWorkflowFile ({ fileName, text }: Extract<Effect, { type: 'writeWorkflowFile' }>) {
+    const saved = workflowFiles.write(fileName, text)
+    if (!saved.written) {
+      notify(`Couldn't save ${fileName}`, saved.reason)
       return
     }
     workflowFiles.writeSchema()

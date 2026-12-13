@@ -6253,7 +6253,7 @@ describe('Workflows', () => {
       core.newWorkflowNamed(sessionId, 'PR review')
 
       expect(effects).toEqual([
-        { type: 'createWorkflowFile', sessionId, fileName: 'pr_review.jsonc', text: newWorkflowText('PR review') },
+        { type: 'createWorkflowFile', fileName: 'pr_review.jsonc', text: newWorkflowText('PR review') },
       ])
     })
 
@@ -6375,7 +6375,7 @@ describe('Workflows', () => {
 
       core.workflowImportSaved()
 
-      expect(effects).toEqual([{ type: 'writeWorkflowFile', sessionId, fileName: 'pr_review.jsonc', text: prReview }])
+      expect(effects).toEqual([{ type: 'writeWorkflowFile', fileName: 'pr_review.jsonc', text: prReview }])
     })
 
     it('dismissing the Command Palette cancels the Import, so nothing is saved', () => {

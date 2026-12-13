@@ -10,6 +10,7 @@ The New Workflow action asks for the Workflow's name, then creates its Workflow 
 - The file holds the name as you typed it and a commented example: a Type Step and an Action Step using a placeholder. It's a valid Workflow as written, so it shows in Run Workflow straight away; edit the Steps into your own.
 - Enter with nothing typed, or only spaces, keeps asking, and Escape cancels.
 - A name with no letter or digit, such as `!!!`, a name another Workflow has, ignoring case, or a name whose file is already in the folder creates nothing, and a Banner says why. New Workflow never writes over a file.
+- A file that can't be written isn't opened, and a notification gives the error, such as `EACCES: permission denied, open '.../pr_review.jsonc'` for a workflows folder you can't write to.
 
 ## Importing one
 
@@ -23,6 +24,8 @@ The Import Workflow action saves a Workflow file someone else wrote into the wor
   - a file whose snake_case file name a file in the folder already has, ignoring case, naming that file
 
   Enter then picks another file. Import Workflow never writes over a file.
+
+- When the file can't be saved, a notification gives the error, such as `EACCES: permission denied, open '.../pr_review.jsonc'` for a workflows folder you can't write to.
 
 From the terminal: [`blind workflows import <file>`](../blind-command/workflows-import.md) imports a Workflow the same way, without showing it first.
 

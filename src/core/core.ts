@@ -188,8 +188,8 @@ export type Effect =
   // Asks the user, over the Session's window, for the name of a new Workflow, answered with `newWorkflowNamed`.
   | { type: 'askWorkflowName'; sessionId: SessionId }
   // Writes a new Workflow file to the workflows folder, never over one already there, then opens it for editing as
-  // `openSettings` opens the config file. Failing to write it is told over the Session's window.
-  | { type: 'createWorkflowFile'; sessionId: SessionId; fileName: string; text: string }
+  // `openSettings` opens the config file. Failing to write it is told with why.
+  | { type: 'createWorkflowFile'; fileName: string; text: string }
   // Tells the user, over the Session's window, why New Workflow created nothing for the name.
   | ({ type: 'workflowNotCreated'; sessionId: SessionId; name: string } & NewWorkflowRefusal)
   // Asks for the file to Import a Workflow from, over the Session's window.
@@ -197,8 +197,8 @@ export type Effect =
   // Has the Command Palette show the Workflow a picked file makes, to be saved, or why the Import was refused.
   | { type: 'showWorkflowImport'; sessionId: SessionId; workflowImport: ShownWorkflowImport }
   // Writes an imported Workflow file to the workflows folder, never over one already there. Failing to write it is told
-  // over the Session's window.
-  | { type: 'writeWorkflowFile'; sessionId: SessionId; fileName: string; text: string }
+  // with why.
+  | { type: 'writeWorkflowFile'; fileName: string; text: string }
 
 // A Step as an Import shows it: numbered from 1, its kind, and its text, or its action's label with any text after `›`,
 // placeholders as written.
@@ -636,8 +636,8 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   let workflows: Workflow[] = []
   // Every file the workflows folder holds, valid or not, as last read, which a new Workflow file is checked against.
   let workflowFiles: WorkflowFile[] = []
-  // The Workflow file the Command Palette shows an Import making, to be saved, with the Session it was picked over.
-  let workflowImportToSave: (ReadyWorkflowImport & { sessionId: SessionId }) | undefined
+  // The Workflow file the Command Palette shows an Import making, to be saved.
+  let workflowImportToSave: ReadyWorkflowImport | undefined
   // The Workflows running, each in its own Tab.
   let workflowRuns: WorkflowRun[] = []
   // The Workflow starting while the Command Palette asks for its values, in the Session the user started it in, with
@@ -2098,18 +2098,18 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     newWorkflowNamed: command((sessionId, name) => {
       const made = newWorkflowFileFor(name, workflowFiles)
       if (made.type === 'refused') return emit({ ...made, type: 'workflowNotCreated', sessionId, name })
-      emit({ type: 'createWorkflowFile', sessionId, fileName: made.fileName, text: made.text })
+      emit({ type: 'createWorkflowFile', fileName: made.fileName, text: made.text })
     }),
     workflowImportPicked: command((sessionId, source) => {
       const workflowImport = importWorkflow(source, workflowFiles)
-      workflowImportToSave = workflowImport.type === 'ready' ? { sessionId, ...workflowImport } : undefined
+      workflowImportToSave = workflowImport.type === 'ready' ? workflowImport : undefined
       emit({ type: 'showWorkflowImport', sessionId, workflowImport: shownWorkflowImport(workflowImport) })
     }),
     workflowImportSaved: command(() => {
       if (!workflowImportToSave) return
-      const { sessionId, fileName, text } = workflowImportToSave
+      const { fileName, text } = workflowImportToSave
       workflowImportToSave = undefined
-      emit({ type: 'writeWorkflowFile', sessionId, fileName, text })
+      emit({ type: 'writeWorkflowFile', fileName, text })
     }),
     themeImportPicked: command((sessionId, source) => {
       const themeImport = importTheme(source, themeImportTarget)
