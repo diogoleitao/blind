@@ -2,7 +2,7 @@
 
 In the app: the [Show Build](../features/show-build.md) action lists the Build blind is running, which, once Blind restarts, is the commit `blind install` built. Without the command, the README's [Install](../../README.md#install) section builds and installs blind with `npm run install-app`.
 
-`blind install` runs `npm run install-app`, then has a running Blind restart into the new copy. A Blind that isn't running is left that way.
+`blind install` runs `npm run install-app`, which also rebuilds the `blind` command from the same commit, then has a running Blind restart into the new copy. A Blind that isn't running is left that way.
 
 ## Uncommitted changes
 

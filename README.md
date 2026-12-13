@@ -33,7 +33,7 @@ What blind can't do yet is in [Limitations](docs/features/limitations.md).
 npm run install-app
 ```
 
-Builds `Blind.app` from the last commit and copies it to `/Applications`, replacing any previous copy. It refuses to run while the repo has uncommitted changes, untracked files included; `blind install` stashes them for the build. Quit a running Blind and open it again to use the new copy, or use `blind install`, which does both.
+Builds `Blind.app` and the `blind` command from the last commit and copies the app to `/Applications`, replacing any previous copy. It refuses to run while the repo has uncommitted changes, untracked files included; `blind install` stashes them for the build. Quit a running Blind and open it again to use the new copy, or use `blind install`, which does both.
 
 From the terminal: [`blind install`](docs/blind-command/install.md) builds and installs the last commit with uncommitted changes stashed, and restarts a running Blind into the new copy.
 
@@ -63,7 +63,7 @@ npm install
 npm run dev
 ```
 
-With [the `blind` command](docs/blind-command/README.md) linked, [`blind dev`](docs/blind-command/dev.md) does the same as `npm run dev` from any directory. Running from the repo, the Hotkey is F7. The app keeps its data in `~/Library/Application Support/Blind Dev/` and its config and Themes in `~/.config/blind-dev/`, apart from the installed app's, so the two never share Sessions or settings. `dev` and `build` first build the native addon in `native/`, which needs the Xcode Command Line Tools (`xcode-select --install`); the first build downloads Electron's headers.
+With [the `blind` command](docs/blind-command/README.md) linked, [`blind dev`](docs/blind-command/dev.md) does the same as `npm run dev` from any directory. Running from the repo, the Hotkey is F7. The app keeps its data in `~/Library/Application Support/Blind Dev/` and its config and Themes in `~/.config/blind-dev/`, apart from the installed app's, so the two never share Sessions or settings. `npm run build` builds the app and the `blind` command; `npm run build:app` and `npm run build:cli` build one each. `dev` and `build:app` first build the native addon in `native/`, which needs the Xcode Command Line Tools (`xcode-select --install`); the first build downloads Electron's headers.
 
 ## Stack
 

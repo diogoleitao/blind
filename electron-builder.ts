@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Configuration } from 'electron-builder'
 
-// The Build the app was just built as, which `npm run build` writes: the version, then the commit.
+// The Build the app was just built as, which `npm run build:app` writes: the version, then the commit.
 const versionFile = 'out/main/version'
 const [, commit] = readFileSync(versionFile, 'utf8').split('\n')
 

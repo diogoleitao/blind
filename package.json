@@ -15,7 +15,8 @@
   "scripts": {
     "build:native": "node-gyp rebuild --directory=native --target=$(node -p \"require('electron/package.json').version\") --dist-url=https://electronjs.org/headers",
     "dev": "npm run build:native && electron-vite dev",
-    "build": "npm run build:native && electron-vite build",
+    "build": "npm run build:app && npm run build:cli",
+    "build:app": "npm run build:native && electron-vite build",
     "install-app": "test -z \"$(git status --porcelain)\" || { echo 'install-app builds the last commit only, and there are uncommitted changes. Run blind install instead, which stashes them for the build.' >&2; exit 1; }; npm run build && iconutil -c icns build/icon.iconset -o build/icon.icns && electron-builder --mac && rm -rf /Applications/Blind.app && ditto dist/mac*/Blind.app /Applications/Blind.app",
     "build:cli": "vite build --config vite.cli.config.ts && chmod +x out/cli/main.js",
     "docs": "vite build --config vite.docs.config.ts && node out/docs/main.js",
