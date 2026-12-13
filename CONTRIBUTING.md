@@ -10,7 +10,7 @@ Code follows [neostandard](https://github.com/neostandard/neostandard), standard
 
 ## User docs
 
-The user docs live under `docs/`, indexed by `docs/README.md`. A change to user-visible behaviour updates its page under `docs/` (Usage, Features, Configuration or The `blind` command) in the same commit. Adding or removing a feature also updates its one-line entry in the README and its line in `docs/README.md`. The Settings and Key bindings pages under `docs/configuration/` are generated from the code: run `npm run docs` and commit the result rather than editing them by hand. `npm test` fails when they are out of date.
+The user docs live under `docs/`, indexed by `docs/README.md`. A change to user-visible behaviour updates its page under `docs/` (Usage, Features, Configuration or The `blind` command) in the same commit. Adding or removing a feature also updates its one-line entry in the README and its line in `docs/README.md`. The Settings and Keyboard shortcuts pages under `docs/configuration/` are generated from the code: run `npm run docs` and commit the result rather than editing them by hand. `npm test` fails when they are out of date.
 
 ## Git hooks
 

@@ -20,16 +20,18 @@ The Command Palette can mark Sessions, Tabs, Panes and Workflows with Ⓢ, Ⓣ, 
 
 ## Open Settings
 
-Open Settings, `Cmd+,`, lists every setting but `keyBindings` in the Command Palette, in the order the [Settings](../configuration/settings.md) page lists them, each with its value. The selected setting shows its description under it. Typing searches the settings by name. A setting the [config file](../configuration/config-file.md) gives a value it can't take shows the default it takes instead, marked `(invalid in config.jsonc)`.
+Open Settings, `Cmd+,`, lists every setting in the Command Palette, in the order the [Settings](../configuration/settings.md) page lists them, each with its value. The selected setting shows its description under it. Typing searches the settings by name. A setting the [settings file](../configuration/settings-file.md) gives a value it can't take shows the default it takes instead, marked `(invalid in settings.jsonc)`.
 
-Choosing a setting lists its values, with the one in effect marked with `✓`. Choosing a value sets it in the config file straight away, keeping the file's comments and other settings, and blind applies it as it applies a save by hand. The settings then come back with that setting selected. Escape goes back from a setting's values to the settings, and from the settings closes the Command Palette.
+Choosing a setting lists its values, with the one in effect marked with `✓`. Choosing a value sets it in the settings file straight away, keeping the file's comments and other settings, and blind applies it as it applies a save by hand. The settings then come back with that setting selected. Escape goes back from a setting's values to the settings, and from the settings closes the Command Palette.
 
 - `theme`, `menuBarIcon` and `activity.sound` list their values as Change Theme, Change Menu Bar Icon and Change Activity Sound do, previewing each one as you move through the list. Escape puts back the one from before.
 - `pane.scrollbackLines`, `background.transparency`, `background.blurRadius` and `shell.program` take a value you type, which Enter sets. Until you type, the list shows the value in effect and what the setting takes. A number out of range or not whole, or an empty `shell.program`, sets nothing. `pane.scrollbackLines` also lists `unlimited`.
 
-A config file that isn't JSON with comments can't be changed this way until you fix it with Open Settings (JSON). If blind can't save the file, a notification says why, and the setting keeps its value.
+A settings file that isn't JSON with comments can't be changed this way until you fix it with Open Settings (JSON). If blind can't save the file, a notification says why, and the setting keeps its value.
 
-Open Settings (JSON) opens the config file itself; see [Config file](../configuration/config-file.md). Open Settings used to open the config file: a shortcut you bound to `openSettings` now lists the settings, and `openSettingsJson` opens the file.
+Open Settings (JSON) opens the settings file itself; see [Settings file](../configuration/settings-file.md). Open Settings used to open the file: a shortcut you bound to `openSettings` now lists the settings, and `openSettingsJson` opens the file.
+
+Open Keyboard Shortcuts (JSON) opens the keyboard shortcuts file, where every action's shortcut is set; see [Keyboard shortcuts](../configuration/keyboard-shortcuts.md). Shortcuts aren't listed by Open Settings.
 
 ## Moving it
 

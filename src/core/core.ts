@@ -12,15 +12,18 @@ import {
 import {
   type ActivitySound,
   activitySounds,
+  defaultKeyBindingShortcuts,
   defaultSettings,
+  type KeyBindings,
   type MenuBarIcon,
   menuBarIcons,
   type PaneSearchScope,
-  type ParsedConfig,
-  parseConfig,
+  type ParsedSettings,
+  parseKeyboardShortcuts,
+  parseSettings,
   type Settings,
   type StartDirectory,
-  starterConfig,
+  starterSettings,
   type TabSearchScope,
 } from './config'
 import {
@@ -32,7 +35,7 @@ import {
   settingIn,
   shownValueOf,
   typedValue,
-  unreadableConfig,
+  unreadableSettings,
   wordsOf,
 } from './editable-settings'
 import { fuzzyScore } from './fuzzy'
@@ -165,24 +168,32 @@ export type Effect =
   | { type: 'confirmClosePane'; paneId: PaneId; program: string }
   // Asks the user for the title of a Tab in the Session, offering `suggestion`, answered with `renameTab`.
   | { type: 'askTabTitle'; sessionId: SessionId; tabId: TabId; suggestion: string }
-  // Opens the config file for editing.
-  | { type: 'openConfigFile' }
+  // Opens the settings file for editing.
+  | { type: 'openSettingsFile' }
+  // Opens the keyboard shortcuts file for editing, as `openSettingsFile` opens the settings file.
+  | { type: 'openKeyboardShortcutsFile' }
   // Has the Command Palette list the settings over the Session's window, like `pickTheme`.
   | { type: 'pickSetting'; sessionId: SessionId }
   // Everything is saved; the app can exit.
   | { type: 'quit' }
-  // Tells the user the config file's settings that were rejected and fell back to their defaults.
+  // Tells the user the settings file's settings that were rejected and fell back to their defaults.
   | { type: 'settingsRejected'; settings: string[] }
-  // Tells the user the config file couldn't be read as a JSON object, comments allowed, so the settings stay as they were.
-  | { type: 'configUnreadable' }
+  // Tells the user the settings file couldn't be read as a JSON object, comments allowed, so the settings stay as they
+  // were.
+  | { type: 'settingsUnreadable' }
+  // Tells the user the keyboard shortcuts file's actions whose shortcuts were rejected and fell back to their defaults.
+  | { type: 'keyboardShortcutsRejected'; actions: string[] }
+  // Tells the user the keyboard shortcuts file couldn't be read as a JSON object, comments allowed, so the shortcuts stay
+  // as they were.
+  | { type: 'keyboardShortcutsUnreadable' }
   // The Theme in effect changed; every window follows it.
   | { type: 'applyTheme'; theme: Theme }
   // The menu bar icon in effect changed.
   | { type: 'applyMenuBarIcon'; icon: MenuBarIcon }
   // Plays the sound, for a Pane gaining Activity or for the Command Palette's selection moving to it.
   | { type: 'playActivitySound'; sound: ActivitySound }
-  // Replaces the config file's text, e.g. to set the theme setting to the Theme chosen in the Command Palette.
-  | { type: 'writeConfig'; text: string }
+  // Replaces the settings file's text, e.g. to set the theme setting to the Theme chosen in the Command Palette.
+  | { type: 'writeSettings'; text: string }
   // Has the Command Palette list the Themes over the Session's window.
   | { type: 'pickTheme'; sessionId: SessionId }
   // Has the Command Palette list the menu bar icons, like `pickTheme`.
@@ -227,7 +238,7 @@ export type Effect =
   // Asks the user, over the Session's window, for the name of a new Workflow, answered with `newWorkflowNamed`.
   | { type: 'askWorkflowName'; sessionId: SessionId }
   // Writes a new Workflow file to the workflows folder, never over one already there, then opens it for editing as
-  // `openConfigFile` opens the config file. Failing to write it is told with why.
+  // `openSettingsFile` opens the settings file. Failing to write it is told with why.
   | { type: 'createWorkflowFile'; fileName: string; text: string }
   // Tells the user, over the Session's window, why New Workflow created nothing for the name.
   | ({ type: 'workflowNotCreated'; sessionId: SessionId; name: string } & NewWorkflowRefusal)
@@ -291,6 +302,7 @@ export const paletteActionLabels = {
   resetCommandPalettePosition: 'Reset Command Palette Position',
   openSettings: 'Open Settings',
   openSettingsJson: 'Open Settings (JSON)',
+  openKeyboardShortcutsJson: 'Open Keyboard Shortcuts (JSON)',
   showBuild: 'Show Build',
   quit: 'Quit Blind',
   quitAndEndShells: 'Quit and End Shells',
@@ -356,12 +368,12 @@ export type PaletteResult =
   // A Workflow, labelled with its name, which choosing starts.
   | { type: 'workflow'; name: string; label: string; marker?: KindMarker }
   // A setting, labelled with its name, e.g. `pane.scrollBar`, with its value as shown and its description. `invalid`
-  // marks one the config file gets wrong, whose value is its default.
+  // marks one the settings file gets wrong, whose value is its default.
   | { type: 'setting'; name: string; label: string; value: string; description: string; invalid: boolean }
   // Why nothing can be chosen, e.g. why the settings can't be changed, which the Command Palette lists but never
   // chooses. `inEffect` marks one showing the value in effect.
   | { type: 'settingNotice'; label: string; inEffect?: boolean }
-  // A value for the setting, which choosing sets in the config file, labelled as the settings list shows it.
+  // A value for the setting, which choosing sets in the settings file, labelled as the settings list shows it.
   | { type: 'settingValue'; setting: string; value: unknown; label: string; inEffect: boolean }
 
 const menuBarIconLabels: Record<MenuBarIcon, string> = {
@@ -369,11 +381,17 @@ const menuBarIconLabels: Record<MenuBarIcon, string> = {
   colour: 'Colour',
 }
 
-// What fixes a config file the settings list can't edit, or removes a setting it can't empty.
-const configFileFix = paletteActionLabels.openSettingsJson
+// What fixes a settings file the settings list can't edit, or removes a setting it can't empty.
+const settingsFileFix = paletteActionLabels.openSettingsJson
 
 // The app actions the menu bar icon's menu offers after the Sessions, in order.
-const menuBarActions = ['newSession', 'openSettingsJson', 'quit', 'quitAndEndShells'] as const satisfies PaletteAction[]
+const menuBarActions = [
+  'newSession',
+  'openSettingsJson',
+  'openKeyboardShortcutsJson',
+  'quit',
+  'quitAndEndShells',
+] as const satisfies PaletteAction[]
 
 export type MenuBarAction = (typeof menuBarActions)[number]
 
@@ -468,14 +486,19 @@ export interface Core {
   // Deletes the Sessions quitting deletes and saves. The Shells run on unless `endShells` says, which defaults to what
   // the shell.onQuit setting says, e.g. when the app is told to stop.
   quitConfirmed(options?: { endShells?: boolean }): void;
-  // The config file's text, or undefined without a file. Settings start at their defaults, as without a file. Text that
-  // isn't a JSON object, e.g. a save caught halfway through an edit, leaves the settings as they were.
-  configChanged(config: string | undefined): void;
-  // The config file exists but couldn't be opened; the settings stay as they were.
-  configUnreadable(): void;
-  // The config file's text the core last wrote couldn't be saved; the settings go back to the file's text as it is, or
-  // undefined without a file, without telling of the settings it rejects again.
-  configNotSaved(config: string | undefined): void;
+  // The settings file's text, or undefined without a file. Settings start at their defaults, as without a file. Text
+  // that isn't a JSON object, e.g. a save caught halfway through an edit, leaves the settings as they were.
+  settingsChanged(text: string | undefined): void;
+  // The settings file exists but couldn't be opened; the settings stay as they were.
+  settingsUnreadable(): void;
+  // The settings file's text the core last wrote couldn't be saved; the settings go back to the file's text as it is,
+  // or undefined without a file, without telling of the settings it rejects again.
+  settingsNotSaved(text: string | undefined): void;
+  // The keyboard shortcuts file's text, or undefined without a file, read as `settingsChanged` reads the settings
+  // file's; the settings are left alone.
+  keyboardShortcutsChanged(text: string | undefined): void;
+  // The keyboard shortcuts file exists but couldn't be opened; the shortcuts stay as they were.
+  keyboardShortcutsUnreadable(): void;
   settings(): Settings;
   // The Theme in effect.
   theme(): Theme;
@@ -512,7 +535,7 @@ export interface Core {
   workflowImportPicked(sessionId: SessionId, source: WorkflowSource): void;
   // Saves the Workflow file the Command Palette shows. It joins the Workflows once the workflows folder is read again.
   workflowImportSaved(): void;
-  // The settings the Command Palette offers for a query, by name, in the schema's order: every one but keyBindings.
+  // The settings the Command Palette offers for a query, by name, in the schema's order.
   settingResults(query: string): PaletteResult[];
   // The values the Command Palette offers the setting for a query: those it's picked from, in the schema's order, the
   // one in effect marked.
@@ -673,14 +696,16 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   // Set while the app, launching, takes what its Panes reported while it was gone.
   let takingMissedReports = false
   let settings: Settings = defaultSettings
-  // The config file's text the settings were last read from, read again when the Themes change.
-  let configText: string | undefined
-  // Whether the config file read as it is now, so that it's written only over text the settings came from.
-  let configReadable = true
+  // The settings file's text the settings were last read from, read again when the Themes change.
+  let settingsText: string | undefined
+  // Whether the settings file read as it is now, so that it's written only over text the settings came from.
+  let settingsReadable = true
   // Whether the theme setting names no Theme loaded, so the user hears of it once.
   let themeSettingRejected = false
-  // The settings, or groups, the config file got wrong when last read, which take their defaults.
+  // The settings, or groups, the settings file got wrong when last read, which take their defaults.
   let rejectedSettings: string[] = []
+  // Each action's shortcut, from the keyboard shortcuts file as last read.
+  let keyBindings: KeyBindings = defaultKeyBindingShortcuts
   let themes: Theme[] = builtInThemes
   // What an Import checks a new Theme file against: the Themes, and the themes folder's files as last read.
   let themeImportTarget: ThemeImportTarget = {
@@ -749,16 +774,16 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return findTheme(settings.theme) ?? defaultTheme
   }
 
-  // Sets the setting, or the setting in a group, in the config file too, unless the file can't be read as it is now. The
+  // Sets the setting, or the setting in a group, in the settings file too, unless the file can't be read as it is now. The
   // settings are taken from the text written, so a value the file got wrong before is no longer marked.
   function writeSetting<Group extends keyof Settings> (
     name: keyof Settings | readonly [group: Group, name: keyof Settings[Group] & string],
     value: unknown
   ) {
-    if (!configReadable) return emit({ type: 'configUnreadable' })
-    configText = setJsoncProperty(configText ?? starterConfig, name, value)
-    takeSettings(parseConfig(configText, themeNames())!)
-    emit({ type: 'writeConfig', text: configText })
+    if (!settingsReadable) return emit({ type: 'settingsUnreadable' })
+    settingsText = setJsoncProperty(settingsText ?? starterSettings, name, value)
+    takeSettings(parseSettings(settingsText, themeNames())!)
+    emit({ type: 'writeSettings', text: settingsText })
   }
 
   // Ends any preview, keeping the Theme chosen and setting the theme setting to it. A Theme whose file went since it
@@ -802,7 +827,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     const words = wordsOf(setting)
       .filter((word) => word.startsWith(query.trim()))
       .map((word): PaletteResult => ({ type: 'settingValue', setting, value: word, label: word, inEffect: word === shown }))
-    const typed = typedValue(setting, query, configFileFix)
+    const typed = typedValue(setting, query, settingsFileFix)
     if (query === '') {
       const takes = 'refusal' in typed ? [{ type: 'settingNotice', label: typed.refusal } as const] : []
       return [{ type: 'settingNotice', label: shown, inEffect: true }, ...takes, ...words]
@@ -813,19 +838,19 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   }
 
   // Noting the settings the file got wrong, and whether the theme setting names no Theme loaded.
-  function takeSettings (parsed: ParsedConfig) {
+  function takeSettings (parsed: ParsedSettings) {
     settings = parsed.settings
     rejectedSettings = parsed.rejected
     themeSettingRejected = parsed.rejected.includes('theme')
   }
 
-  // Takes the settings from the config file's text, or undefined without a file, answering what it read; undefined for
-  // text that isn't a JSON object, which leaves the settings as they were.
-  function takeConfig (config: string | undefined) {
-    const parsed = parseConfig(config, themeNames())
-    configReadable = parsed !== undefined
+  // Takes the settings from the settings file's text, or undefined without a file, answering what it read; undefined
+  // for text that isn't a JSON object, which leaves the settings as they were.
+  function takeSettingsText (text: string | undefined) {
+    const parsed = parseSettings(text, themeNames())
+    settingsReadable = parsed !== undefined
     if (!parsed) return undefined
-    configText = config
+    settingsText = text
     takeSettings(parsed)
     return parsed
   }
@@ -2135,7 +2160,10 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
 
   // The app actions on the Current Session, by the core's own commands.
   const sessionActions: Record<
-    Exclude<PaletteAction, 'newSession' | 'resetCommandPalettePosition' | 'openSettingsJson' | 'quit' | 'quitAndEndShells'>,
+    Exclude<
+      PaletteAction,
+      'newSession' | 'resetCommandPalettePosition' | 'openSettingsJson' | 'openKeyboardShortcutsJson' | 'quit' | 'quitAndEndShells'
+    >,
     (sessionId: SessionId) => void
   > = {
     renameSession: (sessionId) =>
@@ -2192,7 +2220,8 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   function runAction (action: BoundAction | PaletteAction, sessionId: SessionId | undefined) {
     if (action === 'newSession') return core.newSession()
     if (action === 'resetCommandPalettePosition') return emit({ type: 'resetPalettePosition' })
-    if (action === 'openSettingsJson') return emit({ type: 'openConfigFile' })
+    if (action === 'openSettingsJson') return emit({ type: 'openSettingsFile' })
+    if (action === 'openKeyboardShortcutsJson') return emit({ type: 'openKeyboardShortcutsFile' })
     if (action === 'quit') return core.quitRequested()
     if (action === 'quitAndEndShells') return core.quitAndEndShellsRequested()
     if (sessionId === undefined) return
@@ -2245,32 +2274,39 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       stateStore.flush()
       emit({ type: 'quit' })
     }),
-    configChanged: command((config) => {
-      const parsed = takeConfig(config)
-      if (!parsed) return emit({ type: 'configUnreadable' })
+    settingsChanged: command((text) => {
+      const parsed = takeSettingsText(text)
+      if (!parsed) return emit({ type: 'settingsUnreadable' })
       if (parsed.rejected.length > 0) emit({ type: 'settingsRejected', settings: parsed.rejected })
       applyChoicesInEffect()
     }),
-    configUnreadable: command(() => {
-      configReadable = false
-      emit({ type: 'configUnreadable' })
+    settingsUnreadable: command(() => {
+      settingsReadable = false
+      emit({ type: 'settingsUnreadable' })
     }),
-    configNotSaved: command((config) => {
-      if (takeConfig(config)) applyChoicesInEffect()
+    settingsNotSaved: command((text) => {
+      if (takeSettingsText(text)) applyChoicesInEffect()
     }),
+    keyboardShortcutsChanged: command((text) => {
+      const parsed = parseKeyboardShortcuts(text)
+      if (!parsed) return emit({ type: 'keyboardShortcutsUnreadable' })
+      keyBindings = parsed.keyBindings
+      if (parsed.rejected.length > 0) emit({ type: 'keyboardShortcutsRejected', actions: parsed.rejected })
+    }),
+    keyboardShortcutsUnreadable: command(() => emit({ type: 'keyboardShortcutsUnreadable' })),
     settings: () => settings,
     theme: () => appliedTheme,
     menuBarIcon: () => appliedMenuBarIcon,
     // The theme setting is read again against the Themes now loaded, so a Theme file that appears after the setting
-    // named it takes effect, and one that goes takes the Default Theme's place. While the config file can't be read,
+    // named it takes effect, and one that goes takes the Default Theme's place. While the settings file can't be read,
     // the settings stay as they are, a Theme chosen meanwhile included.
     themeFilesChanged: command((files) => {
       const loaded = loadThemes(files)
       themes = loaded.themes
       themeImportTarget = themeImportTargetFor(files, loaded)
       if (loaded.rejected.length > 0) emit({ type: 'themesRejected', rejected: loaded.rejected })
-      if (configReadable) {
-        const parsed = parseConfig(configText, themeNames())!
+      if (settingsReadable) {
+        const parsed = parseSettings(settingsText, themeNames())!
         if (parsed.rejected.includes('theme') && !themeSettingRejected) {
           emit({ type: 'settingsRejected', settings: ['theme'] })
         }
@@ -2395,7 +2431,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
         sessionSwitcherKeyPressed(keyPress)
         return true
       }
-      const bound = Object.entries(settings.keyBindings).find(
+      const bound = Object.entries(keyBindings).find(
         ([, shortcut]) => shortcut && matchesShortcut(keyPress, shortcut)
       )
       if (!bound) return false
@@ -2472,7 +2508,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       applyMenuBarIconInEffect()
     }),
     settingResults (query) {
-      if (!configReadable) return [{ type: 'settingNotice', label: unreadableConfig(configFileFix) }]
+      if (!settingsReadable) return [{ type: 'settingNotice', label: unreadableSettings(settingsFileFix) }]
       const results = editableSettings.map(
         (name): PaletteResult => ({
           type: 'setting',

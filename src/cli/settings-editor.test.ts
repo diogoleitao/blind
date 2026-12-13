@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { configSchema, starterConfig } from '../core/config'
+import { settingsSchema, starterSettings } from '../core/config'
 import { createFakeDependencies, createFakeTerminal } from './fakes'
 import { runCli } from './run'
 import { editableSettings } from '../core/editable-settings'
@@ -20,7 +20,7 @@ const quit: Key = { char: 'q' }
 interface Options {
   text?: string;
   themeNames?: string[];
-  // Whether the config file can be read, created when it's missing, or written.
+  // Whether the settings file can be read, created when it's missing, or written.
   readable?: boolean;
   creatable?: boolean;
   writable?: boolean;
@@ -31,10 +31,10 @@ interface Options {
   changedBeforeLastKey?: string;
 }
 
-// Runs `blind settings` on a config file holding `text`, pressing `keys`. Answers the exit code, the file's text
+// Runs `blind settings` on a settings file holding `text`, pressing `keys`. Answers the exit code, the file's text
 // afterwards, what was last drawn, what went to stderr, and whether the terminal was given back.
 async function editSettings (keys: Key[], options: Options = {}) {
-  const { text = starterConfig, themeNames = ['Default', 'Dracula'], readable = true, creatable = true } = options
+  const { text = starterSettings, themeNames = ['Default', 'Dracula'], readable = true, creatable = true } = options
   const { writable = true, interactive = true, changedTo, changedBeforeLastKey } = options
   let file = text
   let reads = 0
@@ -58,8 +58,8 @@ async function editSettings (keys: Key[], options: Options = {}) {
   })
   const code = await runCli(['settings'], {
     ...deps,
-    configFile: {
-      ...deps.configFile,
+    settingsFile: {
+      ...deps.settingsFile,
       createIfMissing: () => creatable,
       read: () => {
         if (!readable) return { readable: false }
@@ -79,10 +79,9 @@ async function editSettings (keys: Key[], options: Options = {}) {
 }
 
 describe('blind settings', () => {
-  it('lists every setting but keyBindings with its current value, and exits 0 on q', async () => {
+  it('lists every setting with its current value, and exits 0 on q', async () => {
     const { code, screen, closed } = await editSettings([quit], { text: '{ "session": { "cycleOrder": "recent" } }' })
     for (const name of editableSettings) expect(screen).toContain(name.split('.').at(-1))
-    expect(screen).not.toContain('keyBindings')
     expect(screen).toMatch(/cycleOrder +recent/)
     expect(screen).toMatch(/cycleMode +switcher/)
     expect(code).toBe(0)
@@ -105,7 +104,7 @@ describe('blind settings', () => {
 
   it("shows the selected setting's description", async () => {
     const { screen } = await editSettings(downTo('session.cycleOrder'))
-    expect(screen).toContain(configSchema.properties.session.properties.cycleOrder.description)
+    expect(screen).toContain(settingsSchema.properties.session.properties.cycleOrder.description)
   })
 
   it.each([
@@ -121,23 +120,23 @@ describe('blind settings', () => {
       'enter',
     ])
     expect(code).toBe(0)
-    expect(file).toBe(starterConfig)
+    expect(file).toBe(starterSettings)
     expect(closed).toBe(true)
   })
 
   it('shows the default for a value the file gets wrong, marked, and replaces it when a value is picked', async () => {
     const text = '{ "session": { "cycleOrder": "sideways" } }'
     const { screen } = await editSettings([], { text })
-    expect(screen).toMatch(/cycleOrder +alphabetical +\(invalid in config\.jsonc\)/)
+    expect(screen).toMatch(/cycleOrder +alphabetical +\(invalid in settings\.jsonc\)/)
     const { file, screen: after } = await editSettings([...downTo('session.cycleOrder'), 'right', quit], { text })
     expect(file).toBe('{ "session": { "cycleOrder": "recent" } }')
-    expect(after).not.toContain('invalid in config.jsonc')
+    expect(after).not.toContain('invalid in settings.jsonc')
   })
 
   it('marks every setting of a group the file gets wrong as a whole', async () => {
     const { screen } = await editSettings([], { text: '{ "pane": "x" }' })
-    expect(screen).toMatch(/padding +padded +\(invalid in config\.jsonc\)/)
-    expect(screen).toMatch(/scrollBar +none +\(invalid in config\.jsonc\)/)
+    expect(screen).toMatch(/padding +padded +\(invalid in settings\.jsonc\)/)
+    expect(screen).toMatch(/scrollBar +none +\(invalid in settings\.jsonc\)/)
     expect(screen).not.toMatch(/cycleOrder +alphabetical +\(invalid/)
   })
 
@@ -168,7 +167,7 @@ describe('blind settings', () => {
 
     it('are discarded on Ctrl+C, listed as such', async () => {
       const { code, file, stdout } = await editSettings([...downTo('commandPalette.kindMarkers'), 'right', 'interrupt'])
-      expect(file).toBe(starterConfig)
+      expect(file).toBe(starterSettings)
       expect(stdout).toBe('Discarded:\ncommandPalette.kindMarkers: false → true\n')
       expect(code).toBe(0)
     })
@@ -191,7 +190,7 @@ describe('blind settings', () => {
     ] as [string, Key][])('writes nothing while the editor is open, and the changes on %s', async (_, key) => {
       const keys: Key[] = [...downTo('session.cycleOrder'), 'right']
       const open = await editSettings(keys)
-      expect(open.file).toBe(starterConfig)
+      expect(open.file).toBe(starterSettings)
       expect(open.writes).toBe(0)
       const { code, file } = await editSettings([...keys, key])
       expect(file).toContain('"cycleOrder": "recent"')
@@ -235,7 +234,7 @@ describe('blind settings', () => {
 
   it('marks an invalid shell, shown as the login shell', async () => {
     const { screen } = await editSettings([], { text: '{ "shell": { "program": "" } }' })
-    expect(screen).toMatch(/program +login shell +\(invalid in config\.jsonc\)/)
+    expect(screen).toMatch(/program +login shell +\(invalid in settings\.jsonc\)/)
   })
 
   it('writes onto the file as it is on disk, keeping what changed there since the editor opened', async () => {
@@ -250,7 +249,7 @@ describe('blind settings', () => {
     const { code, file, stdout, stderr } = await editSettings(keys, { changedBeforeLastKey: '{ "theme": ' })
     expect(file).toBe('{ "theme": ')
     expect(stderr).toBe(
-      "config.jsonc couldn't be read as JSON with comments; fix it with blind settings open\n" +
+      "settings.jsonc couldn't be read as JSON with comments; fix it with blind settings open\n" +
       'Unsaved:\nsession.cycleOrder: alphabetical → recent\n'
     )
     expect(stdout).toBe('')
@@ -260,7 +259,7 @@ describe('blind settings', () => {
   it('says so on quitting when the changes can\'t be saved, listing them', async () => {
     const keys: Key[] = [...downTo('session.cycleOrder'), 'right', quit]
     const { code, stdout, stderr } = await editSettings(keys, { writable: false })
-    expect(stderr).toBe("Couldn't save config.jsonc\nUnsaved:\nsession.cycleOrder: alphabetical → recent\n")
+    expect(stderr).toBe("Couldn't save settings.jsonc\nUnsaved:\nsession.cycleOrder: alphabetical → recent\n")
     expect(stdout).toBe('')
     expect(code).toBe(1)
   })
@@ -268,13 +267,13 @@ describe('blind settings', () => {
   it('refuses to start on a file that isn\'t JSON with comments, leaving it alone', async () => {
     const text = '{ "session": { "cycleOrder": '
     const { code, file, screen, stderr } = await editSettings([...downTo('session.cycleOrder'), 'right'], { text })
-    expect(stderr).toBe("config.jsonc couldn't be read as JSON with comments; fix it with blind settings open\n")
+    expect(stderr).toBe("settings.jsonc couldn't be read as JSON with comments; fix it with blind settings open\n")
     expect(code).toBe(1)
     expect(file).toBe(text)
     expect(screen).toBe('')
   })
 
-  it('exits 1 without drawing when the config file can\'t be created or read', async () => {
+  it('exits 1 without drawing when the settings file can\'t be created or read', async () => {
     for (const options of [{ creatable: false }, { readable: false }]) {
       const { code, screen } = await editSettings([quit], options)
       expect(code).toBe(1)
@@ -304,7 +303,7 @@ describe('blind settings', () => {
 
     it('adds a setting the file leaves out, with its group when the file leaves that out too', async () => {
       const { file } = await editSettings([...downTo('pane.scrollBar'), 'right', quit])
-      expect(file).toBe(starterConfig.replace('.json"\n', '.json",\n  "pane": {\n    "scrollBar": "visible"\n  }\n'))
+      expect(file).toBe(starterSettings.replace('.json"\n', '.json",\n  "pane": {\n    "scrollBar": "visible"\n  }\n'))
     })
 
     it("adds a setting to its group's other settings, keeping their comments", async () => {
@@ -354,7 +353,7 @@ describe('blind settings', () => {
 
     it('refuses a number out of range, writing nothing and saying what it takes', async () => {
       const { file, screen } = await editSettings([...downTo('background.blurRadius'), 'enter', ...typed('0'), 'enter', quit])
-      expect(file).toBe(starterConfig)
+      expect(file).toBe(starterSettings)
       expect(screen).toContain('background.blurRadius takes a whole number from 1 to 64')
     })
 
@@ -374,7 +373,7 @@ describe('blind settings', () => {
 
     it('refuses an empty shell, pointing at blind settings open to remove it', async () => {
       const { file, screen } = await editSettings([...downTo('shell.program'), 'enter', 'enter', quit])
-      expect(file).toBe(starterConfig)
+      expect(file).toBe(starterSettings)
       expect(screen).toContain("shell.program can't be empty; remove it with blind settings open")
     })
 

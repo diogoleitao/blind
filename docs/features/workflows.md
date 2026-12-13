@@ -4,7 +4,7 @@ A Workflow is a named, fixed list of Steps for something you do regularly, such 
 
 ## Creating one
 
-The New Workflow action asks for the Workflow's name, then creates its Workflow file in the workflows folder and opens it in the app macOS opens `.jsonc` files with, as Open Settings (JSON) opens the config file. Without such an app, it shows the file in Finder. New Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).
+The New Workflow action asks for the Workflow's name, then creates its Workflow file in the workflows folder and opens it in the app macOS opens `.jsonc` files with, as Open Settings (JSON) opens the settings file. Without such an app, it shows the file in Finder. New Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one in the [keyboard shortcuts file](../configuration/keyboard-shortcuts.md).
 
 - The file is named after the name in snake_case: lowercased, each run of characters other than letters and digits made one `_`, with none at either end. `PR review` goes in `pr_review.jsonc`.
 - The file holds the name as you typed it and a commented example: a Type Step and an Action Step using a placeholder. It's a valid Workflow as written, so it shows in Run Workflow straight away; edit the Steps into your own.
@@ -14,7 +14,7 @@ The New Workflow action asks for the Workflow's name, then creates its Workflow 
 
 ## Importing one
 
-The Import Workflow action saves a Workflow file someone else wrote into the workflows folder. Pick the file, and the Command Palette shows the Workflow's name and every Step, numbered from 1: its kind, Type or Action, and its text, or its action's name with any `text` after `›`. Placeholders show as written, such as `{id}` and `{extra?}`. Enter saves it, and Escape cancels, saving nothing. Cancelling the file picker does nothing. Import Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).
+The Import Workflow action saves a Workflow file someone else wrote into the workflows folder. Pick the file, and the Command Palette shows the Workflow's name and every Step, numbered from 1: its kind, Type or Action, and its text, or its action's name with any `text` after `›`. Placeholders show as written, such as `{id}` and `{extra?}`. Enter saves it, and Escape cancels, saving nothing. Cancelling the file picker does nothing. Import Workflow is always listed, even with no Workflow yet, and has no shortcut until you give it one in the [keyboard shortcuts file](../configuration/keyboard-shortcuts.md).
 
 - The file is saved as it is, comments included, named after its Workflow's name in snake_case as New Workflow names one: `PR review` goes in `pr_review.jsonc`. It shows in Run Workflow straight away.
 - Import refuses, saying why:
@@ -31,7 +31,7 @@ From the terminal: [`blind workflows import <file>`](../blind-command/workflows-
 
 ## Starting one
 
-- The Run Workflow action lists your Workflows by name. Type to search, and Enter starts the highlighted one. Run Workflow is listed only while you have at least one valid Workflow, and has no shortcut until you give it one under [`keyBindings`](../configuration/key-bindings.md).
+- The Run Workflow action lists your Workflows by name. Type to search, and Enter starts the highlighted one. Run Workflow is listed only while you have at least one valid Workflow, and has no shortcut until you give it one in the [keyboard shortcuts file](../configuration/keyboard-shortcuts.md).
 - Starting the query with `wf` lists only Workflows, searching what follows.
 - A search with no prefix finds Workflows by name too, marked Ⓦ when [`commandPalette.kindMarkers`](../configuration/settings.md#commandpalettekindmarkers) is on.
 

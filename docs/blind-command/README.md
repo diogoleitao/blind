@@ -16,7 +16,8 @@ Once `blind` is on your `PATH`, [`blind link`](link.md) links it again from any 
 
 ## Commands
 
-- [`blind settings`](settings.md): list every setting and change it in the terminal; `blind settings open` opens the config file in your editor.
+- [`blind settings`](settings.md): list every setting and change it in the terminal; `blind settings open` opens the settings file in your editor.
+- [`blind shortcuts open`](shortcuts.md): open the keyboard shortcuts file in your editor.
 - [`blind themes import`](themes-import.md): make a Theme file from another terminal's theme.
 - [`blind workflows import`](workflows-import.md): save a Workflow file someone else wrote into the workflows folder.
 - [`blind install`](install.md): build the last commit, install it in `/Applications` and restart a running Blind into it; `--force` restarts it without asking.

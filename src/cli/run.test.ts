@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { readJsonc } from '../core/jsonc'
 import type { Theme, ThemeFile } from '../core/themes'
 import type { WorkflowFile } from '../core/workflows'
-import { createFakeDependencies, fakeConfigPath, fakeThemesFolder, fakeWorkflowsFolder } from './fakes'
+import {
+  createFakeDependencies,
+  fakeKeyboardShortcutsPath,
+  fakeSettingsPath,
+  fakeThemesFolder,
+  fakeWorkflowsFolder,
+} from './fakes'
 import { runCli } from './run'
 
 const repoRoot = '/repos/blind'
@@ -13,7 +19,8 @@ interface Options {
   // Exit codes by command, or by command and arguments, e.g. `git stash pop --index`, in place of `exitCode`.
   exitCodes?: Record<string, number>;
   editor?: string;
-  configCreatable?: boolean;
+  // Whether the settings file and the keyboard shortcuts file can be created.
+  creatable?: boolean;
   // The installed Blind's process, while it's running.
   blindPid?: number;
   // The repo's uncommitted changes, as `git status --short` lists them.
@@ -21,20 +28,27 @@ interface Options {
 }
 
 // Runs the CLI against fakes: what it does is recorded in order, each command it runs exits with `exitCode`, and the
-// config file exists afterwards unless `configCreatable` is false.
+// settings file and the keyboard shortcuts file exist afterwards unless `creatable` is false.
 async function cli (argv: string[], options: Options = {}) {
-  const { exitCode = 0, exitCodes = {}, editor, configCreatable = true, blindPid, changes = [] } = options
+  const { exitCode = 0, exitCodes = {}, editor, creatable = true, blindPid, changes = [] } = options
   const events: unknown[] = []
   let stdout = ''
   let stderr = ''
   const deps = createFakeDependencies({ repoRoot, editor })
   const code = await runCli(argv, {
     ...deps,
-    configFile: {
-      ...deps.configFile,
+    settingsFile: {
+      ...deps.settingsFile,
       createIfMissing: () => {
-        events.push('config file created if missing')
-        return configCreatable
+        events.push('settings file created if missing')
+        return creatable
+      },
+    },
+    keyboardShortcutsFile: {
+      ...deps.keyboardShortcutsFile,
+      createIfMissing: () => {
+        events.push('keyboard shortcuts file created if missing')
+        return creatable
       },
     },
     run: async (command, args, cwd) => {
@@ -59,12 +73,15 @@ describe('blind dev', () => {
   })
 })
 
-describe('blind settings open', () => {
-  it('creates the config file if missing, then opens it in $EDITOR and exits with its exit code', async () => {
-    const { code, events } = await cli(['settings', 'open'], { exitCode: 4, editor: 'code --wait' })
+describe.each([
+  ['blind settings open', ['settings', 'open'], 'settings file', fakeSettingsPath],
+  ['blind shortcuts open', ['shortcuts', 'open'], 'keyboard shortcuts file', fakeKeyboardShortcutsPath],
+])('%s', (_, argv, file, path) => {
+  it(`creates the ${file} if missing, then opens it in $EDITOR and exits with its exit code`, async () => {
+    const { code, events } = await cli(argv, { exitCode: 4, editor: 'code --wait' })
     expect(events).toEqual([
-      'config file created if missing',
-      { command: '/bin/sh', args: ['-c', 'code --wait "$@"', 'sh', fakeConfigPath], cwd: undefined },
+      `${file} created if missing`,
+      { command: '/bin/sh', args: ['-c', 'code --wait "$@"', 'sh', path], cwd: undefined },
     ])
     expect(code).toBe(4)
   })
@@ -73,17 +90,17 @@ describe('blind settings open', () => {
     ['unset', undefined],
     ['empty', ''],
   ])('opens it in its default app when $EDITOR is %s, exiting with open\'s exit code', async (_, editor) => {
-    const { code, events } = await cli(['settings', 'open'], { editor, exitCode: 1 })
+    const { code, events } = await cli(argv, { editor, exitCode: 1 })
     expect(events).toEqual([
-      'config file created if missing',
-      { command: 'open', args: [fakeConfigPath], cwd: undefined },
+      `${file} created if missing`,
+      { command: 'open', args: [path], cwd: undefined },
     ])
     expect(code).toBe(1)
   })
 
-  it('opens nothing and exits 1 when the config file can\'t be created', async () => {
-    const { code, events } = await cli(['settings', 'open'], { editor: 'vim', configCreatable: false })
-    expect(events).toEqual(['config file created if missing'])
+  it(`opens nothing and exits 1 when the ${file} can't be created`, async () => {
+    const { code, events } = await cli(argv, { editor: 'vim', creatable: false })
+    expect(events).toEqual([`${file} created if missing`])
     expect(code).toBe(1)
   })
 })
@@ -215,6 +232,8 @@ describe('the usage line', () => {
     ['when no command is given', []],
     ['for an unknown command', ['frobnicate']],
     ['for an unknown settings subcommand', ['settings', 'frobnicate']],
+    ['for shortcuts alone', ['shortcuts']],
+    ['for an unknown shortcuts subcommand', ['shortcuts', 'frobnicate']],
     ['for an unknown install option', ['install', '--frobnicate']],
     ['for an argument after link', ['link', 'extra']],
     ['for themes alone', ['themes']],
@@ -228,8 +247,8 @@ describe('the usage line', () => {
   ])('is printed %s, running nothing', async (_, argv) => {
     const { code, events, stderr } = await cli(argv)
     expect(stderr).toBe(
-      'usage: blind settings [open] | blind themes import <file> | blind workflows import <file> | blind dev | ' +
-        'blind install | blind link\n'
+      'usage: blind settings [open] | blind shortcuts open | blind themes import <file> | ' +
+        'blind workflows import <file> | blind dev | blind install | blind link\n'
     )
     expect(code).toBe(2)
     expect(events).toEqual([])

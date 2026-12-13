@@ -362,7 +362,7 @@ export const themeSchema = {
     $schema: { type: 'string' },
     name: {
       description:
-        "The name the Command Palette lists and the config file's theme setting takes. No other Theme's, ignoring case.",
+        "The name the Command Palette lists and the settings file's theme setting takes. No other Theme's, ignoring case.",
       type: 'string',
       minLength: 1,
     },

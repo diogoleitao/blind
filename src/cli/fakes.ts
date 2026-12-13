@@ -1,9 +1,11 @@
 import { basename } from 'node:path'
-import { starterConfig } from '../core/config'
+import { starterSettings } from '../core/config'
 import type { CliDependencies } from './run'
 import type { Key } from './settings-editor'
 
-export const fakeConfigPath = '/home/.config/blind/config.jsonc'
+export const fakeSettingsPath = '/home/.config/blind/settings.jsonc'
+
+export const fakeKeyboardShortcutsPath = '/home/.config/blind/keyboard-shortcuts.jsonc'
 
 export const fakeThemesFolder = '/home/.config/blind/themes'
 
@@ -14,11 +16,15 @@ export function createFakeDependencies (overrides: Partial<CliDependencies> = {}
   return {
     repoRoot: '/repos/blind',
     editor: undefined,
-    configFile: {
-      path: fakeConfigPath,
+    settingsFile: {
+      path: fakeSettingsPath,
       createIfMissing: () => true,
-      read: () => ({ readable: true, text: starterConfig }),
+      read: () => ({ readable: true, text: starterSettings }),
       write: () => ({ written: true }),
+    },
+    keyboardShortcutsFile: {
+      path: fakeKeyboardShortcutsPath,
+      createIfMissing: () => true,
     },
     themeNames: () => ['Default'],
     themeFiles: {

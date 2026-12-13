@@ -1,6 +1,6 @@
 # Workflow files
 
-Every [Workflow](../features/workflows.md) is a Workflow file in the workflows folder, `~/.config/blind/workflows/`, next to the [config file](config-file.md).
+Every [Workflow](../features/workflows.md) is a Workflow file in the workflows folder, `~/.config/blind/workflows/`, next to the [settings file](settings-file.md).
 
 ## Writing a Workflow file
 
@@ -30,7 +30,7 @@ A file that isn't JSON with comments, has no `name` or no Steps, has a Step blin
 
 ## Action Steps
 
-`<name>` is the action's name as [`keyBindings`](key-bindings.md) uses it. A Step can run these:
+`<name>` is the action's name as the [keyboard shortcuts file](keyboard-shortcuts.md) names it. A Step can run these:
 
 | `action` | Command Palette action | Takes `text` |
 | --- | --- | --- |

@@ -142,8 +142,8 @@ export function newWorkflowText (name: string) {
     // A Type Step types its text into the Pane, then presses Enter. {who} is a placeholder: the Command Palette asks
     // for its value as the Workflow starts. {who?} would make it optional.
     { "type": "echo Hello, {who}" },
-    // An Action Step runs an app action on the Workflow's Tab, by its key binding name. Rename Tab takes its title from
-    // "text", values filled in.
+    // An Action Step runs an app action on the Workflow's Tab, by its name in the keyboard shortcuts file. Rename Tab
+    // takes its title from "text", values filled in.
     { "action": "renameTab", "text": "Hello {who}" }
   ]
 }

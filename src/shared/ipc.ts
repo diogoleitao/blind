@@ -109,7 +109,7 @@ export const channels = {
 export interface BlindApi {
   // Called once the page has loaded, and again whenever the Session changes.
   onSessionView(listener: (view: SessionView) => void): void;
-  // Called once the page has loaded, before its Session view, and again whenever the config file changes them.
+  // Called once the page has loaded, before its Session view, and again whenever the settings file changes them.
   onWindowSettings(listener: (settings: WindowSettings) => void): void;
   // Called with the Session's label when cycling has just swapped this window in, to show the Session Banner.
   onShowSessionBanner(listener: (label: string) => void): void;

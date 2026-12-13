@@ -139,9 +139,10 @@ export const maximumBlurRadius = 64
 // What `unlimited` scrollback keeps: the terminal sets its buffer aside up front, so it can't be truly unbounded.
 export const unlimitedScrollbackLines = 1_000_000
 
-// What the config file sets, each setting at its default unless the file gives it a valid value. Settings are grouped by
-// the glossary term they act on, one level deep, and a setting that is a term's whole choice, such as which Theme, goes
-// by the term's name as a plain value; see docs/adr/0004-settings-grouped-by-glossary-term.md.
+// What the settings file sets, each setting at its default unless the file gives it a valid value. Settings are grouped
+// by the glossary term they act on, one level deep, and a setting that is a term's whole choice, such as which Theme,
+// goes by the term's name as a plain value; see docs/adr/0004-settings-grouped-by-glossary-term.md. Keyboard shortcuts
+// are in a file of their own; see docs/adr/0006-settings-and-keyboard-shortcuts-in-separate-files.md.
 export interface Settings {
   session: {
     cycleOrder: CycleOrder;
@@ -200,9 +201,14 @@ export interface Settings {
   workflow: {
     tab: WorkflowTab;
   };
-  // Each action's shortcut; null for an unbound action.
-  keyBindings: Record<BoundAction, Shortcut | null>;
 }
+
+// What the keyboard shortcuts file sets: each action's shortcut, null for an unbound action.
+export type KeyBindings = Record<BoundAction, Shortcut | null>
+
+export const defaultKeyBindingShortcuts = Object.fromEntries(
+  Object.entries(defaultKeyBindings).map(([action, shortcut]) => [action, shortcut && parseShortcut(shortcut)!])
+) as KeyBindings
 
 export const defaultSettings: Settings = {
   session: {
@@ -254,14 +260,11 @@ export const defaultSettings: Settings = {
   workflow: {
     tab: 'new',
   },
-  keyBindings: Object.fromEntries(
-    Object.entries(defaultKeyBindings).map(([action, shortcut]) => [action, shortcut && parseShortcut(shortcut)!])
-  ) as Settings['keyBindings'],
 }
 
 const invalid = Symbol('invalid')
 
-// A setting's value read from the config file, or `invalid`. A setting made of entries rejects the invalid ones by
+// A setting's value read from the settings file, or `invalid`. A setting made of entries rejects the invalid ones by
 // their names within it and keeps the rest.
 type SettingParser<Value> = (value: unknown, rejectEntry: (entry: string) => void) => Value | typeof invalid
 
@@ -356,33 +359,10 @@ const settingParsers = (themeNames: readonly string[]): SettingParsers<Settings>
   workflow: groupOf(defaultSettings.workflow, {
     tab: oneOf(workflowTabs),
   }),
-  keyBindings: parseKeyBindings,
 })
 
-// The defaults with each configured action's shortcut, or null, in place. A configured shortcut is taken away from the
-// action bound to it by default; one already configured for another action is rejected.
-function parseKeyBindings (value: unknown, rejectEntry: (entry: string) => void) {
-  if (!isObject(value)) return invalid
-  const configured: Partial<Settings['keyBindings']> = {}
-  const isConfigured = (shortcut: Shortcut | null | undefined) =>
-    Object.values(configured).some((other) => other && shortcut && sameShortcut(other, shortcut))
-  for (const [action, text] of Object.entries(value)) {
-    const shortcut = typeof text === 'string' ? parseShortcut(text) : text === null ? null : undefined
-    if (!Object.hasOwn(defaultKeyBindings, action) || shortcut === undefined || isConfigured(shortcut)) {
-      rejectEntry(action)
-    } else {
-      configured[action as BoundAction] = shortcut
-    }
-  }
-  const defaults = Object.entries(defaultSettings.keyBindings).map(([action, shortcut]) => [
-    action,
-    isConfigured(shortcut) ? null : shortcut,
-  ])
-  return { ...Object.fromEntries(defaults), ...configured } as Settings['keyBindings']
-}
-
-// The JSON schema of the config file, which the file names in `$schema` so editors validate and autocomplete it.
-export const configSchema = {
+// The JSON schema of the settings file, which the file names in `$schema` so editors validate and autocomplete it.
+export const settingsSchema = {
   $schema: 'http://json-schema.org/draft-07/schema#',
   title: 'Blind settings',
   type: 'object',
@@ -573,7 +553,7 @@ export const configSchema = {
     },
     activitySidebar: {
       description:
-        "The list of the Panes with Activity across every Open Session, which the toggleActivitySidebar key binding, Cmd+B by default, or the Command Palette's Toggle Activity Sidebar slides over the Current Session's window.",
+        "The list of the Panes with Activity across every Open Session, which the toggleActivitySidebar keyboard shortcut, Cmd+B by default, or the Command Palette's Toggle Activity Sidebar slides over the Current Session's window.",
       type: 'object',
       additionalProperties: false,
       properties: {
@@ -639,48 +619,97 @@ export const configSchema = {
         },
       },
     },
-    keyBindings: {
-      description:
-        'Each action\'s shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Option, Ctrl) and one key or key name (Left, Right, Up, Down, Enter, Tab, Space, Backspace, Delete, Escape, Home, End, PageUp, PageDown, Plus, F1 to F20), joined by "+". Cmd or Ctrl is required. null unbinds an action; a shortcut given here is taken away from the action it is bound to by default.',
-      type: 'object',
-      additionalProperties: false,
-      properties: Object.fromEntries(
-        Object.entries(defaultKeyBindings).map(([action, shortcut]) => [
-          action,
-          { type: ['string', 'null'], default: shortcut },
-        ])
-      ),
-    },
   },
   additionalProperties: false,
 } as const
 
-// The file the schema is written to, next to the config file.
-export const configSchemaFileName = 'config.schema.json'
+// The file the settings file's schema is written to, next to it.
+export const settingsSchemaFileName = 'settings.schema.json'
 
-// What the config file starts as: nothing but the schema, which editors complete from.
-export const starterConfig = `{
+// What the settings file starts as: nothing but the schema, which editors complete from.
+export const starterSettings = `{
   // Your editor suggests every setting and its default from the schema.
-  "$schema": "./${configSchemaFileName}"
+  "$schema": "./${settingsSchemaFileName}"
 }
 `
 
-export interface ParsedConfig {
+export interface ParsedSettings {
   settings: Settings;
   // The settings the file gave invalid values, or that don't exist.
   // A setting in a group by its group's name and its own, joined by a dot, such as `pane.scrollBar`.
   rejected: string[];
 }
 
-// The settings in the config file's text, or the defaults without a file; undefined when the text isn't a JSON object,
-// comments allowed. Editors read `$schema`, so it's no setting. The theme setting names one of `themeNames`.
-export function parseConfig (text: string | undefined, themeNames: readonly string[]): ParsedConfig | undefined {
-  const config = text === undefined ? {} : readJsonc(text)
-  if (config === undefined) return undefined
+// The settings in the settings file's text, or the defaults without a file; undefined when the text isn't a JSON
+// object, comments allowed. Editors read `$schema`, so it's no setting. The theme setting names one of `themeNames`.
+export function parseSettings (text: string | undefined, themeNames: readonly string[]): ParsedSettings | undefined {
+  const file = text === undefined ? {} : readJsonc(text)
+  if (file === undefined) return undefined
   const rejected: string[] = []
-  const settings = groupOf(defaultSettings, settingParsers(themeNames))(
-    Object.fromEntries(Object.entries(config).filter(([name]) => name !== '$schema')),
-    (entry) => rejected.push(entry)
+  const settings = groupOf(defaultSettings, settingParsers(themeNames))(withoutSchema(file), (entry) =>
+    rejected.push(entry)
   ) as Settings
   return { settings, rejected }
+}
+
+// The JSON schema of the keyboard shortcuts file, which the file names in `$schema` as the settings file does.
+export const keyboardShortcutsSchema = {
+  $schema: 'http://json-schema.org/draft-07/schema#',
+  title: 'Blind keyboard shortcuts',
+  description:
+    'Each action\'s shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Option, Ctrl) and one key or key name (Left, Right, Up, Down, Enter, Tab, Space, Backspace, Delete, Escape, Home, End, PageUp, PageDown, Plus, F1 to F20), joined by "+". Cmd or Ctrl is required. null unbinds an action; a shortcut given here is taken away from the action it is bound to by default.',
+  type: 'object',
+  properties: {
+    $schema: { type: 'string' },
+    ...Object.fromEntries(
+      Object.entries(defaultKeyBindings).map(([action, shortcut]) => [action, { type: ['string', 'null'], default: shortcut }])
+    ),
+  },
+  additionalProperties: false,
+} as const
+
+// The file the keyboard shortcuts file's schema is written to, next to it.
+export const keyboardShortcutsSchemaFileName = 'keyboard-shortcuts.schema.json'
+
+// What the keyboard shortcuts file starts as: nothing but the schema, which editors complete from.
+export const starterKeyboardShortcuts = `{
+  // Your editor suggests every action and its default shortcut from the schema.
+  "$schema": "./${keyboardShortcutsSchemaFileName}"
+}
+`
+
+export interface ParsedKeyboardShortcuts {
+  keyBindings: KeyBindings;
+  // The actions the file gave invalid shortcuts, or that don't exist, by name, such as `newTab`.
+  rejected: string[];
+}
+
+// The shortcuts in the keyboard shortcuts file's text, or the defaults without a file; undefined when the text isn't a
+// JSON object, comments allowed. Each action given a shortcut, or null, has it in place of its default. A shortcut
+// given is taken away from the action bound to it by default; one already given to another action is rejected.
+export function parseKeyboardShortcuts (text: string | undefined): ParsedKeyboardShortcuts | undefined {
+  const file = text === undefined ? {} : readJsonc(text)
+  if (file === undefined) return undefined
+  const rejected: string[] = []
+  const configured: Partial<KeyBindings> = {}
+  const isConfigured = (shortcut: Shortcut | null | undefined) =>
+    Object.values(configured).some((other) => other && shortcut && sameShortcut(other, shortcut))
+  for (const [action, value] of Object.entries(withoutSchema(file))) {
+    const shortcut = typeof value === 'string' ? parseShortcut(value) : value === null ? null : undefined
+    if (!Object.hasOwn(defaultKeyBindings, action) || shortcut === undefined || isConfigured(shortcut)) {
+      rejected.push(action)
+    } else {
+      configured[action as BoundAction] = shortcut
+    }
+  }
+  const defaults = Object.entries(defaultKeyBindingShortcuts).map(([action, shortcut]) => [
+    action,
+    isConfigured(shortcut) ? null : shortcut,
+  ])
+  return { keyBindings: { ...Object.fromEntries(defaults), ...configured } as KeyBindings, rejected }
+}
+
+// Editors read `$schema`, so it's neither a setting nor an action.
+function withoutSchema (file: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(file).filter(([name]) => name !== '$schema'))
 }

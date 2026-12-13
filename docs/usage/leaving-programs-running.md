@@ -24,7 +24,7 @@ An OS restart still ends every Shell. After one, [Restore](../features/restore.m
 
 ## 5. End them when you want them gone
 
-- Quit and End Shells, in the Command Palette and the Menu Bar Icon's menu, quits blind and ends every Shell, naming the programs it ends first. It has no shortcut by default; bind one as `quitAndEndShells` in [Key bindings](../configuration/key-bindings.md). See [Quit and End Shells](../features/shells-outlive-the-app.md#quit-and-end-shells).
+- Quit and End Shells, in the Command Palette and the Menu Bar Icon's menu, quits blind and ends every Shell, naming the programs it ends first. It has no shortcut by default; bind one as `quitAndEndShells` in the [keyboard shortcuts file](../configuration/keyboard-shortcuts.md). See [Quit and End Shells](../features/shells-outlive-the-app.md#quit-and-end-shells).
 - Delete Session ends one Session's Shells and removes the Session for good; its confirmation names the programs that end. See [Deleting a Session](../features/sessions.md#deleting-a-session).
 - `Cmd+W` closes one Pane, asking first when its Shell runs a program and naming it. See [Closing](../features/tabs-and-panes.md#closing).
 

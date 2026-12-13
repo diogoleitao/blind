@@ -1,4 +1,4 @@
-import { parseConfig } from '../core/config'
+import { parseSettings } from '../core/config'
 import {
   choicesOf,
   descriptionOf,
@@ -10,7 +10,7 @@ import {
   settingIn,
   shownValueOf,
   typedValue,
-  unreadableConfig,
+  unreadableSettings,
 } from '../core/editable-settings'
 import { readJsonc, setJsoncProperty } from '../core/jsonc'
 import type { ConfigRead } from '../main/config-file'
@@ -20,10 +20,10 @@ import type { JsoncFileWrite } from '../main/jsonc-folder'
 export type Key = 'up' | 'down' | 'left' | 'right' | 'enter' | 'escape' | 'backspace' | 'interrupt' | { char: string }
 
 export interface SettingsEditorDependencies {
-  // The installed app's config file.
-  configFile: {
+  // The installed app's settings file.
+  settingsFile: {
     path: string;
-    // Writes the starter config, leaving an existing file alone; answers whether there's a file afterwards.
+    // Writes the starter settings, leaving an existing file alone; answers whether there's a file afterwards.
     createIfMissing(): boolean;
     read(): ConfigRead;
     // Answers whether the text was written, or why not.
@@ -45,15 +45,15 @@ export interface SettingsEditorDependencies {
   stderr(text: string): void;
 }
 
-// What fixes a config file the editor can't edit, or removes a setting it can't empty.
-const configFileFix = 'blind settings open'
+// What fixes a settings file the editor can't edit, or removes a setting it can't empty.
+const settingsFileFix = 'blind settings open'
 
-const unreadable = unreadableConfig(configFileFix)
+const unreadable = unreadableSettings(settingsFileFix)
 
-// The config file's text as it is on disk, or why it can't be edited: undefined when the file couldn't be read, which
+// The settings file's text as it is on disk, or why it can't be edited: undefined when the file couldn't be read, which
 // the file reports itself. A file that isn't JSON with comments is left to be fixed by hand rather than written over.
-function readEditable (configFile: SettingsEditorDependencies['configFile']): { text: string } | { problem?: string } {
-  const read = configFile.read()
+function readEditable (settingsFile: SettingsEditorDependencies['settingsFile']): { text: string } | { problem?: string } {
+  const read = settingsFile.read()
   if (!read.readable || read.text === undefined) return {}
   if (readJsonc(read.text) === undefined) return { problem: unreadable }
   return { text: read.text }
@@ -64,24 +64,24 @@ function isChar (key: Key, char: string) {
 }
 
 // Edits the settings interactively, resolving to the exit code. The changes are kept until q or escape saves them on
-// quitting, written onto the config file as it is on disk then, so what changed there meanwhile stays, and a running
+// quitting, written onto the settings file as it is on disk then, so what changed there meanwhile stays, and a running
 // Blind applies them all at once; Ctrl+C quits without saving them. A value the file gets wrong shows as the default in
 // effect, marked. The settings whose values differ from when the editor opened are highlighted, and listed on quitting.
 export async function editSettings (deps: SettingsEditorDependencies): Promise<number> {
-  const { configFile, themeNames, terminal, stdout, stderr } = deps
+  const { settingsFile, themeNames, terminal, stdout, stderr } = deps
   if (!terminal.interactive) {
     stderr('blind settings needs a terminal; blind settings open opens the file instead\n')
     return 1
   }
   // Reports its own failure.
-  if (!configFile.createIfMissing()) return 1
-  const initial = readEditable(configFile)
+  if (!settingsFile.createIfMissing()) return 1
+  const initial = readEditable(settingsFile)
   if (!('text' in initial)) {
     if (initial.problem) stderr(`${initial.problem}\n`)
     return 1
   }
   const themes = themeNames()
-  let { settings, rejected } = parseConfig(initial.text, themes)!
+  let { settings, rejected } = parseSettings(initial.text, themes)!
   // Each setting's value as the editor opened, to tell what's changed since.
   const openingValues = new Map(editableSettings.map((name) => [name, settingIn(settings, name)]))
   // The file's text as last read, which the changes not yet saved are shown on.
@@ -106,7 +106,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
   }
 
   function show () {
-    const parsed = parseConfig(withPending(onDisk), themes)!
+    const parsed = parseSettings(withPending(onDisk), themes)!
     settings = parsed.settings
     rejected = parsed.rejected
   }
@@ -114,7 +114,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
   // A setting changed back to its value when the editor opened has no change left to save, unless the file changed it
   // meanwhile.
   function change (name: string, value: unknown) {
-    const unchanged = value === openingValues.get(name) && value === settingIn(parseConfig(onDisk, themes)!.settings, name)
+    const unchanged = value === openingValues.get(name) && value === settingIn(parseSettings(onDisk, themes)!.settings, name)
     if (unchanged) pending.delete(name)
     else pending.set(name, value)
     show()
@@ -124,10 +124,10 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
   // Answers why they couldn't be, if they couldn't.
   function save (): string | undefined {
     if (pending.size === 0) return
-    const current = readEditable(configFile)
-    if (!('text' in current)) return current.problem ?? "Couldn't read config.jsonc"
+    const current = readEditable(settingsFile)
+    if (!('text' in current)) return current.problem ?? "Couldn't read settings.jsonc"
     const text = withPending(current.text)
-    if (!configFile.write(text).written) return "Couldn't save config.jsonc"
+    if (!settingsFile.write(text).written) return "Couldn't save settings.jsonc"
     onDisk = text
     pending.clear()
     show()
@@ -148,7 +148,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
     else if (typeof key === 'object') typing = typed + key.char
     else if (key === 'enter') {
       typing = undefined
-      const result = typedValue(editableSettings[selected], typed, configFileFix)
+      const result = typedValue(editableSettings[selected], typed, settingsFileFix)
       if ('value' in result) change(editableSettings[selected], result.value)
       else refusal = result.refusal
     }
@@ -158,7 +158,7 @@ export async function editSettings (deps: SettingsEditorDependencies): Promise<n
   // there now.
   function press (key: Key) {
     refusal = undefined
-    const current = readEditable(configFile)
+    const current = readEditable(settingsFile)
     if ('text' in current) onDisk = current.text
     show()
     if (typing !== undefined) pressWhileTyping(key, typing)

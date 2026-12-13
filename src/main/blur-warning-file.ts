@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { BlurDismissal } from '../core/blur-warning'
 
 // Where "Don't show again" on the blur-unavailable pop-up is kept: `blur-warning.json` in `directory`, holding the
-// version and commit of Blind, and the version of macOS, it was chosen on. Apart from the config file, which is the
+// version and commit of Blind, and the version of macOS, it was chosen on. Apart from the settings file, which is the
 // user's, and from the Sessions' state.
 export function createBlurWarningFile (directory: string) {
   const path = join(directory, 'blur-warning.json')

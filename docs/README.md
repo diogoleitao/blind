@@ -28,9 +28,9 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 
 ## Configuration
 
-- [Config file](configuration/config-file.md): where the config file lives, how changes apply, editor autocomplete, and how settings are named.
+- [Settings file](configuration/settings-file.md): where the settings file and the keyboard shortcuts file live, how changes apply, editor autocomplete, and how settings are named.
 - [Settings](configuration/settings.md): every setting, with its values and default.
-- [Key bindings](configuration/key-bindings.md): every action's shortcut, and how to rebind it.
+- [Keyboard shortcuts](configuration/keyboard-shortcuts.md): the keyboard shortcuts file, every action's shortcut, and how to rebind it.
 - [Theme files](configuration/theme-files.md): write a Theme file, or import one from another terminal.
 - [Workflow files](configuration/workflow-files.md): write a Workflow file, its Type and Action Steps and placeholders.
 - [Activity Sound](configuration/activity-sound.md): the sound a Pane gaining Activity plays, when it plays, and how to choose it.
@@ -38,7 +38,8 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 ## The `blind` command
 
 - [The `blind` command](blind-command/README.md): put the command on your `PATH` with `npm link`, and every command it has.
-- [`blind settings`](blind-command/settings.md): list every setting and change it in the terminal, or open the config file in your editor.
+- [`blind settings`](blind-command/settings.md): list every setting and change it in the terminal, or open the settings file in your editor.
+- [`blind shortcuts open`](blind-command/shortcuts.md): open the keyboard shortcuts file in your editor.
 - [`blind themes import`](blind-command/themes-import.md): make a Theme file from another terminal's theme.
 - [`blind workflows import`](blind-command/workflows-import.md): save a Workflow file someone else wrote into the workflows folder.
 - [`blind install`](blind-command/install.md): build and install the last commit, and restart a running Blind into it.

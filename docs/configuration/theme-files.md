@@ -1,6 +1,6 @@
 # Theme files
 
-Besides the built-in Themes (see [Appearance](../features/appearance.md#themes)), blind takes any Theme you keep as a Theme file in the themes folder, `~/.config/blind/themes/`, next to the [config file](config-file.md). Write one by hand, or make one from another terminal's theme with [Import Theme](#importing-a-theme).
+Besides the built-in Themes (see [Appearance](../features/appearance.md#themes)), blind takes any Theme you keep as a Theme file in the themes folder, `~/.config/blind/themes/`, next to the [settings file](settings-file.md). Write one by hand, or make one from another terminal's theme with [Import Theme](#importing-a-theme).
 
 ## Writing a Theme file
 

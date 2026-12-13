@@ -4,7 +4,7 @@ import { defaultSettings } from './config'
 import { createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
 import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
-import type { KeyPress } from './key-bindings'
+import { defaultKeyBindings, type KeyPress } from './key-bindings'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
 import { idsIn, panesIn, type Session } from './state'
 import { defaultTheme } from './themes'
@@ -13,7 +13,7 @@ import { newWorkflowText } from './workflows'
 // The Build of the app every test core runs as, unless a test says otherwise.
 const appBuild: Build = { version: '0.0.0', commit: '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' }
 
-// Passing the state store of an earlier core relaunches the app from what that core saved. A config file's text is read
+// Passing the state store of an earlier core relaunches the app from what that core saved. A settings file's text is read
 // before starting, as the app does. `atLogin` starts the app as the launch at login does. `shells` are the Shells the
 // app finds still running as it starts, the scrollback saved while it was gone, and Blind Spot's Build, the app's own
 // unless it says otherwise. `build` is the app's.
@@ -29,9 +29,16 @@ function startCore (
   const core = createCore({ shellHost, stateStore, clock, homeDirectory: '/Users/me', build })
   const effects: unknown[] = []
   core.onEffect((effect) => effects.push(effect))
-  if (config !== undefined) core.configChanged(config)
+  if (config !== undefined) core.settingsChanged(config)
   const { shown } = core.start({ atLogin })
   return { core, shellHost, clock, effects, stateStore, shown }
+}
+
+// Started with the keyboard shortcuts file's text.
+function startWithKeyboardShortcuts (keyboardShortcuts: string) {
+  const started = startCore()
+  started.core.keyboardShortcutsChanged(keyboardShortcuts)
+  return started
 }
 
 // A Pane on the left, and on the right one on top of another, which is focused.
@@ -346,16 +353,16 @@ describe('cycling the Current Session', () => {
   it('sorts by creation, oldest first, with Unnamed Sessions last, in the created order', () => {
     const { core } = startWithFiveSessions()
 
-    core.configChanged('{ "session": { "cycleOrder": "created" } }')
+    core.settingsChanged('{ "session": { "cycleOrder": "created" } }')
 
     expect(labelsInCycleOrder(core)).toEqual(['zed', 'api', 'web', 'Session 2 (~)', 'Session 1 (~)'])
   })
 
-  it('goes back to alphabetical once the config file is gone', () => {
+  it('goes back to alphabetical once the settings file is gone', () => {
     const { core } = startWithFiveSessions()
-    core.configChanged('{ "session": { "cycleOrder": "created" } }')
+    core.settingsChanged('{ "session": { "cycleOrder": "created" } }')
 
-    core.configChanged(undefined)
+    core.settingsChanged(undefined)
 
     expect(labelsInCycleOrder(core)).toEqual(['api', 'web', 'zed', 'Session 1 (~)', 'Session 2 (~)'])
   })
@@ -374,7 +381,7 @@ describe('cycling the Current Session', () => {
     core.focusPreviousSession()
     core.newTab(core.state().currentSessionId!)
     clock.advance(1_000)
-    core.configChanged('{ "session": { "cycleOrder": "recent" } }')
+    core.settingsChanged('{ "session": { "cycleOrder": "recent" } }')
     return started
   }
 
@@ -702,7 +709,7 @@ describe('cycling the Current Session', () => {
     it('banner: each press of the shortcut swaps in the next Session at once, asking for the Session Banner there', () => {
       const { core, clock, effects } = startWithFiveSessions()
       const [zed, , sessionOne] = core.state().sessions.map((session) => session.id)
-      core.configChanged('{ "session": { "cycleMode": "banner" } }')
+      core.settingsChanged('{ "session": { "cycleMode": "banner" } }')
 
       core.keyPressed(core.state().currentSessionId!, cycleKey)
       core.keyPressed(core.state().currentSessionId!, cycleKey)
@@ -723,7 +730,7 @@ describe('cycling the Current Session', () => {
     it('none: each press swaps in the next Session at once, with no Session Banner', () => {
       const { core, clock, effects } = startWithFiveSessions()
       const [zed, , sessionOne] = core.state().sessions.map((session) => session.id)
-      core.configChanged('{ "session": { "cycleMode": "none" } }')
+      core.settingsChanged('{ "session": { "cycleMode": "none" } }')
 
       core.keyPressed(core.state().currentSessionId!, cycleKey)
       core.keyPressed(core.state().currentSessionId!, cycleKey)
@@ -741,7 +748,7 @@ describe('cycling the Current Session', () => {
       const [zed] = core.state().sessions.map((session) => session.id)
 
       for (const mode of ['switcher', 'none', 'banner']) {
-        core.configChanged(`{ "session": { "cycleMode": "${mode}" } }`)
+        core.settingsChanged(`{ "session": { "cycleMode": "${mode}" } }`)
         chooseAction(core, 'Next Session')
         chooseAction(core, 'Previous Session')
       }
@@ -767,21 +774,18 @@ describe('cycling the Current Session', () => {
       expect(effects).toEqual([{ type: 'settingsRejected', settings: ['sessionBanner'] }])
     })
 
-    it('leaves Next Session and Previous Session out of the key bindings, rejecting them by name', () => {
-      const { core, effects } = startCore(
-        undefined,
-        '{ "keyBindings": { "nextSession": "Cmd+J", "previousSession": null, "newTab": "Cmd+Y" } }'
+    it('leaves Next Session and Previous Session out of the keyboard shortcuts, rejecting them by name', () => {
+      const { core, effects } = startWithKeyboardShortcuts(
+        '{ "nextSession": "Cmd+J", "previousSession": null, "newTab": "Cmd+Y" }'
       )
 
-      expect(effects).toEqual([
-        { type: 'settingsRejected', settings: ['keyBindings.nextSession', 'keyBindings.previousSession'] },
-      ])
+      expect(effects).toEqual([{ type: 'keyboardShortcutsRejected', actions: ['nextSession', 'previousSession'] }])
       expect(core.keyPressed(core.state().currentSessionId!, press('j', 'KeyJ', 'meta'))).toBe(false)
     })
 
     it('never asks for the Session Banner for any other way of changing the Current Session, or for the Hotkey', () => {
       const { core, shellHost, effects } = startWithFiveSessions()
-      core.configChanged('{ "session": { "cycleMode": "banner" } }')
+      core.settingsChanged('{ "session": { "cycleMode": "banner" } }')
       const [, sessionTwo, , api] = core.state().sessions
       const swaps = () => effectsOfType(effects, 'showSession').length
 
@@ -803,7 +807,7 @@ describe('cycling the Current Session', () => {
 
     it('never asks for the Session Banner while the app is hidden', () => {
       const { core, effects } = startWithFiveSessions()
-      core.configChanged('{ "session": { "cycleMode": "banner" } }')
+      core.settingsChanged('{ "session": { "cycleMode": "banner" } }')
       core.hotkeyPressed()
 
       core.focusNextSession()
@@ -947,7 +951,7 @@ describe('the Hotkey', () => {
   })
 })
 
-describe('key bindings', () => {
+describe('keyboard shortcuts', () => {
   it("open the Command Palette over the Session's window with Cmd+K by default", () => {
     const { core, effects } = startCore()
     const sessionId = core.state().sessions[0].id
@@ -1045,17 +1049,17 @@ describe('key bindings', () => {
     expect(effects).toEqual([])
   })
 
-  it('follow the config file, which can rebind or unbind any action and bind app actions with no default', () => {
+  it('follow the keyboard shortcuts file, which can rebind or unbind any action and bind app actions with no default', () => {
     const { core, effects } = startCore()
     const sessionId = core.state().sessions[0].id
 
-    core.configChanged(`{
-      "keyBindings": {
-        "openCommandPalette": "Cmd+P",
-        "closePane": null,
-        "openSettingsJson": "cmd + option + ,",
-        "focusPaneLeft": "Ctrl+Shift+Left",
-      },
+    core.keyboardShortcutsChanged(`{
+      // Comments are allowed.
+      "$schema": "./keyboard-shortcuts.schema.json",
+      "openCommandPalette": "Cmd+P",
+      "closePane": null,
+      "openSettingsJson": "cmd + option + ,",
+      "focusPaneLeft": "Ctrl+Shift+Left",
     }`)
 
     expect(core.keyPressed(sessionId, press('k', 'KeyK', 'meta'))).toBe(false)
@@ -1064,40 +1068,90 @@ describe('key bindings', () => {
     expect(core.keyPressed(sessionId, press('≤', 'Comma', 'meta', 'alt'))).toBe(true)
     expect(core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'control', 'shift'))).toBe(true)
     expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(true)
-    expect(effects).toEqual([{ type: 'openPalette', sessionId }, { type: 'openConfigFile' }])
+    expect(effects).toEqual([{ type: 'openPalette', sessionId }, { type: 'openSettingsFile' }])
   })
 
-  it('bind Cmd+Comma to Open Settings, and leave Open Settings (JSON) unbound', () => {
+  it('bind Cmd+Comma to Open Settings, and leave Open Settings (JSON) and Open Keyboard Shortcuts (JSON) unbound', () => {
     const { core, effects } = startCore()
     const sessionId = core.state().sessions[0].id
 
-    expect(core.settings().keyBindings.openSettingsJson).toBeNull()
+    expect(defaultKeyBindings.openSettingsJson).toBeNull()
+    expect(defaultKeyBindings.openKeyboardShortcutsJson).toBeNull()
     expect(core.keyPressed(sessionId, press(',', 'Comma', 'meta'))).toBe(true)
     expect(effects).toEqual([{ type: 'pickSetting', sessionId }])
   })
 
-  it('leave Reset Command Palette Position unbound until the config file binds it', () => {
+  it('leave Reset Command Palette Position unbound until the keyboard shortcuts file binds it', () => {
     const { core, effects } = startCore()
     const sessionId = core.state().sessions[0].id
 
-    expect(core.settings().keyBindings.resetCommandPalettePosition).toBeNull()
-    core.configChanged('{ "keyBindings": { "resetCommandPalettePosition": "Cmd+Shift+P" } }')
+    expect(core.keyPressed(sessionId, press('p', 'KeyP', 'meta', 'shift'))).toBe(false)
+    core.keyboardShortcutsChanged('{ "resetCommandPalettePosition": "Cmd+Shift+P" }')
 
     expect(core.keyPressed(sessionId, press('p', 'KeyP', 'meta', 'shift'))).toBe(true)
     expect(effects).toEqual([{ type: 'resetPalettePosition' }])
   })
 
+  it('open the keyboard shortcuts file with Open Keyboard Shortcuts (JSON), once bound', () => {
+    const { core, effects } = startWithKeyboardShortcuts('{ "openKeyboardShortcutsJson": "Cmd+Alt+," }')
+
+    expect(core.keyPressed(core.state().sessions[0].id, press('≤', 'Comma', 'meta', 'alt'))).toBe(true)
+    expect(effects).toEqual([{ type: 'openKeyboardShortcutsFile' }])
+  })
+
+  it('reject keyBindings in the settings file, which binds nothing', () => {
+    const { core, effects } = startCore(undefined, '{ "keyBindings": { "newTab": "Cmd+Y" } }')
+
+    expect(core.keyPressed(core.state().sessions[0].id, press('y', 'KeyY', 'meta'))).toBe(false)
+    expect(effects).toEqual([{ type: 'settingsRejected', settings: ['keyBindings'] }])
+  })
+
+  it('keep every shortcut, and every setting, while the keyboard shortcuts file is no JSON object', () => {
+    const { core, effects } = startWithKeyboardShortcuts('{ "newTab": "Cmd+Y" }')
+    core.settingsChanged('{ "pane": { "scrollBar": "visible" } }')
+    const sessionId = core.state().sessions[0].id
+    effects.length = 0
+
+    core.keyboardShortcutsChanged('["Cmd+K"]')
+    core.keyboardShortcutsUnreadable()
+
+    expect(effects).toEqual([{ type: 'keyboardShortcutsUnreadable' }, { type: 'keyboardShortcutsUnreadable' }])
+    expect(core.settings().pane.scrollBar).toBe('visible')
+    expect(core.keyPressed(sessionId, press('y', 'KeyY', 'meta'))).toBe(true)
+    expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(false)
+  })
+
+  it('keep every shortcut while the settings file is no JSON object', () => {
+    const { core, effects } = startWithKeyboardShortcuts('{ "newTab": "Cmd+Y" }')
+    const sessionId = core.state().sessions[0].id
+
+    core.settingsChanged('{ "pane": ')
+
+    expect(effects).toEqual([{ type: 'settingsUnreadable' }])
+    expect(core.keyPressed(sessionId, press('y', 'KeyY', 'meta'))).toBe(true)
+  })
+
+  it('leave the settings alone when the keyboard shortcuts file changes', () => {
+    const { core, effects } = startCore(undefined, '{ "theme": "Gruvbox" }')
+    effects.length = 0
+
+    core.keyboardShortcutsChanged('{ "newTab": "Cmd+Y" }')
+
+    expect(core.settings().theme).toBe('Gruvbox')
+    expect(effects).toEqual([])
+  })
+
   it("match a letter by its key's position while Option turns it into another character", () => {
-    const { core, effects } = startCore(undefined, '{ "keyBindings": { "openSettingsJson": "Cmd+Alt+D" } }')
+    const { core, effects } = startWithKeyboardShortcuts('{ "openSettingsJson": "Cmd+Alt+D" }')
     const sessionId = core.state().sessions[0].id
 
     expect(core.keyPressed(sessionId, press('∂', 'KeyD', 'meta', 'alt'))).toBe(true)
     expect(core.keyPressed(sessionId, press('∂', 'KeyD', 'meta'))).toBe(false)
-    expect(effects).toEqual([{ type: 'openConfigFile' }])
+    expect(effects).toEqual([{ type: 'openSettingsFile' }])
   })
 
   it("take a configured shortcut away from the action it's bound to by default", () => {
-    const { core } = startCore(undefined, '{ "keyBindings": { "closeSession": "Cmd+W" } }')
+    const { core } = startWithKeyboardShortcuts('{ "closeSession": "Cmd+W" }')
     const sessionId = core.state().sessions[0].id
     core.splitPane(sessionId, 'vertical')
 
@@ -1108,73 +1162,55 @@ describe('key bindings', () => {
   })
 
   it("reject unknown actions, shortcuts without a modifier or that can't be read, and repeated shortcuts", () => {
-    const { core, effects } = startCore(
-      undefined,
-      `{
-        "keyBindings": {
-          "closeSession": "Cmd+W",
-          "launchRockets": "Cmd+R",
-          "newTab": "T",
-          "nextTab": "Cmd+Hyper+]",
-          "previousTab": 42,
-          "renameTab": "Cmd+W",
-        },
-      }`
-    )
+    const { core, effects } = startWithKeyboardShortcuts(`{
+      "closeSession": "Cmd+W",
+      "launchRockets": "Cmd+R",
+      "newTab": "T",
+      "nextTab": "Cmd+Hyper+]",
+      "previousTab": 42,
+      "renameTab": "Cmd+W",
+    }`)
     const sessionId = core.state().sessions[0].id
 
     core.keyPressed(sessionId, press('{', 'BracketLeft', 'meta', 'shift'))
     core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))
 
     expect(effects).toEqual([
-      {
-        type: 'settingsRejected',
-        settings: [
-          'keyBindings.launchRockets',
-          'keyBindings.newTab',
-          'keyBindings.nextTab',
-          'keyBindings.previousTab',
-          'keyBindings.renameTab',
-        ],
-      },
+      { type: 'keyboardShortcutsRejected', actions: ['launchRockets', 'newTab', 'nextTab', 'previousTab', 'renameTab'] },
     ])
     expect(core.state().sessions[0].tabs).toHaveLength(2)
     expect(core.state().sessions[0].focusedTabId).toBe(core.state().sessions[0].tabs[1].id)
   })
 
   it('bind Clear Screen and reject Clear Scrollback, which it replaced', () => {
-    const { core, effects } = startCore(
-      undefined,
-      '{ "keyBindings": { "clearScreen": "Cmd+L", "clearScrollback": "Cmd+Shift+L" } }'
-    )
+    const { core, effects } = startWithKeyboardShortcuts('{ "clearScreen": "Cmd+L", "clearScrollback": "Cmd+Shift+L" }')
     const sessionId = core.state().sessions[0].id
     const paneId = core.state().sessions[0].tabs[0].focusedPaneId
 
     core.keyPressed(sessionId, press('l', 'KeyL', 'meta'))
 
     expect(effects).toEqual([
-      { type: 'settingsRejected', settings: ['keyBindings.clearScrollback'] },
+      { type: 'keyboardShortcutsRejected', actions: ['clearScrollback'] },
       { type: 'clearScreen', sessionId, paneId },
     ])
   })
 
   it("reject shortcuts without Cmd or Ctrl, which would take typed characters from the Pane's terminal", () => {
-    const { core, effects } = startCore(
-      undefined,
-      '{ "keyBindings": { "newTab": "Shift+A", "nextTab": "Alt+X", "previousTab": "Ctrl+Shift+Left" } }'
+    const { core, effects } = startWithKeyboardShortcuts(
+      '{ "newTab": "Shift+A", "nextTab": "Alt+X", "previousTab": "Ctrl+Shift+Left" }'
     )
     const sessionId = core.state().sessions[0].id
 
     expect(core.keyPressed(sessionId, press('A', 'KeyA', 'shift'))).toBe(false)
     expect(core.keyPressed(sessionId, press('≈', 'KeyX', 'alt'))).toBe(false)
-    expect(effects).toEqual([{ type: 'settingsRejected', settings: ['keyBindings.newTab', 'keyBindings.nextTab'] }])
+    expect(effects).toEqual([{ type: 'keyboardShortcutsRejected', actions: ['newTab', 'nextTab'] }])
   })
 
-  it("reject key bindings that aren't an object, keeping every default", () => {
-    const { core, effects } = startCore(undefined, '{ "keyBindings": ["Cmd+K"] }')
+  it("keep every default when the keyboard shortcuts file isn't an object", () => {
+    const { core, effects } = startWithKeyboardShortcuts('["Cmd+K"]')
 
     expect(core.keyPressed(core.state().sessions[0].id, press('k', 'KeyK', 'meta'))).toBe(true)
-    expect(effects[0]).toEqual({ type: 'settingsRejected', settings: ['keyBindings'] })
+    expect(effects[0]).toEqual({ type: 'keyboardShortcutsUnreadable' })
   })
 })
 
@@ -2441,12 +2477,12 @@ describe('quitting', () => {
       expect(shellHost.stopped).toHaveLength(5)
     })
 
-    it('has no shortcut by default, and takes one from the key bindings', () => {
+    it('has no shortcut by default, and takes one from the keyboard shortcuts file', () => {
       const { core, effects } = startCore()
       const sessionId = core.state().sessions[0].id
 
       expect(core.keyPressed(sessionId, press('q', 'KeyQ', 'meta', 'alt'))).toBe(false)
-      core.configChanged('{ "keyBindings": { "quitAndEndShells": "Cmd+Alt+Q" } }')
+      core.keyboardShortcutsChanged('{ "quitAndEndShells": "Cmd+Alt+Q" }')
       core.keyPressed(sessionId, press('q', 'KeyQ', 'meta', 'alt'))
 
       expect(effects).toEqual([{ type: 'saveForQuit', endShells: true }])
@@ -2616,7 +2652,7 @@ function actionLabels (core: ReturnType<typeof startCore>['core']) {
   return core.paletteResults('').flatMap((result) => (result.type === 'action' ? [result.label] : []))
 }
 
-describe('the config file', () => {
+describe('the settings file', () => {
   // Sessions `b`, then `a`, so the cycle order shows whether `created` took effect.
   function startWithTwoSessions () {
     const started = startCore()
@@ -2635,7 +2671,7 @@ describe('the config file', () => {
   it('accepts comments and trailing commas, leaving comment markers inside strings alone', () => {
     const { core, effects } = startWithTwoSessions()
 
-    core.configChanged(`{
+    core.settingsChanged(`{
       // How Sessions are cycled.
       "session": { "cycleOrder": /* by creation */ "created" },
       "shell": { "program": "/opt/homebrew/bin/fish // not a comment" },
@@ -2648,7 +2684,7 @@ describe('the config file', () => {
   it('falls back to the default for an invalid value, telling the user which settings were rejected', () => {
     const { core, effects } = startWithTwoSessions()
 
-    core.configChanged('{ "session": { "cycleOrder": "random" }, "colour": "blue" }')
+    core.settingsChanged('{ "session": { "cycleOrder": "random" }, "colour": "blue" }')
 
     expect(names(core)).toEqual(['a', 'b'])
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['session.cycleOrder', 'colour'] }])
@@ -2657,7 +2693,7 @@ describe('the config file', () => {
   it('takes a group setting only some of its settings, the rest at their defaults', () => {
     const { core, effects } = startWithTwoSessions()
 
-    core.configChanged('{ "pane": { "scrollBar": "visible" } }')
+    core.settingsChanged('{ "pane": { "scrollBar": "visible" } }')
 
     expect(core.settings().pane).toEqual({ ...defaultSettings.pane, scrollBar: 'visible' })
     expect(core.settings().session).toEqual(defaultSettings.session)
@@ -2667,7 +2703,7 @@ describe('the config file', () => {
   it('rejects a group that is no object by its name, keeping its settings at their defaults', () => {
     const { core, effects } = startWithTwoSessions()
 
-    core.configChanged('{ "pane": "x", "session": { "cycleOrder": "created" } }')
+    core.settingsChanged('{ "pane": "x", "session": { "cycleOrder": "created" } }')
 
     expect(core.settings().pane).toEqual(defaultSettings.pane)
     expect(names(core)).toEqual(['b', 'a'])
@@ -2677,7 +2713,7 @@ describe('the config file', () => {
   it("rejects a group's invalid and unknown settings by dotted name, keeping the group's others", () => {
     const { core, effects } = startWithTwoSessions()
 
-    core.configChanged('{ "pane": { "scrollBar": 3, "padding": "none", "foo": 1 } }')
+    core.settingsChanged('{ "pane": { "scrollBar": 3, "padding": "none", "foo": 1 } }')
 
     expect(core.settings().pane).toEqual({ ...defaultSettings.pane, padding: 'none' })
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['pane.scrollBar', 'pane.foo'] }])
@@ -2686,7 +2722,7 @@ describe('the config file', () => {
   it('rejects a setting by its name from before settings were grouped', () => {
     const { core, effects } = startWithTwoSessions()
 
-    core.configChanged('{ "paneScrollBar": "visible", "loginLaunch": "shown" }')
+    core.settingsChanged('{ "paneScrollBar": "visible", "loginLaunch": "shown" }')
 
     expect(core.settings().pane.scrollBar).toBe('none')
     expect(core.settings().loginLaunch).toEqual(defaultSettings.loginLaunch)
@@ -2697,13 +2733,13 @@ describe('the config file', () => {
   it("keeps the settings from before for a file that isn't a JSON object, telling the user", () => {
     for (const config of ['{ "session": { "cycleOrder": "created" } ', '["created"]', 'null']) {
       const { core, effects } = startWithTwoSessions()
-      core.configChanged('{ "session": { "cycleOrder": "created" }, "pane": { "scrollbackLines": "unlimited" } }')
+      core.settingsChanged('{ "session": { "cycleOrder": "created" }, "pane": { "scrollbackLines": "unlimited" } }')
 
-      core.configChanged(config)
+      core.settingsChanged(config)
 
       expect(names(core)).toEqual(['b', 'a'])
       expect(core.settings().pane.scrollbackLines).toBe(1_000_000)
-      expect(effects).toEqual([{ type: 'configUnreadable' }])
+      expect(effects).toEqual([{ type: 'settingsUnreadable' }])
     }
   })
 
@@ -2711,17 +2747,17 @@ describe('the config file', () => {
     const { core, effects } = startCore(undefined, '{ broken')
 
     expect(core.settings().session.cycleOrder).toBe('alphabetical')
-    expect(effects).toEqual([{ type: 'configUnreadable' }])
+    expect(effects).toEqual([{ type: 'settingsUnreadable' }])
   })
 
   it("keeps the settings from before when the file exists but can't be opened, telling the user", () => {
     const { core, effects } = startWithTwoSessions()
-    core.configChanged('{ "session": { "cycleOrder": "created" } }')
+    core.settingsChanged('{ "session": { "cycleOrder": "created" } }')
 
-    core.configUnreadable()
+    core.settingsUnreadable()
 
     expect(names(core)).toEqual(['b', 'a'])
-    expect(effects).toEqual([{ type: 'configUnreadable' }])
+    expect(effects).toEqual([{ type: 'settingsUnreadable' }])
   })
 })
 
@@ -2742,9 +2778,9 @@ describe('the shell program setting', () => {
     const { core, shellHost } = startCore()
     const sessionId = core.state().sessions[0].id
 
-    core.configChanged('{ "shell": { "program": "/bin/bash" } }')
+    core.settingsChanged('{ "shell": { "program": "/bin/bash" } }')
     core.newTab(sessionId)
-    core.configChanged(undefined)
+    core.settingsChanged(undefined)
     core.splitPane(sessionId, 'vertical')
 
     expect(shellHost.started.map((started) => started.shell)).toEqual([undefined, '/bin/bash', undefined])
@@ -2754,7 +2790,7 @@ describe('the shell program setting', () => {
   it("rejects a program that isn't a non-empty string, starting the login shell instead", () => {
     const { core, shellHost, effects } = startCore(undefined, '{ "shell": { "program": " " } }')
 
-    core.configChanged('{ "shell": { "program": 42 } }')
+    core.settingsChanged('{ "shell": { "program": 42 } }')
 
     expect(shellHost.started[0].shell).toBeUndefined()
     expect(effects).toEqual([
@@ -2805,7 +2841,7 @@ describe('the scrollback lines setting', () => {
   it("caps each Pane's scrollback at the configured number of lines from the next report on", () => {
     const { core } = startCore()
 
-    core.configChanged('{ "pane": { "scrollbackLines": 3 }}')
+    core.settingsChanged('{ "pane": { "scrollbackLines": 3 }}')
 
     expect(reportLines(core, 5)).toEqual(['line 3', 'line 4', 'line 5'])
     expect(core.settings().pane.scrollbackLines).toBe(3)
@@ -2834,7 +2870,7 @@ describe('the Pane padding setting', () => {
     expect(core.settings().pane.padding).toBe('padded')
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['pane.padding'] }])
 
-    core.configChanged('{ "pane": { "padding": "none" } }')
+    core.settingsChanged('{ "pane": { "padding": "none" } }')
 
     expect(core.settings().pane.padding).toBe('none')
   })
@@ -2846,7 +2882,7 @@ describe('the Pane scroll bar setting', () => {
     expect(core.settings().pane.scrollBar).toBe('none')
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['pane.scrollBar'] }])
 
-    core.configChanged('{ "pane": { "scrollBar": "visible" } }')
+    core.settingsChanged('{ "pane": { "scrollBar": "visible" } }')
 
     expect(core.settings().pane.scrollBar).toBe('visible')
   })
@@ -2857,7 +2893,7 @@ describe('the background settings', () => {
     const { core } = startCore()
     expect(core.settings().background.transparency).toBe(25)
 
-    core.configChanged('{ "background": { "transparency": 60 } }')
+    core.settingsChanged('{ "background": { "transparency": 60 } }')
 
     expect(core.settings().background.transparency).toBe(60)
   })
@@ -2876,7 +2912,7 @@ describe('the background settings', () => {
     expect(core.settings().background.effect).toBe('blur')
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['background.effect'] }])
 
-    core.configChanged('{ "background": { "effect": "none" } }')
+    core.settingsChanged('{ "background": { "effect": "none" } }')
 
     expect(core.settings().background.effect).toBe('none')
   })
@@ -2886,7 +2922,7 @@ describe('the background settings', () => {
     expect(core.settings().background.blurRadius).toBe(15)
 
     for (const radius of [1, 64]) {
-      core.configChanged(`{ "background": { "blurRadius": ${radius} } }`)
+      core.settingsChanged(`{ "background": { "blurRadius": ${radius} } }`)
 
       expect(core.settings().background.blurRadius).toBe(radius)
     }
@@ -2938,10 +2974,10 @@ describe('Themes', () => {
     })
   })
 
-  it("applies the Theme the config file's theme setting names, edited by hand", () => {
+  it("applies the Theme the settings file's theme setting names, edited by hand", () => {
     const { core, effects } = startCore()
 
-    core.configChanged('{ "theme": "Tokyo Night" }')
+    core.settingsChanged('{ "theme": "Tokyo Night" }')
 
     expect(core.theme()).toMatchObject({ name: 'Tokyo Night', terminal: { background: '#1a1b26' } })
     expect(effects).toEqual([{ type: 'applyTheme', theme: expect.objectContaining({ name: 'Tokyo Night' }) }])
@@ -2959,7 +2995,7 @@ describe('Themes', () => {
     const { core, effects } = startCore(undefined, '{ "theme": "Gruvbox" }')
     effects.length = 0
 
-    core.configChanged('{ "theme": "Dracula", "session": { "cycleOrder": "random" } }')
+    core.settingsChanged('{ "theme": "Dracula", "session": { "cycleOrder": "random" } }')
 
     expect(core.theme().name).toBe('Default')
     expect(effects).toEqual([
@@ -3004,7 +3040,7 @@ describe('Themes', () => {
         }`,
       },
     ])
-    core.configChanged('{ "theme": "Dracula" }')
+    core.settingsChanged('{ "theme": "Dracula" }')
 
     expect(core.theme()).toEqual({
       name: 'Dracula',
@@ -3028,7 +3064,7 @@ describe('Themes', () => {
     }
 
     core.themeFilesChanged([{ fileName: 'dracula.jsonc', text: JSON.stringify(dracula) }])
-    core.configChanged('{ "theme": "Dracula" }')
+    core.settingsChanged('{ "theme": "Dracula" }')
 
     expect(core.theme()).toEqual({
       name: 'Dracula',
@@ -3054,7 +3090,7 @@ describe('Themes', () => {
   it("gives each built-in Theme an accent, for the Session's label and the focused Tab, and a text colour on it", () => {
     const { core } = startCore()
     const accents = ['Default', 'Catppuccin', 'Tokyo Night', 'Rosé Pine', 'Gruvbox'].map((name) => {
-      core.configChanged(JSON.stringify({ theme: name }))
+      core.settingsChanged(JSON.stringify({ theme: name }))
       const { accent, accentText } = core.theme().chrome
       return { name, accent, accentText }
     })
@@ -3072,7 +3108,7 @@ describe('Themes', () => {
     const { core } = startCore()
     core.themeFilesChanged([{ fileName: 'nord.jsonc', text: '{ "name": "Nord" }' }])
     const banners = ['Default', 'Catppuccin', 'Tokyo Night', 'Rosé Pine', 'Gruvbox', 'Nord'].map((name) => {
-      core.configChanged(JSON.stringify({ theme: name }))
+      core.settingsChanged(JSON.stringify({ theme: name }))
       const { sessionBannerBackground, sessionBannerText } = core.theme().chrome
       return { name, sessionBannerBackground, sessionBannerText }
     })
@@ -3095,7 +3131,7 @@ describe('Themes', () => {
     }
 
     core.themeFilesChanged([{ fileName: 'nord.jsonc', text: JSON.stringify(nord) }])
-    core.configChanged('{ "theme": "Nord" }')
+    core.settingsChanged('{ "theme": "Nord" }')
 
     expect(core.theme().chrome).toMatchObject({ accent: '#ffffffd9', accentText: '#000000' })
     expect(core.theme().chrome).not.toHaveProperty('focusedTabText')
@@ -3186,7 +3222,7 @@ describe('Themes', () => {
     core.themeFilesChanged([nord])
 
     expect(core.theme().name).toBe('Catppuccin')
-    expect((effects as Effect[]).some((effect) => effect.type === 'writeConfig')).toBe(false)
+    expect((effects as Effect[]).some((effect) => effect.type === 'writeSettings')).toBe(false)
   })
 
   it('marks the Theme the theme setting puts in effect, not the one previewed', () => {
@@ -3204,7 +3240,7 @@ describe('Themes', () => {
     expect(inEffect(core.themeResults(''))).toEqual(['theme Default'])
   })
 
-  it("choosing a Theme keeps it, setting it in the config file with the file's comments and other settings kept", () => {
+  it("choosing a Theme keeps it, setting it in the settings file with the file's comments and other settings kept", () => {
     const { core, effects } = startCore(
       undefined,
       `{
@@ -3224,31 +3260,31 @@ describe('Themes', () => {
   "session": { "cycleOrder": "created" },
 }
 `
-    core.configChanged(written)
+    core.settingsChanged(written)
 
     expect(core.theme().name).toBe('Gruvbox')
     expect(core.settings().theme).toBe('Gruvbox')
     expect(effects).toEqual([
       { type: 'applyTheme', theme: expect.objectContaining({ name: 'Gruvbox' }) },
-      { type: 'writeConfig', text: written },
+      { type: 'writeSettings', text: written },
     ])
   })
 
-  it("choosing a Theme adds the theme setting to a config file without it, or writes a file with it when there's none", () => {
+  it("choosing a Theme adds the theme setting to a settings file without it, or writes a file with it when there's none", () => {
     const { core, effects } = startCore(undefined, '{\n  // Mine.\n    "session": { "cycleOrder": "created" } // by creation\n}\n')
-    const writes = () => (effects as Effect[]).flatMap((effect) => (effect.type === 'writeConfig' ? [effect.text] : []))
+    const writes = () => (effects as Effect[]).flatMap((effect) => (effect.type === 'writeSettings' ? [effect.text] : []))
 
     chooseTheme(core, 'Gruvbox')
-    core.configChanged(undefined)
+    core.settingsChanged(undefined)
     chooseTheme(core, 'Rosé Pine')
-    core.configChanged('{}')
+    core.settingsChanged('{}')
     chooseTheme(core, 'Catppuccin')
 
     expect(writes()).toEqual([
       '{\n  // Mine.\n    "session": { "cycleOrder": "created" }, // by creation\n    "theme": "Gruvbox"\n}\n',
       `{
   // Your editor suggests every setting and its default from the schema.
-  "$schema": "./config.schema.json",
+  "$schema": "./settings.schema.json",
   "theme": "Rosé Pine"
 }
 `,
@@ -3256,7 +3292,7 @@ describe('Themes', () => {
     ])
   })
 
-  it('keeps the Theme chosen when the Theme files change before the config file is read again', () => {
+  it('keeps the Theme chosen when the Theme files change before the settings file is read again', () => {
     const { core } = startCore(undefined, '{ "theme": "Catppuccin" }')
 
     chooseTheme(core, 'Gruvbox')
@@ -3266,28 +3302,28 @@ describe('Themes', () => {
   })
 
   // A save caught halfway through an edit mustn't be written over with the settings from before it.
-  it("choosing a Theme while the config file can't be read applies it without writing the file, telling the user", () => {
+  it("choosing a Theme while the settings file can't be read applies it without writing the file, telling the user", () => {
     const { core, effects } = startCore(undefined, '{ "session": { "cycleOrder": "created" } }')
 
-    core.configChanged('{ "cycleOrder": ')
+    core.settingsChanged('{ "cycleOrder": ')
     effects.length = 0
     chooseTheme(core, 'Gruvbox')
-    core.configUnreadable()
+    core.settingsUnreadable()
     chooseTheme(core, 'Catppuccin')
 
     expect(core.theme().name).toBe('Catppuccin')
     expect(effects).toEqual([
       { type: 'applyTheme', theme: expect.objectContaining({ name: 'Gruvbox' }) },
-      { type: 'configUnreadable' },
-      { type: 'configUnreadable' },
+      { type: 'settingsUnreadable' },
+      { type: 'settingsUnreadable' },
       { type: 'applyTheme', theme: expect.objectContaining({ name: 'Catppuccin' }) },
-      { type: 'configUnreadable' },
+      { type: 'settingsUnreadable' },
     ])
   })
 
-  it("keeps the Theme chosen while the config file can't be read when the Theme files change", () => {
+  it("keeps the Theme chosen while the settings file can't be read when the Theme files change", () => {
     const { core } = startCore(undefined, '{ "theme": "Tokyo Night" }')
-    core.configUnreadable()
+    core.settingsUnreadable()
 
     chooseTheme(core, 'Gruvbox')
     core.themeFilesChanged([{ fileName: 'nord.jsonc', text: '{ "name": "Nord" }' }])
@@ -3578,7 +3614,7 @@ describe('renaming a Session', () => {
   })
 })
 
-// The Session's Root directory set at ~/code/api, with its Pane moved on to ~/code/api/src. A config file's text is read
+// The Session's Root directory set at ~/code/api, with its Pane moved on to ~/code/api/src. A settings file's text is read
 // before starting, as `startCore` reads it.
 function startWithRoot (config?: string) {
   const started = startCore(undefined, config)
@@ -4003,7 +4039,7 @@ describe('the new Tab directory setting', () => {
   it('applies to the next Tab once changed', () => {
     const { core, shellHost, sessionId } = startWithRoot()
 
-    core.configChanged('{ "tab": { "startDirectory": "home" } }')
+    core.settingsChanged('{ "tab": { "startDirectory": "home" } }')
     core.newTab(sessionId)
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me')
@@ -4055,7 +4091,7 @@ describe('the split Pane directory setting', () => {
   it('applies to the next split once changed', () => {
     const { core, shellHost, sessionId } = startWithRoot()
 
-    core.configChanged('{ "pane": { "startDirectory": "root" } }')
+    core.settingsChanged('{ "pane": { "startDirectory": "root" } }')
     core.splitPane(sessionId, 'vertical')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api')
@@ -4161,7 +4197,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       core.newSession()
       const rooted = core.state().sessions[3].id
       chooseAction(core, 'Set Session Root')
-      core.configChanged('{ "session": { "withoutNameOrRootOnClose": "delete" } }')
+      core.settingsChanged('{ "session": { "withoutNameOrRootOnClose": "delete" } }')
       before.effects.length = 0
 
       core.quitConfirmed()
@@ -4271,7 +4307,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       const { core } = relaunchWith(before.stateStore, (session) =>
         session.id === unnamed ? { ...session, rootDirectory: '/Users/me/code/api' } : session
       )
-      core.configChanged('{ "session": { "withoutNameOrRootOnClose": "delete" } }')
+      core.settingsChanged('{ "session": { "withoutNameOrRootOnClose": "delete" } }')
       chooseAction(core, 'Clear Session Root')
 
       core.closeSession(unnamed)
@@ -4345,7 +4381,7 @@ describe('the Command Palette', () => {
       { type: 'session', sessionId: old, label: 'old', closed: true, current: false, activity: false },
     ])
 
-    core.configChanged('{ "session": { "cycleOrder": "created" } }')
+    core.settingsChanged('{ "session": { "cycleOrder": "created" } }')
     expect(summarize(core.paletteResults('ss '))).toEqual([
       'session web',
       'session api',
@@ -4371,7 +4407,7 @@ describe('the Command Palette', () => {
       'session web',
     ])
 
-    core.configChanged('{ "session": { "cycleOrder": "created" } }')
+    core.settingsChanged('{ "session": { "cycleOrder": "created" } }')
     expect(summarize(core.paletteResults('ss '))).toEqual([
       'session api',
       'session Session 1 (~)',
@@ -4396,7 +4432,7 @@ describe('the Command Palette', () => {
   describe('the Session search order setting', () => {
     it('set to cycle, narrows with `ss ` to every Session in cycle order alone, Open and Closed together', () => {
       const { core } = startWithPaletteSessions()
-      core.configChanged('{ "commandPalette": { "sessionSearchOrder": "cycle" } }')
+      core.settingsChanged('{ "commandPalette": { "sessionSearchOrder": "cycle" } }')
 
       expect(summarize(core.paletteResults('ss '))).toEqual([
         'session api',
@@ -4496,11 +4532,11 @@ describe('the Command Palette', () => {
       expect(currentIn(core.paletteResults('tt '))).toEqual(['tab vim'])
       expect(currentIn(core.paletteResults('pp '))).toEqual(['pane vim'])
 
-      core.configChanged('{ "commandPalette": { "paneSearchScope": "currentSession" } }')
+      core.settingsChanged('{ "commandPalette": { "paneSearchScope": "currentSession" } }')
       expect(summarize(core.paletteResults('pp '))).toEqual(['pane web', 'pane src', 'pane vim'])
       expect(currentIn(core.paletteResults('pp '))).toEqual(['pane vim'])
 
-      core.configChanged('{ "commandPalette": { "tabSearchScope": "currentSession", "paneSearchScope": "currentTab" } }')
+      core.settingsChanged('{ "commandPalette": { "tabSearchScope": "currentSession", "paneSearchScope": "currentTab" } }')
       expect(summarize(core.paletteResults('tt '))).toEqual(['tab web', 'tab vim'])
       expect(currentIn(core.paletteResults('tt '))).toEqual(['tab vim'])
       expect(summarize(core.paletteResults('pp '))).toEqual(['pane src', 'pane vim'])
@@ -4530,21 +4566,21 @@ describe('the Command Palette', () => {
       expect(core.settings().commandPalette.nesting).toBe('flat')
     })
 
-    it('set to nested, nests them, going back to flat once the config file is gone', () => {
+    it('set to nested, nests them, going back to flat once the settings file is gone', () => {
       const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
       expect(core.settings().commandPalette.nesting).toBe('nested')
 
-      core.configChanged(undefined)
+      core.settingsChanged(undefined)
 
       expect(core.settings().commandPalette.nesting).toBe('flat')
     })
 
-    it('set to hidden, hides them, going back to flat once the config file is gone', () => {
+    it('set to hidden, hides them, going back to flat once the settings file is gone', () => {
       const { core, effects } = startCore(undefined, '{ "commandPalette": { "nesting": "hidden" } }')
       expect(core.settings().commandPalette.nesting).toBe('hidden')
       expect(effects).toEqual([])
 
-      core.configChanged(undefined)
+      core.settingsChanged(undefined)
 
       expect(core.settings().commandPalette.nesting).toBe('flat')
     })
@@ -4562,7 +4598,7 @@ describe('the Command Palette', () => {
         .filter((result) => result.startsWith('action '))
         .map((result) => `0 ${result}`)
 
-      core.configChanged('{ "commandPalette": { "nesting": "nested" } }')
+      core.settingsChanged('{ "commandPalette": { "nesting": "nested" } }')
 
       expect(outline(core.paletteResults(''))).toEqual([
         '0 session api',
@@ -4584,7 +4620,7 @@ describe('the Command Palette', () => {
         .filter((result) => result.startsWith('action '))
         .map((result) => `- ${result}`)
 
-      core.configChanged('{ "commandPalette": { "nesting": "hidden" } }')
+      core.settingsChanged('{ "commandPalette": { "nesting": "hidden" } }')
 
       const results = core.paletteResults('')
       expect(results).toEqual(flat.filter((result) => result.type === 'session' || result.type === 'action'))
@@ -4601,14 +4637,14 @@ describe('the Command Palette', () => {
       const { core } = startWithPaletteSessions()
       const queries = ['w', 'ss ', 'tt ', 'pp ', 'pp src']
       const scoped = '"tabSearchScope": "currentSession", "paneSearchScope": "currentTab"'
-      core.configChanged(`{ "commandPalette": { ${scoped} } }`)
+      core.settingsChanged(`{ "commandPalette": { ${scoped} } }`)
       const flat = queries.map((query) => core.paletteResults(query))
       const empty = core.paletteResults('')
 
-      core.configChanged(`{ "commandPalette": { "nesting": "hidden", ${scoped} } }`)
+      core.settingsChanged(`{ "commandPalette": { "nesting": "hidden", ${scoped} } }`)
 
       expect(queries.map((query) => core.paletteResults(query))).toEqual(flat)
-      core.configChanged(`{ "commandPalette": { ${scoped} } }`)
+      core.settingsChanged(`{ "commandPalette": { ${scoped} } }`)
       expect(core.paletteResults('')).toEqual(empty)
     })
 
@@ -4630,7 +4666,7 @@ describe('the Command Palette', () => {
     it("set to nested, leaves out a Session's only Tab, its Panes in its place under the Session", () => {
       const { core, left, topRight, bottomRight } = startWithThreePanes()
 
-      core.configChanged('{ "commandPalette": { "nesting": "nested" } }')
+      core.settingsChanged('{ "commandPalette": { "nesting": "nested" } }')
 
       const results = core.paletteResults('')
       expect(outline(results.slice(0, 4))).toEqual([
@@ -4652,7 +4688,7 @@ describe('the Command Palette', () => {
       const queries = ['w', 'ss ', 'tt ', 'pp ', 'pp src']
       const flat = queries.map((query) => core.paletteResults(query))
 
-      core.configChanged('{ "commandPalette": { "nesting": "nested" } }')
+      core.settingsChanged('{ "commandPalette": { "nesting": "nested" } }')
 
       expect(queries.map((query) => core.paletteResults(query))).toEqual(flat)
       expect(outline(core.paletteResults('tt '))).toEqual(['- tab api', '- tab web', '- tab vim', '- tab me'])
@@ -4674,7 +4710,7 @@ describe('the Command Palette', () => {
 
     it('set to nested, choosing a nested Tab or Pane in another Session makes it current, as choosing it flat does', () => {
       const { core, effects, web } = startWithPaletteSessions()
-      core.configChanged('{ "commandPalette": { "nesting": "nested" } }')
+      core.settingsChanged('{ "commandPalette": { "nesting": "nested" } }')
       const nested = (type: string, label: string) =>
         core.paletteResults('').find((result) => result.type === type && result.label === label && 'level' in result)!
 
@@ -4691,12 +4727,12 @@ describe('the Command Palette', () => {
   })
 
   describe('the palette kind markers setting', () => {
-    it('is off by default, and on once set, going back to off once the config file is gone', () => {
+    it('is off by default, and on once set, going back to off once the settings file is gone', () => {
       const { core, effects } = startCore(undefined, '{ "commandPalette": { "kindMarkers": true } }')
       expect(core.settings().commandPalette.kindMarkers).toBe(true)
       expect(effects).toEqual([])
 
-      core.configChanged(undefined)
+      core.settingsChanged(undefined)
 
       expect(core.settings().commandPalette.kindMarkers).toBe(false)
     })
@@ -4711,7 +4747,7 @@ describe('the Command Palette', () => {
     it('set on, marks each Session with Ⓢ, Tab with Ⓣ and Pane with Ⓟ, the Current ones too, and no app action', () => {
       const { core } = startWithPaletteSessions()
 
-      core.configChanged('{ "commandPalette": { "kindMarkers": true } }')
+      core.settingsChanged('{ "commandPalette": { "kindMarkers": true } }')
 
       const results = core.paletteResults('')
       expect(outline(results.filter((result) => result.type !== 'action'), 'marker')).toEqual([
@@ -4736,7 +4772,7 @@ describe('the Command Palette', () => {
       const { core } = startWithPaletteSessions()
       const queries = ['', 'w', 'ss ', 'tt ', 'pp ', 'pp src']
 
-      core.configChanged('{ "commandPalette": { "kindMarkers": true, "nesting": "hidden" } }')
+      core.settingsChanged('{ "commandPalette": { "kindMarkers": true, "nesting": "hidden" } }')
 
       for (const query of queries) {
         expect(core.paletteResults(query).filter((result) => 'marker' in result)).toEqual([])
@@ -4746,7 +4782,7 @@ describe('the Command Palette', () => {
     it('set on with the palette nesting setting nested, marks the nested Tabs and Panes too', () => {
       const { core } = startWithPaletteSessions()
 
-      core.configChanged('{ "commandPalette": { "kindMarkers": true, "nesting": "nested" } }')
+      core.settingsChanged('{ "commandPalette": { "kindMarkers": true, "nesting": "nested" } }')
 
       expect(outline(core.paletteResults('').filter((result) => result.type !== 'action'), 'marker')).toEqual([
         'Ⓢ session api',
@@ -4765,7 +4801,7 @@ describe('the Command Palette', () => {
       const expected: Record<string, string> = { session: 'Ⓢ', tab: 'Ⓣ', pane: 'Ⓟ', action: '-' }
 
       for (const nesting of ['flat', 'nested']) {
-        core.configChanged(`{ "commandPalette": { "kindMarkers": true, "nesting": "${nesting}" } }`)
+        core.settingsChanged(`{ "commandPalette": { "kindMarkers": true, "nesting": "${nesting}" } }`)
 
         const searched = core.paletteResults('w')
         expect(new Set(searched.map((result) => result.type))).toEqual(new Set(['session', 'tab', 'pane', 'action']))
@@ -4780,7 +4816,7 @@ describe('the Command Palette', () => {
   describe('the Tab search scope setting', () => {
     it('set to currentSession, narrows with `tt ` to the Tabs of the Current Session alone', () => {
       const { core } = startWithPaletteSessions()
-      core.configChanged('{ "commandPalette": { "tabSearchScope": "currentSession" } }')
+      core.settingsChanged('{ "commandPalette": { "tabSearchScope": "currentSession" } }')
 
       expect(summarize(core.paletteResults('tt '))).toEqual(['tab me'])
 
@@ -4802,7 +4838,7 @@ describe('the Command Palette', () => {
   describe('the Pane search scope setting', () => {
     it('set to currentSession, narrows with `pp ` to the Panes of the Current Session alone', () => {
       const { core } = startWithPaletteSessions()
-      core.configChanged('{ "commandPalette": { "paneSearchScope": "currentSession" } }')
+      core.settingsChanged('{ "commandPalette": { "paneSearchScope": "currentSession" } }')
 
       expect(summarize(core.paletteResults('pp '))).toEqual(['pane me'])
 
@@ -4815,7 +4851,7 @@ describe('the Command Palette', () => {
 
     it('set to currentTab, narrows with `pp ` to the Panes of the Current Tab alone', () => {
       const { core, web } = startWithPaletteSessions()
-      core.configChanged('{ "commandPalette": { "paneSearchScope": "currentTab" } }')
+      core.settingsChanged('{ "commandPalette": { "paneSearchScope": "currentTab" } }')
       core.focusNextSession()
       core.focusNextSession()
 
@@ -4887,6 +4923,7 @@ describe('the Command Palette', () => {
       'action Reset Command Palette Position',
       'action Open Settings',
       'action Open Settings (JSON)',
+      'action Open Keyboard Shortcuts (JSON)',
       'action Show Build',
       'action Quit Blind',
       'action Quit and End Shells',
@@ -4901,12 +4938,12 @@ describe('the Command Palette', () => {
     expect(effects).toEqual([{ type: 'pickSetting', sessionId: core.state().currentSessionId }])
   })
 
-  it('choosing Open Settings (JSON) opens the config file', () => {
+  it('choosing Open Settings (JSON) opens the settings file', () => {
     const { core, effects } = startCore()
 
     chooseAction(core, 'Open Settings (JSON)')
 
-    expect(effects).toEqual([{ type: 'openConfigFile' }])
+    expect(effects).toEqual([{ type: 'openSettingsFile' }])
   })
 
   it('choosing Reset Command Palette Position puts the Command Palette back where it starts', () => {
@@ -4955,6 +4992,7 @@ describe('the Command Palette', () => {
       'action Reset Command Palette Position',
       'action Open Settings',
       'action Open Settings (JSON)',
+      'action Open Keyboard Shortcuts (JSON)',
     ])
     expect(summarize(core.paletteResults('ab'))).toEqual([
       'action Focus Pane Above',
@@ -5150,24 +5188,30 @@ describe("the menu bar icon's menu", () => {
     expect(effects).toEqual([{ type: 'showApp', sessionId: session.id }])
   })
 
-  it('offers New Session, Open Settings (JSON), Quit Blind and Quit and End Shells after the Sessions, under their Command Palette labels', () => {
+  it('offers New Session, Open Settings (JSON), Open Keyboard Shortcuts (JSON), Quit Blind and Quit and End Shells after the Sessions, under their Command Palette labels', () => {
     const { core } = startCore()
 
     expect(core.menuBar().actions.map((action) => action.label)).toEqual([
       'New Session',
       'Open Settings (JSON)',
+      'Open Keyboard Shortcuts (JSON)',
       'Quit Blind',
       'Quit and End Shells',
     ])
   })
 
-  it('opens the config file and quits', () => {
+  it('opens the settings file and the keyboard shortcuts file, and quits', () => {
     const { core, effects } = startCore()
 
     core.menuBarActionChosen('openSettingsJson')
+    core.menuBarActionChosen('openKeyboardShortcutsJson')
     core.menuBarActionChosen('quit')
 
-    expect(effects).toEqual([{ type: 'openConfigFile' }, { type: 'saveForQuit' }])
+    expect(effects).toEqual([
+      { type: 'openSettingsFile' },
+      { type: 'openKeyboardShortcutsFile' },
+      { type: 'saveForQuit' },
+    ])
   })
 })
 
@@ -5176,8 +5220,8 @@ describe('the menu bar icon', () => {
     const { core, effects } = startCore()
     expect(core.menuBarIcon()).toBe('monochrome')
 
-    core.configChanged('{ "menuBarIcon": "colour" }')
-    core.configChanged('{ "menuBarIcon": "colour", "session": { "cycleOrder": "created" } }')
+    core.settingsChanged('{ "menuBarIcon": "colour" }')
+    core.settingsChanged('{ "menuBarIcon": "colour", "session": { "cycleOrder": "created" } }')
 
     expect(core.menuBarIcon()).toBe('colour')
     expect(effects).toEqual([{ type: 'applyMenuBarIcon', icon: 'colour' }])
@@ -5187,7 +5231,7 @@ describe('the menu bar icon', () => {
     const { core, effects } = startCore(undefined, '{ "menuBarIcon": "colour" }')
     effects.length = 0
 
-    core.configChanged('{ "menuBarIcon": "rainbow" }')
+    core.settingsChanged('{ "menuBarIcon": "rainbow" }')
 
     expect(core.menuBarIcon()).toBe('monochrome')
     expect(effects).toEqual([
@@ -5231,33 +5275,33 @@ describe('the menu bar icon', () => {
     expect(inEffect(core.menuBarIconResults(''))).toEqual(['menuBarIcon Colour'])
   })
 
-  it("choosing an icon keeps it, setting it in the config file with the file's comments and other settings kept", () => {
+  it("choosing an icon keeps it, setting it in the settings file with the file's comments and other settings kept", () => {
     const { core, effects } = startCore(undefined, '{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
     effects.length = 0
 
     core.previewMenuBarIcon('colour')
     core.choosePaletteResult(core.menuBarIconResults('col')[0])
     const written = '{\n  // Mine.\n  "session": { "cycleOrder": "created" },\n  "menuBarIcon": "colour"\n}\n'
-    core.configChanged(written)
+    core.settingsChanged(written)
     core.paletteDismissed()
 
     expect(core.menuBarIcon()).toBe('colour')
     expect(core.settings().menuBarIcon).toBe('colour')
     expect(effects).toEqual([
       { type: 'applyMenuBarIcon', icon: 'colour' },
-      { type: 'writeConfig', text: written },
+      { type: 'writeSettings', text: written },
     ])
   })
 
-  it("choosing an icon while the config file can't be read applies it without writing the file, telling the user", () => {
+  it("choosing an icon while the settings file can't be read applies it without writing the file, telling the user", () => {
     const { core, effects } = startCore()
-    core.configUnreadable()
+    core.settingsUnreadable()
     effects.length = 0
 
     core.choosePaletteResult(core.menuBarIconResults('col')[0])
 
     expect(core.menuBarIcon()).toBe('colour')
-    expect(effects).toEqual([{ type: 'applyMenuBarIcon', icon: 'colour' }, { type: 'configUnreadable' }])
+    expect(effects).toEqual([{ type: 'applyMenuBarIcon', icon: 'colour' }, { type: 'settingsUnreadable' }])
   })
 })
 
@@ -5688,18 +5732,18 @@ describe('Activity', () => {
       const { core, effects } = startCore()
       expect(core.settings().activitySidebar.side).toBe('right')
 
-      core.configChanged('{ "activitySidebar": { "side": "left" } }')
+      core.settingsChanged('{ "activitySidebar": { "side": "left" } }')
       expect(core.settings().activitySidebar.side).toBe('left')
 
-      core.configChanged('{ "activitySidebar": { "side": "top" } }')
+      core.settingsChanged('{ "activitySidebar": { "side": "top" } }')
       expect(core.settings().activitySidebar.side).toBe('right')
       expect(effectsOfType(effects, 'settingsRejected')).toEqual([
         { type: 'settingsRejected', settings: ['activitySidebar.side'] },
       ])
     })
 
-    it('is toggled by the shortcut keyBindings gives toggleActivitySidebar instead', () => {
-      const { core, effects } = startCore(undefined, '{ "keyBindings": { "toggleActivitySidebar": "Cmd+Shift+A" } }')
+    it('is toggled by the shortcut the keyboard shortcuts file gives toggleActivitySidebar instead', () => {
+      const { core, effects } = startWithKeyboardShortcuts('{ "toggleActivitySidebar": "Cmd+Shift+A" }')
       const sessionId = core.state().sessions[0].id
 
       expect(core.keyPressed(sessionId, press('b', 'KeyB', 'meta'))).toBe(false)
@@ -5776,10 +5820,10 @@ describe('Activity', () => {
     expect(withActivity(core.paletteResults('pp '))).toEqual([left])
     expect(core.paletteResults('pp ').some((result) => result.type === 'pane' && result.paneId === topRight)).toBe(true)
 
-    core.configChanged('{ "commandPalette": { "nesting": "nested" } }')
+    core.settingsChanged('{ "commandPalette": { "nesting": "nested" } }')
     expect(withActivity(core.paletteResults(''))).toEqual([sessionId, left])
 
-    core.configChanged('{ "commandPalette": { "nesting": "hidden" } }')
+    core.settingsChanged('{ "commandPalette": { "nesting": "hidden" } }')
     expect(withActivity(core.paletteResults(''))).toEqual([sessionId])
   })
 
@@ -5866,7 +5910,7 @@ describe('the Activity sound', () => {
     const { core, effects, left } = startWithThreePanes()
     core.hotkeyPressed()
 
-    core.configChanged('{ "activity": { "sound": "glass" } }')
+    core.settingsChanged('{ "activity": { "sound": "glass" } }')
     core.notificationReceived(left)
 
     expect(core.settings().activity.sound).toBe('Glass')
@@ -5885,7 +5929,7 @@ describe('the Activity sound', () => {
 
   it('plays the sound the activity.sound setting names, shown or hidden, with activity.ring set to always', () => {
     const { core, effects, left, topRight } = startWithThreePanes()
-    core.configChanged('{ "activity": { "sound": "Glass", "ring": "always" } }')
+    core.settingsChanged('{ "activity": { "sound": "Glass", "ring": "always" } }')
 
     core.notificationReceived(left)
     core.hotkeyPressed()
@@ -5899,7 +5943,7 @@ describe('the Activity sound', () => {
 
   it('plays nothing with activity.ring set to never', () => {
     const { core, effects, tabId, left } = startWithThreePanes()
-    core.configChanged('{ "activity": { "ring": "never" } }')
+    core.settingsChanged('{ "activity": { "ring": "never" } }')
     core.hotkeyPressed()
 
     core.notificationReceived(left)
@@ -5939,7 +5983,7 @@ describe('the Activity sound', () => {
 
   it('plays nothing for the Current Pane, which never gains Activity, even with activity.ring set to always', () => {
     const { core, effects, bottomRight } = startWithThreePanes()
-    core.configChanged('{ "activity": { "ring": "always" } }')
+    core.settingsChanged('{ "activity": { "ring": "always" } }')
 
     core.notificationReceived(bottomRight)
     core.hotkeyPressed()
@@ -5952,7 +5996,7 @@ describe('the Activity sound', () => {
     const { core, effects, left } = startWithThreePanes()
     core.hotkeyPressed()
 
-    core.configChanged('{ "activity": { "sound": "Gong" } }')
+    core.settingsChanged('{ "activity": { "sound": "Gong" } }')
     core.notificationReceived(left)
 
     expect(effectsOfType(effects, 'settingsRejected')).toEqual([{ type: 'settingsRejected', settings: ['activity.sound'] }])
@@ -6008,9 +6052,9 @@ describe('the Activity sound', () => {
     expect(inEffect(core.activitySoundResults(''))).toEqual(['activitySound Glass'])
   })
 
-  it("choosing a sound keeps it, setting activity.sound in the config file with the file's comments and other settings kept", () => {
+  it("choosing a sound keeps it, setting activity.sound in the settings file with the file's comments and other settings kept", () => {
     const { core, effects, left } = startWithThreePanes()
-    core.configChanged('{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
+    core.settingsChanged('{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
     effects.length = 0
 
     core.choosePaletteResult(core.activitySoundResults('tink')[0])
@@ -6020,21 +6064,21 @@ describe('the Activity sound', () => {
     const written =
       '{\n  // Mine.\n  "session": { "cycleOrder": "created" },\n  "activity": {\n    "sound": "Tink"\n  }\n}\n'
     expect(effects).toEqual([
-      { type: 'writeConfig', text: written },
+      { type: 'writeSettings', text: written },
       { type: 'hideApp' },
       { type: 'playActivitySound', sound: 'Tink' },
     ])
   })
 
-  it("choosing a sound while the config file can't be read keeps it without writing the file, telling the user", () => {
+  it("choosing a sound while the settings file can't be read keeps it without writing the file, telling the user", () => {
     const { core, effects } = startCore()
-    core.configUnreadable()
+    core.settingsUnreadable()
     effects.length = 0
 
     core.choosePaletteResult(core.activitySoundResults('tink')[0])
 
     expect(core.settings().activity.sound).toBe('Tink')
-    expect(effects).toEqual([{ type: 'configUnreadable' }])
+    expect(effects).toEqual([{ type: 'settingsUnreadable' }])
   })
 })
 
@@ -6044,7 +6088,7 @@ describe('the settings list', () => {
     return results.map((result) => (result.type === 'setting' ? `${result.label}: ${result.value}` : `${result.type} ${result.label}`))
   }
 
-  it('lists every setting but keyBindings, in the order the Settings reference lists them, each with its value', () => {
+  it('lists every setting, in the order the Settings reference lists them, each with its value', () => {
     const { core } = startCore()
 
     expect(rows(core.settingResults(''))).toEqual([
@@ -6096,7 +6140,7 @@ describe('the settings list', () => {
     expect(core.settingResults('system')).toEqual([])
   })
 
-  it('marks a setting the config file gets wrong, showing the default it takes instead', () => {
+  it('marks a setting the settings file gets wrong, showing the default it takes instead', () => {
     const { core } = startCore(undefined, '{ "pane": { "scrollBar": "sometimes" }, "activity": "loud" }')
 
     const invalid = core.settingResults('').filter((result) => result.type === 'setting' && result.invalid)
@@ -6104,12 +6148,12 @@ describe('the settings list', () => {
     expect(rows(invalid)).toEqual(['pane.scrollBar: none', 'activity.sound: Purr', 'activity.ring: whileHidden'])
   })
 
-  it("lists only why the settings can't be changed while the config file isn't JSON with comments", () => {
+  it("lists only why the settings can't be changed while the settings file isn't JSON with comments", () => {
     const { core } = startCore()
-    core.configChanged('{ "pane": ')
+    core.settingsChanged('{ "pane": ')
 
     expect(summarize(core.settingResults(''))).toEqual([
-      "settingNotice config.jsonc couldn't be read as JSON with comments; fix it with Open Settings (JSON)",
+      "settingNotice settings.jsonc couldn't be read as JSON with comments; fix it with Open Settings (JSON)",
     ])
   })
 
@@ -6136,14 +6180,14 @@ describe('the settings list', () => {
       expect(inEffect(core.settingValueResults('commandPalette.kindMarkers', ''))).toEqual(['settingValue false'])
     })
 
-    it("choosing a value sets it in the config file, keeping the file's comments and other settings", () => {
+    it("choosing a value sets it in the settings file, keeping the file's comments and other settings", () => {
       const { core, effects } = startCore(undefined, '{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
 
       core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'visible')[0])
 
       expect(effects).toEqual([
         {
-          type: 'writeConfig',
+          type: 'writeSettings',
           text: '{\n  // Mine.\n  "session": { "cycleOrder": "created" },\n  "pane": {\n    "scrollBar": "visible"\n  }\n}\n',
         },
       ])
@@ -6151,7 +6195,7 @@ describe('the settings list', () => {
       expect(rows(core.settingResults('pane.scrollBar'))).toEqual(['pane.scrollBar: visible'])
     })
 
-    it('choosing a value for a setting the config file gets wrong replaces it, unmarking the setting', () => {
+    it('choosing a value for a setting the settings file gets wrong replaces it, unmarking the setting', () => {
       const { core } = startCore(undefined, '{ "pane": { "scrollBar": "sometimes" } }')
 
       core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'visible')[0])
@@ -6159,12 +6203,12 @@ describe('the settings list', () => {
       expect(core.settingResults('pane.scrollBar')).toMatchObject([{ value: 'visible', invalid: false }])
     })
 
-    it('choosing a value with no config file writes a new one with the setting', () => {
+    it('choosing a value with no settings file writes a new one with the setting', () => {
       const { core, effects } = startCore()
 
       core.choosePaletteResult(core.settingValueResults('commandPalette.kindMarkers', 'true')[0])
 
-      expect(effects).toEqual([{ type: 'writeConfig', text: expect.stringContaining('"kindMarkers": true') }])
+      expect(effects).toEqual([{ type: 'writeSettings', text: expect.stringContaining('"kindMarkers": true') }])
       expect(core.settings().commandPalette.kindMarkers).toBe(true)
     })
 
@@ -6174,11 +6218,11 @@ describe('the settings list', () => {
       effects.length = 0
 
       core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'none')[0])
-      core.configNotSaved(onDisk)
+      core.settingsNotSaved(onDisk)
 
       expect(core.settings().pane.scrollBar).toBe('visible')
       expect(rows(core.settingResults('pane.scrollBar'))).toEqual(['pane.scrollBar: visible'])
-      expect(effects).toEqual([{ type: 'writeConfig', text: expect.any(String) }])
+      expect(effects).toEqual([{ type: 'writeSettings', text: expect.any(String) }])
     })
 
     it("puts the Theme from before back in effect when the Theme chosen couldn't be saved", () => {
@@ -6186,7 +6230,7 @@ describe('the settings list', () => {
       chooseTheme(core, 'Gruvbox')
       effects.length = 0
 
-      core.configNotSaved(undefined)
+      core.settingsNotSaved(undefined)
 
       expect(core.theme()).toEqual(defaultTheme)
       expect(effects).toEqual([{ type: 'applyTheme', theme: defaultTheme }])
@@ -6213,7 +6257,7 @@ describe('the settings list', () => {
       core.choosePaletteResult(results[0])
 
       expect(summarize(results)).toEqual(['settingValue 40'])
-      expect(effects).toEqual([{ type: 'writeConfig', text: expect.stringContaining('"transparency": 40') }])
+      expect(effects).toEqual([{ type: 'writeSettings', text: expect.stringContaining('"transparency": 40') }])
       expect(core.settings().background.transparency).toBe(40)
     })
 

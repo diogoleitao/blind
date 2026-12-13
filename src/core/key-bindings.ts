@@ -86,6 +86,7 @@ export const defaultKeyBindings: Record<BoundAction, string | null> = {
   resetCommandPalettePosition: null,
   openSettings: 'Cmd+,',
   openSettingsJson: null,
+  openKeyboardShortcutsJson: null,
   showBuild: null,
   quit: null,
   quitAndEndShells: null,

@@ -21,7 +21,7 @@ Terminal windows get buried under everything else, and each project's tabs and s
 - [**Activity**](docs/features/activity.md): a dot on every Pane whose program wants your attention, listed in the Activity Sidebar.
 - [**Inside a Pane**](docs/features/inside-a-pane.md): clickable links, Find in Pane, and `TERM_PROGRAM=blind`.
 - [**Appearance**](docs/features/appearance.md): built-in and imported Themes, and see-through, blurred windows.
-- [**One config file**](docs/configuration/config-file.md): every setting and shortcut in `~/.config/blind/config.jsonc`, with editor autocomplete, applied as you save, or changed from the Command Palette with Open Settings, `Cmd+,`.
+- [**Settings and keyboard shortcuts files**](docs/configuration/settings-file.md): every setting in `~/.config/blind/settings.jsonc` and every shortcut in `~/.config/blind/keyboard-shortcuts.jsonc`, with editor autocomplete, applied as you save; settings can also be changed from the Command Palette with Open Settings, `Cmd+,`.
 - [**Menu Bar Icon**](docs/features/menu-bar-icon.md): your Open and Closed Sessions, one click away.
 - [**Show Build**](docs/features/show-build.md): the version and commit blind and Blind Spot are running.
 
@@ -47,7 +47,7 @@ cat /Applications/Blind.app/Contents/Resources/version
 The installed app:
 
 - uses F12 as the Hotkey, so it can run alongside the development app
-- registers itself as a login item and starts hidden at login, until the Hotkey shows it. `loginLaunch.start` in the config file can start it shown instead, and `loginLaunch.withNoOpenSessions` can have a hidden Login Launch with no Open Sessions open one for the first Hotkey press to show
+- registers itself as a login item and starts hidden at login, until the Hotkey shows it. `loginLaunch.start` in the settings file can start it shown instead, and `loginLaunch.withNoOpenSessions` can have a hidden Login Launch with no Open Sessions open one for the first Hotkey press to show
 - is ad-hoc signed and not notarized. Built on this Mac, it opens without a Gatekeeper prompt. A copy downloaded from elsewhere would be blocked.
 
 The app icon is made from `build/icon.iconset`. The app registers itself as a login item each time it starts, so removing it from System Settings > General > Login Items lasts only until Blind is next opened.

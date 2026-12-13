@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { loadThemes } from '../core/themes'
-import { createConfigFile } from '../main/config-file'
+import { createKeyboardShortcutsFile, createSettingsFile } from '../main/config-file'
 import { errorMessage } from '../main/errors'
 import { createThemeFiles, readThemeSource } from '../main/theme-files'
 import { createWorkflowFiles } from '../main/workflow-files'
@@ -27,7 +27,8 @@ const workflowFiles = createWorkflowFiles(join(configDirectory, 'workflows'), re
 process.exitCode = await runCli(process.argv.slice(2), {
   repoRoot,
   editor: process.env.EDITOR,
-  configFile: createConfigFile(configDirectory),
+  settingsFile: createSettingsFile(configDirectory),
+  keyboardShortcutsFile: createKeyboardShortcutsFile(configDirectory),
   themeNames: () => loadThemes(themeFiles.read()).themes.map((theme) => theme.name),
   themeFiles,
   readThemeSource,

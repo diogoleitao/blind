@@ -28,7 +28,7 @@ import { channels, type PalettePrompt, type SessionView, type TerminalSize, type
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
 import { createActivitySoundPlayer } from './activity-sound'
 import { createBlurWarningFile } from './blur-warning-file'
-import { type ConfigRead, createConfigFile } from './config-file'
+import { type ConfigFile, type ConfigRead, createKeyboardShortcutsFile, createSettingsFile } from './config-file'
 import { fadeWindow } from './fade'
 import { createFileStateStore } from './file-state-store'
 import { loadKeyboard } from './keyboard'
@@ -128,7 +128,8 @@ app.whenReady().then(async () => {
     homeDirectory: homedir(),
     build,
   })
-  const configFile = createConfigFile(configDirectory)
+  const settingsFile = createSettingsFile(configDirectory)
+  const keyboardShortcutsFile = createKeyboardShortcutsFile(configDirectory)
   const themeFiles = createThemeFiles(join(configDirectory, 'themes'))
   const workflowFiles = createWorkflowFiles(join(configDirectory, 'workflows'))
   const windows = new Map<SessionId, BrowserWindow>()
@@ -283,16 +284,32 @@ app.whenReady().then(async () => {
     ) {
       windows.get(effect.sessionId)?.webContents.send(channels.promptPalette, effect)
     }
-    if (effect.type === 'openConfigFile') openConfigFile()
+    if (effect.type === 'openSettingsFile') openFile(settingsFile)
+    if (effect.type === 'openKeyboardShortcutsFile') openFile(keyboardShortcutsFile)
     if (effect.type === 'pickSetting') windows.get(effect.sessionId)?.webContents.send(channels.pickSetting)
     if (effect.type === 'settingsRejected') {
-      notify('Some settings were rejected', `${effect.settings.join(', ')} in config.jsonc use their defaults.`)
+      notify('Some settings were rejected', `${effect.settings.join(', ')} in settings.jsonc use their defaults.`)
     }
-    if (effect.type === 'configUnreadable') {
-      notify("Settings couldn't be read", "config.jsonc couldn't be read as JSON with comments; settings are unchanged.")
+    if (effect.type === 'settingsUnreadable') {
+      notify(
+        "Settings couldn't be read",
+        "settings.jsonc couldn't be read as JSON with comments; settings are unchanged. Fix it with Open Settings (JSON)."
+      )
+    }
+    if (effect.type === 'keyboardShortcutsRejected') {
+      notify(
+        'Some keyboard shortcuts were rejected',
+        `${effect.actions.join(', ')} in keyboard-shortcuts.jsonc use their defaults.`
+      )
+    }
+    if (effect.type === 'keyboardShortcutsUnreadable') {
+      notify(
+        "Keyboard shortcuts couldn't be read",
+        "keyboard-shortcuts.jsonc couldn't be read as JSON with comments; keyboard shortcuts are unchanged. Fix it with Open Keyboard Shortcuts (JSON)."
+      )
     }
     if (effect.type === 'applyTheme') windows.forEach(sendTheme)
-    if (effect.type === 'writeConfig') writeConfig(effect.text)
+    if (effect.type === 'writeSettings') writeSettings(effect.text)
     if (effect.type === 'pickTheme') windows.get(effect.sessionId)?.webContents.send(channels.pickTheme)
     if (effect.type === 'applyMenuBarIcon') menuBarIcon.show(effect.icon)
     if (effect.type === 'pickMenuBarIcon') {
@@ -395,7 +412,7 @@ app.whenReady().then(async () => {
     }
   }
 
-  // A system notification, seen even while Blind is hidden behind the editor the config file was saved from.
+  // A system notification, seen even while Blind is hidden behind the editor a file was saved from.
   function notify (title: string, body: string) {
     new Notification({ title, body }).show()
   }
@@ -426,20 +443,20 @@ app.whenReady().then(async () => {
     workflowFiles.writeSchema()
   }
 
-  function openConfigFile () {
-    configFile.createIfMissing()
-    openForEditing(configFile.path)
+  function openFile (file: ConfigFile) {
+    file.createIfMissing()
+    openForEditing(file.path)
   }
 
   // The settings the core wrote are applied as a save by hand is, since the file's watch takes them as read. A file that
   // couldn't be written is told in a notification giving why, and the settings go back to the file as it is.
-  function writeConfig (text: string) {
-    const saved = configFile.write(text)
+  function writeSettings (text: string) {
+    const saved = settingsFile.write(text)
     if (saved.written) return applySettings()
-    notify("Couldn't save config.jsonc", saved.reason)
-    const read = configFile.read()
-    if (read.readable) core.configNotSaved(read.text)
-    else core.configUnreadable()
+    notify("Couldn't save settings.jsonc", saved.reason)
+    const read = settingsFile.read()
+    if (read.readable) core.settingsNotSaved(read.text)
+    else core.settingsUnreadable()
   }
 
   // With no app set to open `.jsonc` files, the file is shown in Finder instead.
@@ -636,7 +653,7 @@ app.whenReady().then(async () => {
       type: 'warning',
       message: "Windows can't blur",
       detail:
-        "Blind blurs what's behind its windows through a private macOS function, which no longer works, so windows show it unblurred. Setting background.effect to none in config.jsonc stops this message.",
+        "Blind blurs what's behind its windows through a private macOS function, which no longer works, so windows show it unblurred. Setting background.effect to none in settings.jsonc stops this message.",
       buttons: ['Report on GitHub', 'OK'],
       defaultId: 1,
       cancelId: 1,
@@ -867,9 +884,14 @@ app.whenReady().then(async () => {
   }
 
   // Read before starting, so restored Shells start with the configured shell.
-  function applyConfig (read: ConfigRead) {
-    if (read.readable) core.configChanged(read.text)
-    else core.configUnreadable()
+  function applySettingsFile (read: ConfigRead) {
+    if (read.readable) core.settingsChanged(read.text)
+    else core.settingsUnreadable()
+  }
+
+  function applyKeyboardShortcutsFile (read: ConfigRead) {
+    if (read.readable) core.keyboardShortcutsChanged(read.text)
+    else core.keyboardShortcutsUnreadable()
   }
 
   // Puts the core's settings in effect beyond the core: in the windows, Blind Spot and the menu bar icon's menu.
@@ -883,7 +905,7 @@ app.whenReady().then(async () => {
     menuBarIcon.update()
   }
 
-  // Made before the config file is read, which can change the icon. The installed app carries `resources/` outside its
+  // Made before the settings file is read, which can change the icon. The installed app carries `resources/` outside its
   // archive.
   const resourcesDirectory = app.isPackaged ? process.resourcesPath : app.getAppPath()
   const menuBarIcon = createMenuBarIcon(core, join(resourcesDirectory, 'resources'))
@@ -895,16 +917,20 @@ app.whenReady().then(async () => {
   workflowFiles.writeSchema()
   core.workflowFilesChanged(workflowFiles.read())
   workflowFiles.watch((files) => core.workflowFilesChanged(files))
-  configFile.writeSchema()
-  applyConfig(configFile.read())
-  configFile.watch((read) => {
-    applyConfig(read)
+  settingsFile.writeSchema()
+  applySettingsFile(settingsFile.read())
+  settingsFile.watch((read) => {
+    applySettingsFile(read)
     applySettings()
   })
+  // Shortcuts act only through the core, so a change to them puts nothing else in effect.
+  keyboardShortcutsFile.writeSchema()
+  applyKeyboardShortcutsFile(keyboardShortcutsFile.read())
+  keyboardShortcutsFile.watch(applyKeyboardShortcutsFile)
   // The installed app opens at login, hidden or shown as the loginLaunch.start setting says.
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true })
-  // The Shells still running from before the app quit are known before the core restores the Sessions. Once the config
-  // is read, so Blind Spot hears what to do with them should the app go.
+  // The Shells still running from before the app quit are known before the core restores the Sessions. Once the
+  // settings are read, so Blind Spot hears what to do with them should the app go.
   // Without it no Shell can run, so the app says why and goes.
   const connection = await shellHost.connect().catch((error: Error) => {
     dialog.showErrorBox("Blind couldn't start its Shells", `${error.message}. Its log is ${join(dataDirectory, 'blind-spot.log')}.`)

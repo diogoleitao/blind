@@ -1,4 +1,4 @@
-import { configSchema, type Settings, unlimitedScrollbackLines } from './config'
+import { type Settings, settingsSchema, unlimitedScrollbackLines } from './config'
 
 // What the settings editors read of a setting's schema, or of a group's.
 interface SettingSchema {
@@ -12,13 +12,12 @@ interface SettingSchema {
   properties?: Record<string, SettingSchema>;
 }
 
-const topLevelSchemas = configSchema.properties as Record<string, SettingSchema>
+const topLevelSchemas = settingsSchema.properties as Record<string, SettingSchema>
 
-// Every setting the settings editors change, in the schema's order: all but keyBindings, whose shortcuts are edited in
-// the file. A setting in a group goes by its group's name and its own, joined by a dot, such as `pane.scrollBar`.
-// Editors read `$schema`, so it's no setting.
+// Every setting the settings editors change, in the schema's order. A setting in a group goes by its group's name and
+// its own, joined by a dot, such as `pane.scrollBar`. Editors read `$schema`, so it's no setting.
 export const editableSettings = Object.entries(topLevelSchemas).flatMap(([name, schema]) => {
-  if (name === '$schema' || name === 'keyBindings') return []
+  if (name === '$schema') return []
   return schema.properties ? Object.keys(schema.properties).map((key) => `${name}.${key}`) : [name]
 })
 
@@ -52,9 +51,9 @@ export function settingIn (settings: Settings, name: string): unknown {
   return (settings[group as keyof Settings] as Record<string, unknown>)[key]
 }
 
-// Why a config file that isn't JSON with comments can't be edited, naming what fixes it, e.g. `blind settings open`.
-export function unreadableConfig (fixWith: string) {
-  return `config.jsonc couldn't be read as JSON with comments; fix it with ${fixWith}`
+// Why a settings file that isn't JSON with comments can't be edited, naming what fixes it, e.g. `blind settings open`.
+export function unreadableSettings (fixWith: string) {
+  return `settings.jsonc couldn't be read as JSON with comments; fix it with ${fixWith}`
 }
 
 // The values a setting is picked from, or undefined for one whose value is typed. The theme setting's are the Themes
@@ -97,10 +96,10 @@ export function shownValueOf (settings: Settings, name: string) {
   return String(value)
 }
 
-// The mark after the value of a setting the config file gets wrong, which shows its default instead.
-export const invalidMark = '  (invalid in config.jsonc)'
+// The mark after the value of a setting the settings file gets wrong, which shows its default instead.
+export const invalidMark = '  (invalid in settings.jsonc)'
 
-// Whether the config file gets the setting wrong, or gets its whole group wrong, by the settings it rejected.
+// Whether the settings file gets the setting wrong, or gets its whole group wrong, by the settings it rejected.
 export function isRejected (rejected: readonly string[], name: string) {
   const [group] = pathOf(name)
   return rejected.includes(name) || (group !== undefined && rejected.includes(group))
