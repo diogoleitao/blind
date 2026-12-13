@@ -1081,6 +1081,14 @@ describe('keyboard shortcuts', () => {
     expect(effects).toEqual([{ type: 'pickSetting', sessionId }])
   })
 
+  it('leave Cmd+Backspace unbound by default, so it reaches the Shell as Ctrl+U', () => {
+    const { core, effects } = startCore()
+    const sessionId = core.state().sessions[0].id
+
+    expect(core.keyPressed(sessionId, press('Backspace', 'Backspace', 'meta'))).toBe(false)
+    expect(effects).toEqual([])
+  })
+
   it('leave Reset Command Palette Position unbound until the keyboard shortcuts file binds it', () => {
     const { core, effects } = startCore()
     const sessionId = core.state().sessions[0].id

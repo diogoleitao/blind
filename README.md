@@ -19,7 +19,7 @@ Terminal windows get buried under everything else, and each project's tabs and s
 - [**Command Palette**](docs/features/command-palette.md): `Cmd+K` searches every Session, Tab, Pane, Workflow and action.
 - [**Workflows**](docs/features/workflows.md): a fixed list of Steps for something you do regularly, such as starting a PR review, typed and run in a new Tab from the Command Palette, created from an example with New Workflow, or imported with Import Workflow.
 - [**Activity**](docs/features/activity.md): a dot on every Pane whose program wants your attention, listed in the Activity Sidebar.
-- [**Inside a Pane**](docs/features/inside-a-pane.md): clickable links, Find in Pane, and `TERM_PROGRAM=blind`.
+- [**Inside a Pane**](docs/features/inside-a-pane.md): clickable links, Find in Pane, keys sent to the Shell, and `TERM_PROGRAM=blind`.
 - [**Appearance**](docs/features/appearance.md): built-in and imported Themes, and see-through, blurred windows.
 - [**Settings and keyboard shortcuts files**](docs/configuration/settings-file.md): every setting in `~/.config/blind/settings.jsonc` and every shortcut in `~/.config/blind/keyboard-shortcuts.jsonc`, with editor autocomplete, applied as you save; settings can also be changed from the Command Palette with Open Settings, `Cmd+,`.
 - [**Menu Bar Icon**](docs/features/menu-bar-icon.md): your Open and Closed Sessions, one click away.

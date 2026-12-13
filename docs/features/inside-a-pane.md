@@ -16,6 +16,17 @@
 
 `Cmd+C` copies and `Cmd+V` pastes.
 
+## Keys sent to the Shell
+
+These keys send the Shell something other than what a terminal sends by default, as iTerm2's Natural Text Editing does:
+
+- `Option+Left` sends `Esc b`, which moves back a word.
+- `Option+Right` sends `Esc f`, which moves forward a word.
+- `Shift+Enter` sends `Esc Enter`, as `Option+Enter` does, which programs like Claude Code take as a newline.
+- `Cmd+Backspace` sends `Ctrl+U`, which deletes to the start of the line in bash and the whole line in zsh's default emacs keymap.
+
+A [keyboard shortcut](../configuration/keyboard-shortcuts.md) bound to `Cmd+Backspace` takes it instead.
+
 ## Terminal identity
 
 Every Shell gets `TERM_PROGRAM=blind`, so programs can tell they're running in blind, even when blind was started from another terminal.
