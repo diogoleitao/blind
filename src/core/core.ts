@@ -473,6 +473,9 @@ export interface Core {
   state(): CoreState;
   // With no Open Sessions, opens a new Session and shows it.
   hotkeyPressed(): void;
+  // Blind was launched again while it runs: shows the app if it's hidden, opening a new Session first with no Open
+  // Sessions, as the Hotkey does.
+  launchedAgain(): void;
   // The Command Palette closed without a choice, ending any Theme preview and cancelling any Import it showed.
   paletteDismissed(): void;
   // Blind stopped being the active app, e.g. because another app was clicked.
@@ -2251,6 +2254,11 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       if (!appShown) return emit({ type: 'hideApp' })
       if (state.currentSessionId === undefined) addSession()
       emit({ type: 'showApp', sessionId: state.currentSessionId! })
+    }),
+    launchedAgain: command(() => {
+      if (appShown) return
+      if (state.currentSessionId === undefined) addSession()
+      showAppIfHidden()
     }),
     paletteDismissed: command(() => {
       workflowStart = undefined

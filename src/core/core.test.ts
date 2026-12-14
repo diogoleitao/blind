@@ -962,6 +962,38 @@ describe('the Hotkey', () => {
   })
 })
 
+describe('launching Blind again while it runs', () => {
+  it('shows the app with the Current Session when it is hidden', () => {
+    const { core, effects } = startCore()
+    const sessionId = core.state().currentSessionId
+    core.hotkeyPressed()
+    effects.length = 0
+
+    core.launchedAgain()
+
+    expect(effects).toEqual([{ type: 'showApp', sessionId }])
+  })
+
+  it('leaves the app shown when it is shown, rather than hiding it as the Hotkey would', () => {
+    const { core, effects } = startCore()
+
+    core.launchedAgain()
+
+    expect(effects).toEqual([])
+  })
+
+  it('with no Open Sessions, opens a new Session and shows it, as the Hotkey does', () => {
+    const { core, effects } = startCore(undefined, undefined, true)
+
+    core.launchedAgain()
+
+    const session = core.state().sessions[0]
+    expect(session.status).toBe('open')
+    expect(core.state().currentSessionId).toBe(session.id)
+    expect(effects).toEqual([{ type: 'showApp', sessionId: session.id }])
+  })
+})
+
 describe('keyboard shortcuts', () => {
   it("open the Command Palette over the Session's window with Cmd+K by default", () => {
     const { core, effects } = startCore()

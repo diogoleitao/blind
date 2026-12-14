@@ -50,6 +50,11 @@ const hotkey = app.isPackaged ? 'F12' : 'F7'
 const dataDirectory = join(app.getPath('appData'), app.isPackaged ? 'Blind' : 'Blind Dev')
 const configDirectory = join(homedir(), '.config', app.isPackaged ? 'blind' : 'blind-dev')
 if (!app.isPackaged) app.setPath('userData', dataDirectory)
+// One copy of Blind runs per data folder: two would share one Blind Spot and push each other off it, ending the Shells
+// each time. Electron keys the lock to the data folder, so it's taken once that is set; a copy that doesn't get it quits
+// before it reaches Blind Spot, and the copy running shows the app.
+const holdsSingleCopyLock = app.requestSingleInstanceLock()
+if (!holdsSingleCopyLock) app.quit()
 // Where Blind Spot listens for the app, and keeps what it keeps for the next app while none is there; each app,
 // installed or run from the repo, has its own.
 const blindSpotSocket = join(dataDirectory, 'blind-spot.sock')
@@ -99,6 +104,7 @@ function launchBlindSpot () {
 }
 
 app.whenReady().then(async () => {
+  if (!holdsSingleCopyLock) return
   // Keeps the app out of the Dock and Cmd+Tab.
   app.setActivationPolicy('accessory')
   // In place of Electron's default menu, whose Reload, zoom, Minimize and full screen keys would otherwise work.
@@ -693,6 +699,7 @@ app.whenReady().then(async () => {
     event.preventDefault()
     if (url === 'blind://restart') core.restartRequested()
   })
+  app.on('second-instance', () => core.launchedAgain())
   // Closing the last Open Session's window leaves the app running, so the Hotkey can open a new Session.
   app.on('window-all-closed', () => {})
   app.on('did-resign-active', () => core.focusLost())
