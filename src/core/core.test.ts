@@ -11,7 +11,7 @@ import { defaultTheme } from './themes'
 import { newWorkflowText } from './workflows'
 
 // The Build of the app every test core runs as, unless a test says otherwise.
-const appBuild: Build = { version: '0.0.0', commit: '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' }
+const appBuild: Build = { version: '1.0.0', commit: '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' }
 
 // Passing the state store of an earlier core relaunches the app from what that core saved. A settings file's text is read
 // before starting, as the app does. `atLogin` starts the app as the launch at login does. `shells` are the Shells the
@@ -5349,23 +5349,23 @@ describe('the Build', () => {
   it("lists the version and the commit's short SHA, and nothing of Blind Spot's when it runs the same commit", () => {
     const { core } = startCore()
 
-    expect(summarize(core.buildResults(''))).toEqual(['build Version: 0.0.0', 'build Commit: 45e9d74'])
+    expect(summarize(core.buildResults(''))).toEqual(['build Version: 1.0.0', 'build Commit: 45e9d74'])
   })
 
   it('marks the commit of a dev run', () => {
     const { core } = startCore(undefined, undefined, false, undefined, { ...appBuild, dev: true })
 
-    expect(summarize(core.buildResults(''))).toEqual(['build Version: 0.0.0', 'build Commit: 45e9d74 (dev)'])
+    expect(summarize(core.buildResults(''))).toEqual(['build Version: 1.0.0', 'build Commit: 45e9d74 (dev)'])
   })
 
   it("adds Blind Spot's version and commit when it runs another commit", () => {
-    const blindSpotBuild = { version: '0.0.0', commit: 'b6c7143a9e8f7d6c5b4a3f2e1d0c9b8a7f6e5d4c' }
+    const blindSpotBuild = { version: '1.0.0', commit: 'b6c7143a9e8f7d6c5b4a3f2e1d0c9b8a7f6e5d4c' }
     const { core } = startCore(undefined, undefined, false, { blindSpotBuild })
 
     expect(summarize(core.buildResults(''))).toEqual([
-      'build Version: 0.0.0',
+      'build Version: 1.0.0',
       'build Commit: 45e9d74',
-      'build Blind Spot Version: 0.0.0',
+      'build Blind Spot Version: 1.0.0',
       'build Blind Spot Commit: b6c7143',
     ])
   })
@@ -5373,11 +5373,11 @@ describe('the Build', () => {
   it('lists nothing of Blind Spot\'s when it reports no Build, as there would be nothing to copy', () => {
     const { core } = startCore(undefined, undefined, false, { blindSpotBuild: undefined })
 
-    expect(summarize(core.buildResults(''))).toEqual(['build Version: 0.0.0', 'build Commit: 45e9d74'])
+    expect(summarize(core.buildResults(''))).toEqual(['build Version: 1.0.0', 'build Commit: 45e9d74'])
   })
 
   it.each([
-    ['the version', 'Version', '0.0.0'],
+    ['the version', 'Version', '1.0.0'],
     ["the commit's full SHA", 'Commit', '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f'],
     ["Blind Spot's version", 'Blind Spot Version', '0.1.0'],
     ["Blind Spot's full SHA", 'Blind Spot Commit', 'b6c7143a9e8f7d6c5b4a3f2e1d0c9b8a7f6e5d4c'],

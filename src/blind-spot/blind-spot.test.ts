@@ -151,7 +151,7 @@ function createWorld () {
     inspected,
     inspections: 0,
     // The Build each Blind Spot launched from now runs.
-    build: { version: '0.0.0', commit: '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' } as Build,
+    build: { version: '1.0.0', commit: '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' } as Build,
     launched,
     launch,
     app,
