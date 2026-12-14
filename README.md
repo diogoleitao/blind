@@ -81,7 +81,7 @@ Why:
 - [`docs/README.md`](docs/README.md): the user documentation. What blind can do, how to configure it, and how to use it.
 - [`GLOSSARY.md`](GLOSSARY.md): the domain language. Terms such as Session, Tab, Pane, Hotkey and Restore have precise meanings here.
 - [`docs/adr/`](docs/adr): architecture decisions and why they were made.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md): commit message conventions and linting.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): commit message conventions, linting, user docs, git hooks, CI and releases.
 
 ## Credits
 
