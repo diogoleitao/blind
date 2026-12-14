@@ -1,0 +1,62 @@
+name: release-schedule
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+
+env:
+  FIRST_RELEASE: '2027-01-04'
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check this is a release week
+        id: week
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          due=$(jq -n --arg first "$FIRST_RELEASE" --arg today "$(date -u +%F)" '
+            ((($today | strptime("%Y-%m-%d") | mktime) - ($first | strptime("%Y-%m-%d") | mktime)) / 86400 | floor) as $days
+            | $days >= 0 and (($days / 7 | floor) % 2 == 0)')
+          [ "$due" = true ] || echo "Not a release week."
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+
+      - name: Find the release PR
+        id: pr
+        if: steps.week.outputs.due == 'true'
+        run: |
+          number=$(gh pr list --state open --base main --label 'autorelease: pending' --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            echo "No open release PR: nothing to release."
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Check CI passed on main
+        if: steps.pr.outputs.number != ''
+        run: |
+          sha=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          result=$(gh run list --workflow ci.yml --branch main --event push --commit "$sha" --limit 1 --json status,conclusion \
+            --jq '.[0] | if . == null then "missing" elif .conclusion == "" then .status else .conclusion end')
+          if [ "$result" != success ]; then
+            echo "::error::The latest CI run on main ($sha) is '$result', not success. Not releasing."
+            exit 1
+          fi
+
+      - name: Merge the release PR
+        if: steps.pr.outputs.number != ''
+        run: gh pr merge "${{ steps.pr.outputs.number }}" --squash
+
+      - name: Tag and publish the release
+        if: steps.pr.outputs.number != ''
+        uses: googleapis/release-please-action@v5.0.2
