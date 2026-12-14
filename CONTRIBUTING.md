@@ -19,3 +19,11 @@ The user docs live under `docs/`, indexed by `docs/README.md`. A change to user-
 ## CI
 
 The `CI` workflow, `.github/workflows/ci.yml`, runs the same checks as the `pre-commit` hook on a macOS runner, for every push to `main` and every pull request. A commit made with `--no-verify` still gets checked there. It runs on macOS because Blind is a macOS app and `postinstall` prepares node-pty's darwin prebuilds, which fails on Linux.
+
+## Releases
+
+Versions follow [semver](https://semver.org) and come from the commit types: `fix:`, `perf:` and `revert:` bump the patch, `feat:` the minor, and `!` after the type or a `BREAKING CHANGE:` footer the major. `build:`, `chore:`, `ci:`, `docs:`, `refactor:`, `style:` and `test:` commits don't make a release on their own and stay out of the changelog.
+
+[release-please](https://github.com/googleapis/release-please) runs on every push to `main` (`.github/workflows/release-please.yml`, configured by `release-please-config.json` and `.release-please-manifest.json`) and keeps one release PR open. That PR bumps the version in `package.json` and `package-lock.json`, the version in the app's Build, and adds the release's entry to `CHANGELOG.md`. Once the PR is merged, release-please tags the merge commit `vX.Y.Z` and publishes a GitHub Release with the same notes. Don't edit or merge the release PR by hand.
+
+A release is a tag and its notes. Blind isn't distributed as a binary: installing stays building from source.
