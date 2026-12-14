@@ -15,3 +15,7 @@ The user docs live under `docs/`, indexed by `docs/README.md`. A change to user-
 ## Git hooks
 
 `npm install` points git at `.githooks`, whose `pre-commit` hook runs `npm run lint`, `npm run typecheck` and `npm test` and aborts the commit on the first failure. It checks every file on disk, so what is staged makes no difference to the result. `git commit --no-verify` skips it.
+
+## CI
+
+The `CI` workflow, `.github/workflows/ci.yml`, runs the same checks as the `pre-commit` hook on a macOS runner, for every push to `main` and every pull request. A commit made with `--no-verify` still gets checked there. It runs on macOS because Blind is a macOS app and `postinstall` prepares node-pty's darwin prebuilds, which fails on Linux.
