@@ -15,15 +15,7 @@ import {
   type TextAction,
 } from './app-actions'
 import { type ProgramStatusReport, replaces, wantsTheUser } from './attention'
-import {
-  type FocusDirection,
-  neighbourOf,
-  type PaneRect,
-  paneRects,
-  removePane,
-  replacePane,
-  successorOf,
-} from './layout'
+import { type FocusDirection, neighbourOf, removePane, replacePane, successorOf } from './layout'
 import {
   type ActivitySound,
   activitySounds,
@@ -68,6 +60,7 @@ import type {
   Snapshot,
   StateStore,
 } from './ports'
+import { defaultPalettePosition } from './palette-position'
 import { capScrollback } from './scrollback'
 import {
   importTheme,
@@ -78,6 +71,7 @@ import {
   type ThemeSource,
 } from './theme-import'
 import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } from './themes'
+import { type CoreWindowMessage, sessionViewOf, windowSettingsOf } from './window-messages'
 import {
   type ActionStep,
   fillIn,
@@ -200,8 +194,6 @@ export type Effect =
   // Tells the user the keyboard shortcuts file couldn't be read as a JSON object, comments allowed, so the shortcuts stay
   // as they were.
   | { type: 'keyboardShortcutsUnreadable' }
-  // The Theme in effect changed; every window follows it.
-  | { type: 'applyTheme'; theme: Theme }
   // The menu bar icon in effect changed.
   | { type: 'applyMenuBarIcon'; icon: MenuBarIcon }
   // Plays the sound, for a Pane gaining Activity or for the Command Palette's selection moving to it.
@@ -234,8 +226,10 @@ export type Effect =
   | { type: 'paste'; sessionId: SessionId }
   // Puts the text on the clipboard, showing the Copy Banner over the Session's window.
   | { type: 'copyToClipboard'; sessionId: SessionId; text: string }
-  // Forgets where the user dragged the Command Palette, so it next opens where it starts.
-  | { type: 'resetPalettePosition' }
+  // Saves where the user dragged the Command Palette, for the app's next launch.
+  | { type: 'savePalettePosition'; position: number }
+  // Forgets where the user dragged the Command Palette, so the app's next launch shows it where it starts.
+  | { type: 'clearPalettePosition' }
   // Has the Command Palette list the Workflows over the Session's window, like `pickTheme`.
   | { type: 'pickWorkflow'; sessionId: SessionId }
   // Asks the user, over the Session's window, for the value of one of the placeholders of the Workflow starting,
@@ -374,9 +368,6 @@ interface PaneActivity {
   gainOrder: number;
 }
 
-// How many other Sessions a Session's Tab bar names by their Activity before it only says there are more.
-const maximumActivityChips = 3
-
 // The running program Claude Code shows as: it names its process `claude`, unless told not to set titles at all.
 const claudeCodeProgram = 'claude'
 
@@ -429,6 +420,8 @@ export interface CoreDependencies {
   homeDirectory: string;
   // The app's own Build.
   build: Build;
+  // Where the user last dragged the Command Palette, as saved; absent when none was saved.
+  palettePosition?: number;
 }
 
 export interface Core {
@@ -546,9 +539,6 @@ export interface Core {
   cmdReleased(): void;
   // Focuses a Pane within its Tab, e.g. because it was clicked.
   focusPane(paneId: PaneId): void;
-  // The title the Tab was renamed to, or else the focused Pane's running program, or its working directory's folder name
-  // while the Shell is idle.
-  tabTitle(tabId: TabId): string | undefined;
   // The Session's name, or for an Unnamed Session `Session N (<dir>)` with the focused Pane's working directory.
   sessionLabel(sessionId: SessionId): string | undefined;
   // The Session's name, or for an Unnamed Session `Session N` alone, as the Tab bar shows it.
@@ -562,8 +552,6 @@ export interface Core {
   // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused and reopening a
   // Closed Session first; or runs an App Action on the Current Session; or copies what a part of the Build holds.
   choosePaletteResult(result: PaletteResult): void;
-  // Where each of the Tab's Panes sits, in layout order.
-  paneRects(tabId: TabId): PaneRect[];
   // A Pane's terminal reported its serialized scrollback, which is kept up to its last lines, as many as the scrollback
   // lines setting says, and stamped with the clock's time.
   scrollbackChanged(paneId: PaneId, scrollback: string): void;
@@ -577,22 +565,17 @@ export interface Core {
   // A program in the Pane reported one of its status records, OSC 7501: one blocked, done or in error raises Activity on
   // the Pane.
   programStatusReported(paneId: PaneId, report: ProgramStatusReport): void;
-  // Whether any of the Tab's Panes has Activity.
-  tabHasActivity(tabId: TabId): boolean;
-  // How many of the Session's Hidden Tabs have Activity, which the Tab bar shows after its shown Tabs while there are any.
-  hiddenTabsWithActivity(sessionId: SessionId): number;
-  // Whether the dot on the Session's label in the Tab bar shows: while the Session has Activity, unless it's a Closed
-  // Session, whose Activity shows only in the Activity Sidebar.
-  sessionShowsActivity(sessionId: SessionId): boolean;
-  // What the Session's Tab bar shows after its label: the other Sessions with Activity in cycle order, by their Tab bar
-  // labels, up to three of them; past three, a single `3+`.
-  activityChips(sessionId: SessionId): string[];
-  // What the Activity Sidebar lists: the Panes with Activity across every Open Session, under their Sessions.
-  activitySidebarRows(): ActivitySidebarRow[];
   // Jumps to the Pane a row of the Activity Sidebar stands for, as the Command Palette does, clearing its Activity.
   activitySidebarPaneChosen(paneId: PaneId): void;
+  // The Session's window finished loading its page: it gets its window settings, the Theme, the Command Palette's
+  // position and its Session view, in that order.
+  windowLoaded(sessionId: SessionId): void;
+  // The user dragged the Command Palette to the position, which every Open Session's window takes and is saved.
+  paletteMoved(position: number): void;
   onEffect(listener: (effect: Effect) => void): void;
   onStateChange(listener: (state: CoreState) => void): void;
+  // Each message is for one Session's window. Every Open Session is sent to, whether or not it has a window yet.
+  onWindowMessage(listener: (sessionId: SessionId, message: CoreWindowMessage) => void): void;
 }
 
 // A Step as an Import shows it, by its number from 1.
@@ -610,7 +593,14 @@ function shownWorkflowImport (workflowImport: ReadyWorkflowImport | RefusedWorkf
   return { type: 'ready', name: workflow.name, fileName, steps: workflow.steps.map(shownStep) }
 }
 
-export function createCore ({ shellHost, stateStore, clock, homeDirectory, build }: CoreDependencies): Core {
+export function createCore ({
+  shellHost,
+  stateStore,
+  clock,
+  homeDirectory,
+  build,
+  palettePosition: savedPalettePosition,
+}: CoreDependencies): Core {
   let state: CoreState = { sessions: [] }
   // Kept out of the state: terminals report it far more often than anything else changes.
   let scrollback: Record<PaneId, SavedScrollback> = {}
@@ -676,8 +666,11 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   let sessionSwitcher:
     | { order: SessionId[]; highlighted: number; drawn: boolean; cancelDraw: () => void }
     | undefined
+  // Where every Session's window shows the Command Palette.
+  let palettePosition = savedPalettePosition ?? defaultPalettePosition
   const effectListeners: ((effect: Effect) => void)[] = []
   const stateListeners: ((state: CoreState) => void)[] = []
+  const windowMessageListeners: ((sessionId: SessionId, message: CoreWindowMessage) => void)[] = []
   let lastId = 0
 
   function nextId (kind: 'session' | 'tab' | 'pane') {
@@ -687,6 +680,48 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
 
   function emit (effect: Effect) {
     for (const listener of effectListeners) listener(effect)
+  }
+
+  function sendToWindow (sessionId: SessionId, message: CoreWindowMessage) {
+    for (const listener of windowMessageListeners) listener(sessionId, message)
+  }
+
+  // Sends every Open Session's window the message `messageFor` makes for the Session.
+  function sendToOpenSessions (messageFor: (session: Session) => CoreWindowMessage) {
+    for (const session of state.sessions) {
+      if (session.status === 'open') sendToWindow(session.id, messageFor(session))
+    }
+  }
+
+  // Every Session's window shows the Command Palette at the same position.
+  function movePalette (position: number) {
+    palettePosition = position
+    sendToOpenSessions(palettePositionMessage)
+  }
+
+  // Each message as the core's state has it now; every Session's window gets the same one but for its Session view.
+  function windowSettingsMessage (): CoreWindowMessage {
+    return { type: 'windowSettings', settings: windowSettingsOf(settings) }
+  }
+
+  function themeMessage (): CoreWindowMessage {
+    return { type: 'theme', theme: appliedTheme }
+  }
+
+  function palettePositionMessage (): CoreWindowMessage {
+    return { type: 'palettePosition', position: palettePosition }
+  }
+
+  function sessionViewMessage (session: Session): CoreWindowMessage {
+    const source = {
+      sessionsInCycleOrder: sessionsInCycleOrder(),
+      shortLabelOf,
+      titleOf,
+      tabHasActivity,
+      sessionShowsActivity,
+      activitySidebar: activitySidebarRows(),
+    }
+    return { type: 'sessionView', view: sessionViewOf(session, source) }
   }
 
   // Absent for no name.
@@ -768,11 +803,13 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return [{ type: 'settingValue', setting, value: typed.value, label: String(typed.value), inEffect: false }, ...words]
   }
 
-  // Noting the settings the file got wrong, and whether the theme setting names no Theme loaded.
+  // Noting the settings the file got wrong, and whether the theme setting names no Theme loaded. Every Open Session's
+  // window gets the settings it follows.
   function takeSettings (parsed: ParsedSettings) {
     settings = parsed.settings
     rejectedSettings = parsed.rejected
     themeSettingRejected = parsed.rejected.includes('theme')
+    sendToOpenSessions(windowSettingsMessage)
   }
 
   // Takes the settings from the settings file's text, or undefined without a file, answering what it read; undefined
@@ -796,12 +833,13 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return themes.map((theme) => theme.name)
   }
 
-  // Compared by value: reading the Theme files again makes new Themes of unchanged ones.
+  // Every Open Session's window follows the Theme in effect. Compared by value: reading the Theme files again makes new
+  // Themes of unchanged ones.
   function applyThemeInEffect () {
     const theme = themeInEffect()
     if (JSON.stringify(theme) === JSON.stringify(appliedTheme)) return
     appliedTheme = theme
-    emit({ type: 'applyTheme', theme })
+    sendToOpenSessions(themeMessage)
   }
 
   // The icon being previewed, or else the one the menuBarIcon setting names.
@@ -821,13 +859,19 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     dropSettledActivity()
     stopWorkflowsWithNoPane()
     save()
-    for (const listener of stateListeners) listener(state)
+    announceState()
   }
 
   // Tells the state listeners, as a change of state does, without saving: Activity isn't part of the snapshot.
   function setActivity (next: Record<PaneId, PaneActivity>) {
     activity = next
+    announceState()
+  }
+
+  // Tells the state listeners, and every Open Session's window gets its Session view anew.
+  function announceState () {
     for (const listener of stateListeners) listener(state)
+    sendToOpenSessions(sessionViewMessage)
   }
 
   function tabHasActivity (tab: Tab) {
@@ -1634,6 +1678,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return pane.runningProgram ?? folderName(pane.workingDirectory)
   }
 
+  // The title the Tab was renamed to, or else its focused Pane's title.
   function titleOf (tab: Tab) {
     return tab.title ?? paneTitle(focusedPane(tab))
   }
@@ -2176,7 +2221,10 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     importTheme: (tab) => emit({ type: 'pickThemeImport', sessionId: sessionIdOf(tab) }),
     changeMenuBarIcon: (tab) => emit({ type: 'pickMenuBarIcon', sessionId: sessionIdOf(tab) }),
     changeActivitySound: (tab) => emit({ type: 'pickActivitySound', sessionId: sessionIdOf(tab) }),
-    resetCommandPalettePosition: () => emit({ type: 'resetPalettePosition' }),
+    resetCommandPalettePosition: () => {
+      movePalette(defaultPalettePosition)
+      emit({ type: 'clearPalettePosition' })
+    },
     openSettings: (tab) => emit({ type: 'pickSetting', sessionId: sessionIdOf(tab) }),
     openSettingsJson: () => emit({ type: 'openSettingsFile' }),
     openKeyboardShortcutsJson: () => emit({ type: 'openKeyboardShortcutsFile' }),
@@ -2387,10 +2435,6 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       }))
     }),
     renameTab: command(renameTabTo),
-    tabTitle (tabId) {
-      const tab = findTab(tabId)
-      return tab && titleOf(tab)
-    },
     sessionLabel (sessionId) {
       const session = findSession(sessionId)
       return session && labelOf(session)
@@ -2501,10 +2545,6 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
         emit({ type: 'copyToClipboard', sessionId: state.currentSessionId, text: result.copies })
       }
     }),
-    paneRects (tabId) {
-      const tab = findTab(tabId)
-      return tab ? paneRects(tab.layout) : []
-    },
     scrollbackChanged (paneId, reported) {
       if (!findSessionWithPane(paneId)) return
       const text = capScrollback(reported, settings.pane.scrollbackLines)
@@ -2532,30 +2572,26 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       const { id } = report
       updatePaneActivity(paneId, (pane) => (pane.records.includes(id) ? pane : { ...pane, records: [...pane.records, id] }))
     },
-    tabHasActivity (tabId) {
-      const tab = findTab(tabId)
-      return tab !== undefined && tabHasActivity(tab)
-    },
-    hiddenTabsWithActivity (sessionId) {
-      return findSession(sessionId)?.tabs.filter((tab) => tab.hidden && tabHasActivity(tab)).length ?? 0
-    },
-    sessionShowsActivity (sessionId) {
-      const session = findSession(sessionId)
-      return session !== undefined && sessionShowsActivity(session)
-    },
-    activityChips (sessionId) {
-      const labels = sessionsInCycleOrder()
-        .filter((session) => session.id !== sessionId && sessionShowsActivity(session))
-        .map(shortLabelOf)
-      return labels.length > maximumActivityChips ? [`${maximumActivityChips}+`] : labels
-    },
-    activitySidebarRows,
     activitySidebarPaneChosen: command(jumpToPaneReopening),
+    windowLoaded (sessionId) {
+      const session = findSession(sessionId)
+      if (session?.status !== 'open') return
+      for (const message of [windowSettingsMessage(), themeMessage(), palettePositionMessage(), sessionViewMessage(session)]) {
+        sendToWindow(sessionId, message)
+      }
+    },
+    paletteMoved (position) {
+      movePalette(position)
+      emit({ type: 'savePalettePosition', position })
+    },
     onEffect (listener) {
       effectListeners.push(listener)
     },
     onStateChange (listener) {
       stateListeners.push(listener)
+    },
+    onWindowMessage (listener) {
+      windowMessageListeners.push(listener)
     },
   }
   return core

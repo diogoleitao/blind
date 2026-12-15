@@ -7,8 +7,9 @@ import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
 import { type KeyPress, parseShortcut } from './key-bindings'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
-import { idsIn, panesIn, type Session, type SessionId } from './state'
+import { idsIn, panesIn, type Session, type SessionId, type TabId } from './state'
 import { defaultTheme } from './themes'
+import type { CoreWindowMessage } from './window-messages'
 import { newWorkflowText } from './workflows'
 
 // The Build of the app every test core runs as, unless a test says otherwise.
@@ -30,9 +31,59 @@ function startCore (
   const core = createCore({ shellHost, stateStore, clock, homeDirectory: '/Users/me', build })
   const effects: unknown[] = []
   core.onEffect((effect) => effects.push(effect))
+  const windowMessages = recordWindowMessages(core)
   if (config !== undefined) core.settingsChanged(config)
   const { shown } = core.start({ atLogin })
-  return { core, shellHost, clock, effects, stateStore, shown }
+  return { core, shellHost, clock, effects, windowMessages, stateStore, shown }
+}
+
+type RecordedWindowMessage = { sessionId: SessionId; message: CoreWindowMessage }
+
+// What each test core sent its Sessions' windows, for `sessionView` and `tabView` to read.
+const recordedWindowMessages = new WeakMap<Core, RecordedWindowMessage[]>()
+
+// Every message the core sends a Session's window, in the order it sent them.
+function recordWindowMessages (core: Core) {
+  const recorded: RecordedWindowMessage[] = []
+  core.onWindowMessage((sessionId, message) => recorded.push({ sessionId, message }))
+  recordedWindowMessages.set(core, recorded)
+  return recorded
+}
+
+// The messages of the type the core sent, each with the Session whose window it was for.
+function sentOfType<Type extends CoreWindowMessage['type']> (windowMessages: RecordedWindowMessage[], type: Type) {
+  return windowMessages.flatMap(({ sessionId, message }) =>
+    message.type === type ? [{ sessionId, message: message as Extract<CoreWindowMessage, { type: Type }> }] : []
+  )
+}
+
+// The Session view the core last sent the Session's window.
+function sessionView (core: Core, sessionId: SessionId) {
+  const sent = sentOfType(recordedWindowMessages.get(core)!, 'sessionView').findLast(
+    (recorded) => recorded.sessionId === sessionId
+  )
+  if (!sent) throw new Error(`No Session view was sent to ${sessionId}`)
+  return sent.message.view
+}
+
+// The Themes the core sent the Current Session's window, in order.
+function themesSent (core: Core) {
+  const sessionId = core.state().currentSessionId
+  return sentOfType(recordedWindowMessages.get(core)!, 'theme').flatMap((sent) =>
+    sent.sessionId === sessionId ? [sent.message.theme] : []
+  )
+}
+
+// What the Activity Sidebar over the Current Session's window last listed.
+function activitySidebar (core: Core) {
+  return sessionView(core, core.state().currentSessionId!).activitySidebar
+}
+
+// The Tab as its Open Session's window last drew it.
+function tabView (core: Core, tabId: TabId) {
+  const session = core.state().sessions.find((candidate) => candidate.tabs.some((tab) => tab.id === tabId))
+  if (session?.status !== 'open') throw new Error(`No Open Session holds ${tabId}`)
+  return sessionView(core, session.id).tabs.find((tab) => tab.id === tabId)!
 }
 
 // A settings file keeping a Session with neither a name nor a Root directory as a Closed Session once it closes, rather
@@ -1172,7 +1223,7 @@ describe('keyboard shortcuts', () => {
     core.keyboardShortcutsChanged('{ "resetCommandPalettePosition": "Cmd+Shift+P" }')
 
     expect(core.keyPressed(sessionId, press('p', 'KeyP', 'meta', 'shift'))).toBe(true)
-    expect(effects).toEqual([{ type: 'resetPalettePosition' }])
+    expect(effects).toEqual([{ type: 'clearPalettePosition' }])
   })
 
   it('open the keyboard shortcuts file with Open Keyboard Shortcuts (JSON), once bound', () => {
@@ -1456,7 +1507,7 @@ describe('splitting a Pane', () => {
 
     const tab = core.state().sessions[0].tabs[0]
     const [left, topRight, bottomRightLeft, bottomRightRight] = tab.panes.map((pane) => pane.id)
-    expect(core.paneRects(tab.id)).toEqual([
+    expect(tabView(core, tab.id).panes).toEqual([
       { paneId: left, x: 0, y: 0, width: 0.5, height: 1 },
       { paneId: topRight, x: 0.5, y: 0, width: 0.5, height: 0.5 },
       { paneId: bottomRightLeft, x: 0.5, y: 0.5, width: 0.25, height: 0.5 },
@@ -1532,7 +1583,7 @@ describe('closing a Pane', () => {
     runAppAction(core, 'closePane')
 
     expect(shellHost.stopped).toEqual([bottomRight])
-    expect(core.paneRects(tabId)).toEqual([
+    expect(tabView(core, tabId).panes).toEqual([
       { paneId: left, x: 0, y: 0, width: 0.5, height: 1 },
       { paneId: topRight, x: 0.5, y: 0, width: 0.5, height: 1 },
     ])
@@ -1544,7 +1595,7 @@ describe('closing a Pane', () => {
 
     shellHost.exit(left)
 
-    expect(core.paneRects(tabId)).toEqual([
+    expect(tabView(core, tabId).panes).toEqual([
       { paneId: topRight, x: 0, y: 0, width: 1, height: 0.5 },
       { paneId: bottomRight, x: 0, y: 0.5, width: 1, height: 0.5 },
     ])
@@ -1629,7 +1680,7 @@ describe('closing a Pane', () => {
       core.closePaneConfirmed(bottomRight)
 
       expect(shellHost.stopped).toEqual([bottomRight])
-      expect(core.paneRects(tabId)).toEqual([
+      expect(tabView(core, tabId).panes).toEqual([
         { paneId: left, x: 0, y: 0, width: 0.5, height: 1 },
         { paneId: topRight, x: 0.5, y: 0, width: 0.5, height: 1 },
       ])
@@ -1900,7 +1951,7 @@ describe('hiding a Tab', () => {
 
       core.notificationReceived(paneId)
 
-      expect(core.tabHasActivity(a)).toBe(true)
+      expect(tabView(core, a).activity).toBe(true)
       expect(hiddenTabs()).toEqual([a])
     })
 
@@ -1957,16 +2008,16 @@ describe('hiding a Tab', () => {
       const { core, sessionId, a, b, session } = startWithHiddenTab()
       runAppAction(core, 'hideTab')
       const paneOf = (tabId: string) => session().tabs.find((tab) => tab.id === tabId)!.panes[0].id
-      expect(core.hiddenTabsWithActivity(sessionId)).toBe(0)
+      expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(0)
 
       core.notificationReceived(paneOf(a))
-      expect(core.hiddenTabsWithActivity(sessionId)).toBe(1)
+      expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(1)
 
       core.notificationReceived(paneOf(b))
-      expect(core.hiddenTabsWithActivity(sessionId)).toBe(2)
+      expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(2)
 
       core.activitySidebarPaneChosen(paneOf(a))
-      expect(core.hiddenTabsWithActivity(sessionId)).toBe(1)
+      expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(1)
     })
 
     it('rejects any other return position, keeping end', () => {
@@ -1982,11 +2033,11 @@ describe("a Tab's title", () => {
   it("is the working directory's folder name while the Shell is idle, following directory changes", () => {
     const { core, shellHost } = startCore()
     const tab = core.state().sessions[0].tabs[0]
-    expect(core.tabTitle(tab.id)).toBe('me')
+    expect(tabView(core, tab.id).title).toBe('me')
 
     shellHost.changeWorkingDirectory(tab.panes[0].id, '/Users/me/code/api')
 
-    expect(core.tabTitle(tab.id)).toBe('api')
+    expect(tabView(core, tab.id).title).toBe('api')
   })
 
   it('is the running program while one runs, and the folder name again once it ends', () => {
@@ -1994,10 +2045,10 @@ describe("a Tab's title", () => {
     const tab = core.state().sessions[0].tabs[0]
 
     shellHost.changeRunningProgram(tab.panes[0].id, 'vim')
-    expect(core.tabTitle(tab.id)).toBe('vim')
+    expect(tabView(core, tab.id).title).toBe('vim')
 
     shellHost.changeRunningProgram(tab.panes[0].id, undefined)
-    expect(core.tabTitle(tab.id)).toBe('me')
+    expect(tabView(core, tab.id).title).toBe('me')
   })
 })
 
@@ -2033,7 +2084,7 @@ describe('renaming a Tab', () => {
     shellHost.changeRunningProgram(paneId, undefined)
     shellHost.changeWorkingDirectory(paneId, '/Users/me/code/api')
 
-    expect(core.tabTitle(tabId)).toBe('notes')
+    expect(tabView(core, tabId).title).toBe('notes')
   })
 
   it('goes back to the live title once cleared, by the action or by a blank title', () => {
@@ -2041,11 +2092,11 @@ describe('renaming a Tab', () => {
 
     core.renameTab(tabId, 'notes')
     chooseAction(core, 'Clear Tab Title')
-    expect(core.tabTitle(tabId)).toBe('vim')
+    expect(tabView(core, tabId).title).toBe('vim')
 
     core.renameTab(tabId, 'notes')
     core.renameTab(tabId, '  ')
-    expect(core.tabTitle(tabId)).toBe('vim')
+    expect(tabView(core, tabId).title).toBe('vim')
   })
 
   it('keeps the fixed title through Restore', () => {
@@ -2054,7 +2105,7 @@ describe('renaming a Tab', () => {
 
     const after = startCore(before.stateStore)
 
-    expect(after.core.tabTitle(before.tabId)).toBe('notes')
+    expect(tabView(after.core, before.tabId).title).toBe('notes')
   })
 })
 
@@ -2160,7 +2211,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
 
     shellHost.setTitle(paneId, '✳ triage-39')
 
-    expect(core.tabTitle(tabId)).toBe('claude')
+    expect(tabView(core, tabId).title).toBe('claude')
   })
 
   it('suggests the title over the fixed title the Tab was renamed to', () => {
@@ -2221,6 +2272,182 @@ describe('state changes', () => {
     core.hotkeyPressed()
 
     expect(announced).toEqual([])
+  })
+})
+
+describe("a Session's window", () => {
+  // Two Open Sessions, with nothing recorded yet of what their windows were sent, nor of the effects.
+  function startWithTwoSessions () {
+    const started = startCore()
+    runAppAction(started.core, 'newSession')
+    started.effects.length = 0
+    started.windowMessages.length = 0
+    return { ...started, sessionIds: started.core.state().sessions.map((session) => session.id) }
+  }
+
+  it('gets its window settings, the Theme, the Command Palette position and its Session view, in that order, once loaded', () => {
+    const { core, windowMessages, sessionIds: [first] } = startWithTwoSessions()
+
+    core.windowLoaded(first)
+
+    expect(windowMessages.map(({ sessionId, message }) => [sessionId, message.type])).toEqual([
+      [first, 'windowSettings'],
+      [first, 'theme'],
+      [first, 'palettePosition'],
+      [first, 'sessionView'],
+    ])
+  })
+
+  it("gets its Session view whenever the state changes, as every Open Session's window does, and a Closed Session's doesn't", () => {
+    const { core, windowMessages } = startCore()
+    const closed = core.state().sessions[0].id
+    core.renameSession(closed, 'kept')
+    runAppAction(core, 'newSession')
+    runAppAction(core, 'newSession')
+    const [, second, third] = core.state().sessions.map((session) => session.id)
+    chooseSession(core, closed)
+    runAppAction(core, 'closeSession')
+    windowMessages.length = 0
+
+    runAppAction(core, 'newTab')
+
+    expect(sentOfType(windowMessages, 'sessionView').map(({ sessionId }) => sessionId).toSorted()).toEqual(
+      [second, third].toSorted()
+    )
+  })
+
+  it("gets the settings it follows, and no others, as every Open Session's window does, when the settings change", () => {
+    const { core, windowMessages, sessionIds } = startWithTwoSessions()
+
+    core.settingsChanged(`{
+      "pane": { "scrollbackLines": 500, "padding": "none", "scrollBar": "visible", "startDirectory": "home" },
+      "background": { "transparency": 60, "blurRadius": 30 },
+      "activitySidebar": { "side": "left" },
+      "activity": { "ring": "always" }
+    }`)
+
+    const settings = {
+      pane: { scrollbackLines: 500, padding: 'none', scrollBar: 'visible' },
+      background: { transparency: 60 },
+      activitySidebar: { side: 'left' },
+    }
+    expect(windowMessages).toEqual(
+      sessionIds.map((sessionId) => ({ sessionId, message: { type: 'windowSettings', settings } }))
+    )
+  })
+
+  it("gets the Theme, as every Open Session's window does, when the Theme in effect changes", () => {
+    const { core, windowMessages, sessionIds } = startWithTwoSessions()
+
+    core.previewTheme('Gruvbox')
+
+    expect(windowMessages).toEqual(
+      sessionIds.map((sessionId) => ({
+        sessionId,
+        message: { type: 'theme', theme: expect.objectContaining({ name: 'Gruvbox' }) },
+      }))
+    )
+  })
+
+  it("gets the Command Palette's position, as every Open Session's window does, when the user drags it, which is saved", () => {
+    const { core, effects, windowMessages, sessionIds } = startWithTwoSessions()
+
+    core.paletteMoved(0.4)
+
+    expect(windowMessages).toEqual(
+      sessionIds.map((sessionId) => ({ sessionId, message: { type: 'palettePosition', position: 0.4 } }))
+    )
+    expect(effects).toEqual([{ type: 'savePalettePosition', position: 0.4 }])
+  })
+
+  it("gets the Command Palette's starting position, 15% down, as every Open Session's window does, once it's reset", () => {
+    const { core, effects, windowMessages, sessionIds } = startWithTwoSessions()
+    core.paletteMoved(0.4)
+    effects.length = 0
+    windowMessages.length = 0
+
+    chooseAction(core, 'Reset Command Palette Position')
+
+    expect(sentOfType(windowMessages, 'palettePosition')).toEqual(
+      sessionIds.map((sessionId) => ({ sessionId, message: { type: 'palettePosition', position: 0.15 } }))
+    )
+    expect(effects).toEqual([{ type: 'clearPalettePosition' }])
+  })
+
+  it('gets the Command Palette position saved before the app launched, once loaded', () => {
+    const core = createCore({
+      shellHost: createFakeShellHost({ blindSpotBuild: appBuild }),
+      stateStore: createInMemoryStateStore(),
+      clock: createControllableClock(1_000),
+      homeDirectory: '/Users/me',
+      build: appBuild,
+      palettePosition: 0.3,
+    })
+    const windowMessages = recordWindowMessages(core)
+    core.start({ atLogin: false })
+
+    core.windowLoaded(core.state().currentSessionId!)
+
+    expect(sentOfType(windowMessages, 'palettePosition').map(({ message }) => message.position)).toEqual([0.3])
+  })
+
+  it('draws the Session from its label, Activity, chips, Tabs and Activity Sidebar', () => {
+    const { core } = startCore()
+    const other = core.state().sessions[0]
+    core.renameSession(other.id, 'api')
+    runAppAction(core, 'newSession')
+    const sessionId = core.state().currentSessionId!
+    core.renameSession(sessionId, 'web')
+    runAppAction(core, 'newTab')
+    runAppAction(core, 'focusTab1')
+    runAppAction(core, 'splitPaneVertically')
+    runAppAction(core, 'focusTab2')
+    runAppAction(core, 'hideTab')
+    const [shown, hidden] = core.state().sessions[1].tabs
+    const [left, right] = shown.panes.map((pane) => pane.id)
+    const hiddenPane = hidden.panes[0].id
+    const otherPane = other.tabs[0].panes[0].id
+
+    core.notificationReceived(left)
+    core.notificationReceived(hiddenPane)
+    core.notificationReceived(otherPane)
+
+    expect(sessionView(core, sessionId)).toEqual({
+      sessionLabel: 'web',
+      sessionActivity: true,
+      activityChips: ['api'],
+      tabs: [
+        {
+          id: shown.id,
+          title: 'me',
+          panes: [
+            { paneId: left, x: 0, y: 0, width: 0.5, height: 1 },
+            { paneId: right, x: 0.5, y: 0, width: 0.5, height: 1 },
+          ],
+          focusedPaneId: right,
+          activity: true,
+          hidden: false,
+        },
+        {
+          id: hidden.id,
+          title: 'me',
+          panes: [{ paneId: hiddenPane, x: 0, y: 0, width: 1, height: 1 }],
+          focusedPaneId: hiddenPane,
+          activity: true,
+          hidden: true,
+        },
+      ],
+      focusedTabId: shown.id,
+      hiddenTabsWithActivity: 1,
+      activitySidebar: [
+        { label: 'Open Sessions', level: 0, group: true },
+        { label: 'api', level: 0 },
+        { label: 'me', level: 1, paneId: otherPane },
+        { label: 'web', level: 0 },
+        { label: 'me', level: 1, paneId: hiddenPane, hiddenTab: true },
+        { label: 'me', level: 1, paneId: left },
+      ],
+    })
   })
 })
 
@@ -2298,7 +2525,7 @@ describe('Restore', () => {
     const after = startCore(before.stateStore)
 
     expect(after.core.state().sessions[0].tabs[0].panes[0].runningProgram).toBeUndefined()
-    expect(after.core.tabTitle(tab.id)).toBe('me')
+    expect(tabView(after.core, tab.id).title).toBe('me')
   })
 
   it('makes the most recently used Open Session the Current Session', () => {
@@ -2655,7 +2882,7 @@ describe('launching with Shells still running from before the app quit', () => {
       config: '{ "activity": { "ring": "always" } }',
     })
 
-    expect(core.activitySidebarRows().flatMap((row) => (row.paneId ? [row.paneId] : []))).toEqual([paneIds[0], paneIds[2]])
+    expect(activitySidebar(core).flatMap((row) => (row.paneId ? [row.paneId] : []))).toEqual([paneIds[0], paneIds[2]])
     expect(effects).not.toContainEqual(expect.objectContaining({ type: 'playActivitySound' }))
   })
 
@@ -2685,7 +2912,7 @@ describe('launching with Shells still running from before the app quit', () => {
       { paneId: paneIds[1], workingDirectory: '/Users/me' },
     ])
     expect(core.state().sessions[0].tabs[0].panes[0].runningProgram).toBeUndefined()
-    expect(core.activitySidebarRows().flatMap((row) => (row.paneId ? [row.paneId] : []))).toEqual([paneIds[0]])
+    expect(activitySidebar(core).flatMap((row) => (row.paneId ? [row.paneId] : []))).toEqual([paneIds[0]])
     expect(effects).not.toContainEqual(expect.objectContaining({ type: 'playActivitySound' }))
     expect(shellHost.stopped).toEqual([])
   })
@@ -3067,7 +3294,8 @@ describe('Themes', () => {
     core.settingsChanged('{ "theme": "Tokyo Night" }')
 
     expect(core.theme()).toMatchObject({ name: 'Tokyo Night', terminal: { background: '#1a1b26' } })
-    expect(effects).toEqual([{ type: 'applyTheme', theme: expect.objectContaining({ name: 'Tokyo Night' }) }])
+    expect(themesSent(core)).toEqual([core.theme()])
+    expect(effects).toEqual([])
   })
 
   it("matches the theme setting to a Theme's name ignoring case, as Theme names are unique", () => {
@@ -3075,7 +3303,9 @@ describe('Themes', () => {
 
     expect(core.theme().name).toBe('Rosé Pine')
     expect(core.settings().theme).toBe('Rosé Pine')
-    expect(effects).toEqual([{ type: 'applyTheme', theme: expect.objectContaining({ name: 'Rosé Pine' }) }])
+    expect(effects).toEqual([])
+    core.windowLoaded(core.state().currentSessionId!)
+    expect(themesSent(core).map((theme) => theme.name)).toEqual(['Rosé Pine'])
   })
 
   it('falls back to the Default Theme for a theme setting that names no Theme, telling the user', () => {
@@ -3085,10 +3315,8 @@ describe('Themes', () => {
     core.settingsChanged('{ "theme": "Dracula", "session": { "cycleOrder": "random" } }')
 
     expect(core.theme().name).toBe('Default')
-    expect(effects).toEqual([
-      { type: 'settingsRejected', settings: ['theme', 'session.cycleOrder'] },
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Default' }) },
-    ])
+    expect(effects).toEqual([{ type: 'settingsRejected', settings: ['theme', 'session.cycleOrder'] }])
+    expect(themesSent(core).map((theme) => theme.name)).toEqual(['Default'])
   })
 
   it("lists the built-in Themes, the Default Theme first, then the Theme files' Themes by name", () => {
@@ -3136,7 +3364,8 @@ describe('Themes', () => {
       terminal: { ...defaultTheme.terminal, background: '#282a36', foreground: '#f8f8f2' },
       chrome: { ...defaultTheme.chrome, divider: '#44475a80' },
     })
-    expect(effects).toEqual([{ type: 'applyTheme', theme: core.theme() }])
+    expect(themesSent(core)).toEqual([core.theme()])
+    expect(effects).toEqual([])
   })
 
   it("takes the Default Theme's value for anything a Theme file gives an invalid value or doesn't define, telling the user", () => {
@@ -3262,11 +3491,8 @@ describe('Themes', () => {
 
     expect(core.theme().name).toBe('Default')
     expect(core.settings().pane.scrollbackLines).toBe(5)
-    expect(effects).toEqual([
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Dracula' }) },
-      { type: 'settingsRejected', settings: ['theme'] },
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Default' }) },
-    ])
+    expect(effects).toEqual([{ type: 'settingsRejected', settings: ['theme'] }])
+    expect(themesSent(core).map((theme) => theme.name)).toEqual(['Dracula', 'Default'])
   })
 
   it("choosing Change Theme asks for a Theme over the Current Session's window", () => {
@@ -3290,11 +3516,8 @@ describe('Themes', () => {
 
     expect(core.theme().name).toBe('Catppuccin')
     expect(core.settings().theme).toBe('Catppuccin')
-    expect(effects).toEqual([
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Gruvbox' }) },
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Tokyo Night' }) },
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Catppuccin' }) },
-    ])
+    expect(effects).toEqual([])
+    expect(themesSent(core).map((theme) => theme.name)).toEqual(['Gruvbox', 'Tokyo Night', 'Catppuccin'])
   })
 
   it("shows the setting's Theme once the previewed Theme's file goes, and choosing that Theme then ends the preview", () => {
@@ -3351,10 +3574,8 @@ describe('Themes', () => {
 
     expect(core.theme().name).toBe('Gruvbox')
     expect(core.settings().theme).toBe('Gruvbox')
-    expect(effects).toEqual([
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Gruvbox' }) },
-      { type: 'writeSettings', text: written },
-    ])
+    expect(effects).toEqual([{ type: 'writeSettings', text: written }])
+    expect(themesSent(core).map((theme) => theme.name)).toEqual(['Gruvbox'])
   })
 
   it("choosing a Theme adds the theme setting to a settings file without it, or writes a file with it when there's none", () => {
@@ -3399,13 +3620,8 @@ describe('Themes', () => {
     chooseTheme(core, 'Catppuccin')
 
     expect(core.theme().name).toBe('Catppuccin')
-    expect(effects).toEqual([
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Gruvbox' }) },
-      { type: 'settingsUnreadable' },
-      { type: 'settingsUnreadable' },
-      { type: 'applyTheme', theme: expect.objectContaining({ name: 'Catppuccin' }) },
-      { type: 'settingsUnreadable' },
-    ])
+    expect(effects).toEqual([{ type: 'settingsUnreadable' }, { type: 'settingsUnreadable' }, { type: 'settingsUnreadable' }])
+    expect(themesSent(core).map((theme) => theme.name)).toEqual(['Gruvbox', 'Catppuccin'])
   })
 
   it("keeps the Theme chosen while the settings file can't be read when the Theme files change", () => {
@@ -5049,7 +5265,7 @@ describe('the Command Palette', () => {
 
     chooseAction(core, 'Reset Command Palette Position')
 
-    expect(effects).toEqual([{ type: 'resetPalettePosition' }])
+    expect(effects).toEqual([{ type: 'clearPalettePosition' }])
   })
 
   it("keeps the results whose labels hold the query's letters in order, ignoring case", () => {
@@ -5466,10 +5682,10 @@ describe('Activity', () => {
   it("is raised on a Pane that isn't the Current Pane by a notification, showing on its Tab", () => {
     const { core, tabId, left } = startWithThreePanes()
 
-    expect(core.tabHasActivity(tabId)).toBe(false)
+    expect(tabView(core, tabId).activity).toBe(false)
     core.notificationReceived(left)
 
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(tabView(core, tabId).activity).toBe(true)
   })
 
   it('is never raised on the Current Pane, even while the app is hidden', () => {
@@ -5479,7 +5695,7 @@ describe('Activity', () => {
     core.hotkeyPressed()
     core.notificationReceived(bottomRight)
 
-    expect(core.tabHasActivity(tabId)).toBe(false)
+    expect(tabView(core, tabId).activity).toBe(false)
   })
 
   it('clears when its Pane becomes the Current Pane, and is raised again by a later notification', () => {
@@ -5488,10 +5704,10 @@ describe('Activity', () => {
 
     core.focusPane(left)
     core.focusPane(bottomRight)
-    expect(core.tabHasActivity(tabId)).toBe(false)
+    expect(tabView(core, tabId).activity).toBe(false)
 
     core.notificationReceived(left)
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(tabView(core, tabId).activity).toBe(true)
   })
 
   it('tells the state listeners when it is raised, so the windows show it', () => {
@@ -5510,7 +5726,7 @@ describe('Activity', () => {
 
     shellHost.exit(left)
 
-    expect(core.tabHasActivity(tabId)).toBe(false)
+    expect(tabView(core, tabId).activity).toBe(false)
   })
 
   it('stays when its Session closes, whose Shells keep running, so the Session reopens with it', () => {
@@ -5521,14 +5737,14 @@ describe('Activity', () => {
 
     chooseSession(core, sessionId)
     runAppAction(core, 'closeSession')
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(activitySidebar(core)).toContainEqual(expect.objectContaining({ paneId: left }))
 
     core.reopenSession(sessionId)
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(tabView(core, tabId).activity).toBe(true)
   })
 
   it('is raised on a Pane of a Closed Session, whose Shell keeps running', () => {
-    const { core, sessionId, tabId, left } = startWithThreePanes()
+    const { core, sessionId, left } = startWithThreePanes()
     core.settingsChanged(keepingWithoutNameOrRoot)
     runAppAction(core, 'newSession')
     chooseSession(core, sessionId)
@@ -5536,7 +5752,7 @@ describe('Activity', () => {
 
     core.programStatusReported(left, { id: '', state: 'done' })
 
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(activitySidebar(core)).toContainEqual(expect.objectContaining({ paneId: left }))
   })
 
   it("on a Closed Session's Pane shows in neither the Session label row's chips nor the Command Palette", () => {
@@ -5548,12 +5764,12 @@ describe('Activity', () => {
 
     core.notificationReceived(left)
 
-    expect(core.activityChips(current)).toEqual([])
+    expect(sessionView(core, current).activityChips).toEqual([])
     expect(core.paletteResults('').some((result) => 'activity' in result && result.activity)).toBe(false)
   })
 
   it("isn't raised on a Pane that's gone, or whose Shell has stopped, though the Shell can still report on its way out", () => {
-    const { core, shellHost, sessionId, tabId, left } = startWithThreePanes()
+    const { core, shellHost, sessionId, left } = startWithThreePanes()
     runAppAction(core, 'newSession')
     chooseSession(core, sessionId)
     runAppAction(core, 'closeSession')
@@ -5565,7 +5781,7 @@ describe('Activity', () => {
     core.programStatusReported('missing', { id: '', state: 'done' })
 
     expect(changes).toBe(0)
-    expect(core.tabHasActivity(tabId)).toBe(false)
+    expect(activitySidebar(core)).toEqual([])
   })
 
   it("isn't brought back by Restore", () => {
@@ -5574,7 +5790,7 @@ describe('Activity', () => {
 
     const relaunched = startCore(stateStore).core
 
-    expect(relaunched.tabHasActivity(tabId)).toBe(false)
+    expect(tabView(relaunched, tabId).activity).toBe(false)
   })
 
   describe("the Session label row's chips", () => {
@@ -5595,32 +5811,32 @@ describe('Activity', () => {
       core.notificationReceived(api)
       core.notificationReceived(web)
 
-      expect(core.activityChips(current)).toEqual(['api', 'web', 'Session 2'])
+      expect(sessionView(core, current).activityChips).toEqual(['api', 'web', 'Session 2'])
     })
 
     it("leave out the Session's own Activity", () => {
       const { core, sessionId, left } = startWithThreePanes()
       core.notificationReceived(left)
 
-      expect(core.activityChips(sessionId)).toEqual([])
+      expect(sessionView(core, sessionId).activityChips).toEqual([])
     })
 
     it('become a single `3+` past three Sessions', () => {
       const { core, web, second, api, fourth, current } = startWithFiveSessions()
       for (const paneId of [web, second, api, fourth]) core.notificationReceived(paneId)
 
-      expect(core.activityChips(current)).toEqual(['3+'])
+      expect(sessionView(core, current).activityChips).toEqual(['3+'])
     })
   })
 
   describe("the Session label's dot", () => {
     it('shows while a Pane of the Current Tab other than the Current Pane has Activity', () => {
       const { core, sessionId, left } = startWithThreePanes()
-      expect(core.sessionShowsActivity(sessionId)).toBe(false)
+      expect(sessionView(core, sessionId).sessionActivity).toBe(false)
 
       core.notificationReceived(left)
 
-      expect(core.sessionShowsActivity(sessionId)).toBe(true)
+      expect(sessionView(core, sessionId).sessionActivity).toBe(true)
     })
 
     it('shows while a Pane of another shown Tab has Activity, alongside that Tab', () => {
@@ -5631,8 +5847,8 @@ describe('Activity', () => {
 
       core.notificationReceived(first.panes[0].id)
 
-      expect(core.sessionShowsActivity(sessionId)).toBe(true)
-      expect(core.tabHasActivity(first.id)).toBe(true)
+      expect(sessionView(core, sessionId).sessionActivity).toBe(true)
+      expect(tabView(core, first.id).activity).toBe(true)
     })
 
     it('shows while only a Hidden Tab has Activity, alongside the Hidden Tabs count', () => {
@@ -5645,8 +5861,8 @@ describe('Activity', () => {
 
       core.notificationReceived(hidden.panes[0].id)
 
-      expect(core.sessionShowsActivity(sessionId)).toBe(true)
-      expect(core.hiddenTabsWithActivity(sessionId)).toBe(1)
+      expect(sessionView(core, sessionId).sessionActivity).toBe(true)
+      expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(1)
     })
 
     it("shows the Session's own Activity only, and goes once its last Pane with Activity loses it", () => {
@@ -5655,22 +5871,27 @@ describe('Activity', () => {
       const other = core.state().currentSessionId!
 
       core.notificationReceived(left)
-      expect(core.sessionShowsActivity(other)).toBe(false)
-      expect(core.sessionShowsActivity(sessionId)).toBe(true)
+      expect(sessionView(core, other).sessionActivity).toBe(false)
+      expect(sessionView(core, sessionId).sessionActivity).toBe(true)
 
       core.activitySidebarPaneChosen(left)
-      expect(core.sessionShowsActivity(sessionId)).toBe(false)
+      expect(sessionView(core, sessionId).sessionActivity).toBe(false)
     })
 
     it('never shows for a Closed Session, whose Activity shows only in the Activity Sidebar', () => {
-      const { core, sessionId, left } = startWithThreePanes()
+      const { core, windowMessages, sessionId, left } = startWithThreePanes()
+      core.settingsChanged(keepingWithoutNameOrRoot)
       runAppAction(core, 'newSession')
+      const current = core.state().currentSessionId!
       chooseSession(core, sessionId)
       runAppAction(core, 'closeSession')
+      windowMessages.length = 0
 
       core.notificationReceived(left)
 
-      expect(core.sessionShowsActivity(sessionId)).toBe(false)
+      expect(sentOfType(windowMessages, 'sessionView').map((sent) => sent.sessionId)).toEqual([current])
+      expect(sessionView(core, current).activityChips).toEqual([])
+      expect(activitySidebar(core)).toContainEqual(expect.objectContaining({ paneId: left }))
     })
   })
 
@@ -5707,7 +5928,7 @@ describe('Activity', () => {
       // Each row indented by its level, a row standing for a Pane followed by the Pane's program, and a group's heading in
       // brackets.
       const sidebar = () =>
-        core.activitySidebarRows().map((row) => {
+        activitySidebar(core).map((row) => {
           if (row.group) return `[${row.label}]`
           const indent = '  '.repeat(row.level)
           return row.paneId === undefined ? `${indent}${row.label}` : `${indent}${row.label} → ${programOf(row.paneId)}`
@@ -5786,7 +6007,7 @@ describe('Activity', () => {
 
       core.notificationReceived(left)
 
-      expect(core.activitySidebarRows()).toEqual([
+      expect(activitySidebar(core)).toEqual([
         { label: 'Open Sessions', level: 0, group: true },
         { label: 'Session 1 (~)', level: 0 },
         { label: 'me', level: 1, paneId: left },
@@ -5799,7 +6020,7 @@ describe('Activity', () => {
       runAppAction(core, 'focusTab1', infra)
       runAppAction(core, 'hideTab', infra)
       const marked = () => {
-        const hidden = core.activitySidebarRows().map((row) => row.hiddenTab === true)
+        const hidden = activitySidebar(core).map((row) => row.hiddenTab === true)
         return sidebar().map((row, index) => (hidden[index] ? `${row} (hidden)` : row))
       }
 
@@ -5944,7 +6165,7 @@ describe('Activity', () => {
       const raisedBy = (state: ProgramState) => {
         const { core, tabId, left } = startWithThreePanes()
         core.programStatusReported(left, { id: '', state })
-        return core.tabHasActivity(tabId)
+        return tabView(core, tabId).activity
       }
 
       expect(raisedBy('blocked')).toBe(true)
@@ -5963,10 +6184,10 @@ describe('Activity', () => {
 
       core.programStatusReported(left, { id: 'a', state: 'working' })
       core.programStatusReported(left, { id: 'b', state: 'idle' })
-      expect(core.tabHasActivity(tabId)).toBe(true)
+      expect(tabView(core, tabId).activity).toBe(true)
 
       core.programStatusReported(left, { id: 'c', state: 'clear' })
-      expect(core.tabHasActivity(tabId)).toBe(false)
+      expect(tabView(core, tabId).activity).toBe(false)
     })
 
     it('clears a record with the records under it, or every record without an id', () => {
@@ -5979,7 +6200,7 @@ describe('Activity', () => {
       core.programStatusReported(left, { id: 'agents', state: 'clear' })
       core.programStatusReported(topRight, { id: '', state: 'clear' })
 
-      expect(core.tabHasActivity(tabId)).toBe(false)
+      expect(tabView(core, tabId).activity).toBe(false)
     })
 
     it("leaves a notification's Activity for the Pane's focus to clear", () => {
@@ -5988,7 +6209,7 @@ describe('Activity', () => {
 
       core.programStatusReported(left, { id: '', state: 'clear' })
 
-      expect(core.tabHasActivity(tabId)).toBe(true)
+      expect(tabView(core, tabId).activity).toBe(true)
     })
   })
 })
@@ -6034,7 +6255,7 @@ describe('the Activity sound', () => {
 
     core.notificationReceived(left)
 
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(tabView(core, tabId).activity).toBe(true)
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
   })
 
@@ -6044,7 +6265,7 @@ describe('the Activity sound', () => {
 
     core.notificationReceived(left)
 
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(tabView(core, tabId).activity).toBe(true)
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([])
   })
 
@@ -6069,7 +6290,7 @@ describe('the Activity sound', () => {
 
     core.notificationReceived(left)
 
-    expect(core.tabHasActivity(tabId)).toBe(true)
+    expect(tabView(core, tabId).activity).toBe(true)
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([])
   })
 
@@ -6354,7 +6575,8 @@ describe('the settings list', () => {
       core.settingsNotSaved(undefined)
 
       expect(core.theme()).toEqual(defaultTheme)
-      expect(effects).toEqual([{ type: 'applyTheme', theme: defaultTheme }])
+      expect(effects).toEqual([])
+      expect(themesSent(core)).toEqual([expect.objectContaining({ name: 'Gruvbox' }), defaultTheme])
     })
   })
 

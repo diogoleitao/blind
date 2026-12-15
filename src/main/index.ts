@@ -21,11 +21,10 @@ import { blurDismissal, blurIssueUrl, shouldWarnBlurUnavailable } from '../core/
 import { type ActivitySound, type MenuBarIcon, minimumBlurRadius } from '../core/config'
 import { createCore, type Effect, type PaletteResult } from '../core/core'
 import { isSessionCycleKey } from '../core/key-bindings'
-import { defaultPalettePosition } from '../core/palette-position'
 import type { PaneId, SessionId } from '../core/state'
 import type { ThemeSource } from '../core/theme-import'
 import { build } from '../shared/build'
-import { channels, type PalettePrompt, type SessionView, type TerminalSize, type WindowSettings } from '../shared/ipc'
+import { channels, type PalettePrompt, type TerminalSize } from '../shared/ipc'
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
 import { createActivitySoundPlayer } from './activity-sound'
 import { applicationMenuTemplate } from './application-menu'
@@ -125,6 +124,7 @@ app.whenReady().then(async () => {
       scrollback: (paneId, scrollback) => core.scrollbackChanged(paneId, scrollback),
     },
   })
+  const palettePositionFile = createPalettePositionFile(dataDirectory)
   const core = createCore({
     shellHost,
     stateStore: createFileStateStore(dataDirectory),
@@ -137,6 +137,7 @@ app.whenReady().then(async () => {
     },
     homeDirectory: homedir(),
     build,
+    palettePosition: palettePositionFile.read(),
   })
   const settingsFile = createSettingsFile(configDirectory)
   const keyboardShortcutsFile = createKeyboardShortcutsFile(configDirectory)
@@ -159,7 +160,6 @@ app.whenReady().then(async () => {
   keyboard.watchSessionCycleKey((backwards) => core.sessionCycleKeyPressed({ backwards }))
   const blurWarningFile = createBlurWarningFile(dataDirectory)
   let blurWarnedThisLaunch = false
-  const palettePositionFile = createPalettePositionFile(dataDirectory)
   const activitySoundPlayer = createActivitySoundPlayer()
 
   // Blind shows only on the primary display, filling its work area, which can change after a window was made: another
@@ -318,7 +318,6 @@ app.whenReady().then(async () => {
         "keyboard-shortcuts.jsonc couldn't be read as JSON with comments; keyboard shortcuts are unchanged. Fix it with Open Keyboard Shortcuts (JSON)."
       )
     }
-    if (effect.type === 'applyTheme') windows.forEach(sendTheme)
     if (effect.type === 'writeSettings') writeSettings(effect.text)
     if (effect.type === 'pickTheme') windows.get(effect.sessionId)?.webContents.send(channels.pickTheme)
     if (effect.type === 'applyMenuBarIcon') menuBarIcon.show(effect.icon)
@@ -364,10 +363,8 @@ app.whenReady().then(async () => {
       clipboard.writeText(effect.text)
       windows.get(effect.sessionId)?.webContents.send(channels.showCopyBanner)
     }
-    if (effect.type === 'resetPalettePosition') {
-      palettePositionFile.clear()
-      windows.forEach(sendPalettePosition)
-    }
+    if (effect.type === 'savePalettePosition') palettePositionFile.save(effect.position)
+    if (effect.type === 'clearPalettePosition') palettePositionFile.clear()
     if (effect.type === 'pickWorkflow') windows.get(effect.sessionId)?.webContents.send(channels.pickWorkflow)
     if (effect.type === 'workflowsRejected') {
       notify('Some Workflows were rejected', `Files skipped: ${effect.rejected.join(', ')}.`)
@@ -710,54 +707,11 @@ app.whenReady().then(async () => {
   screen.on('display-removed', fitAllWindows)
   screen.on('display-metrics-changed', fitAllWindows)
 
-  function sessionView (sessionId: SessionId): SessionView | undefined {
-    const session = core.state().sessions.find((candidate) => candidate.id === sessionId)
-    if (!session) return undefined
-    return {
-      sessionLabel: core.shortSessionLabel(sessionId) ?? '',
-      sessionActivity: core.sessionShowsActivity(sessionId),
-      activityChips: core.activityChips(sessionId),
-      tabs: session.tabs.map((tab) => ({
-        id: tab.id,
-        title: core.tabTitle(tab.id) ?? '',
-        panes: core.paneRects(tab.id),
-        focusedPaneId: tab.focusedPaneId,
-        activity: core.tabHasActivity(tab.id),
-        hidden: tab.hidden === true,
-      })),
-      focusedTabId: session.focusedTabId,
-      hiddenTabsWithActivity: core.hiddenTabsWithActivity(sessionId),
-      activitySidebar: core.activitySidebarRows(),
-    }
-  }
-
-  function sendSessionView (sessionId: SessionId, window: BrowserWindow) {
-    const view = sessionView(sessionId)
-    if (view && !window.isDestroyed()) window.webContents.send(channels.sessionView, view)
-  }
-
-  core.onStateChange(() => windows.forEach((window, sessionId) => sendSessionView(sessionId, window)))
-
-  function sendWindowSettings (window: BrowserWindow) {
-    if (window.isDestroyed()) return
-    const { pane, background, activitySidebar } = core.settings()
-    const settings: WindowSettings = {
-      pane: { scrollbackLines: pane.scrollbackLines, padding: pane.padding, scrollBar: pane.scrollBar },
-      background: { transparency: background.transparency },
-      activitySidebar,
-    }
-    window.webContents.send(channels.windowSettings, settings)
-  }
-
-  function sendTheme (window: BrowserWindow) {
-    if (!window.isDestroyed()) window.webContents.send(channels.applyTheme, core.theme())
-  }
-
-  // Every Session's window shares where the user dragged the Command Palette.
-  function sendPalettePosition (window: BrowserWindow) {
-    const position = palettePositionFile.read() ?? defaultPalettePosition
-    if (!window.isDestroyed()) window.webContents.send(channels.palettePosition, position)
-  }
+  // A message for a Session with no window, e.g. one whose window isn't made until it's first shown, is dropped.
+  core.onWindowMessage((sessionId, message) => {
+    const window = windows.get(sessionId)
+    if (window && !window.isDestroyed()) window.webContents.send(channels.windowMessage, message)
+  })
 
   ipcMain.on(channels.focusPane, (_event, paneId: PaneId) => core.focusPane(paneId))
   ipcMain.handle(channels.searchThemes, (_event, query: string) => core.themeResults(query))
@@ -785,10 +739,7 @@ app.whenReady().then(async () => {
     else if (prompt.type === 'askWorkflowName') core.newWorkflowNamed(prompt.sessionId, answer)
     else core.workflowValueAnswered(answer)
   })
-  ipcMain.on(channels.movePalette, (_event, position: number) => {
-    palettePositionFile.save(position)
-    windows.forEach(sendPalettePosition)
-  })
+  ipcMain.on(channels.movePalette, (_event, position: number) => core.paletteMoved(position))
 
   // A Pane whose Shell ran on while its Session was closed gets its headless terminal's replay instead of the restored
   // output, at the window's size.
@@ -856,11 +807,6 @@ app.whenReady().then(async () => {
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
     fitToPrimaryDisplay(window)
     windowEffects.turnOffShowAnimation(window)
-    window.webContents.on('did-finish-load', () => {
-      sendWindowSettings(window)
-      sendTheme(window)
-      sendPalettePosition(window)
-    })
     return window
   }
 
@@ -882,7 +828,7 @@ app.whenReady().then(async () => {
     window.on('closed', () => {
       if (windows.get(sessionId) === window) windows.delete(sessionId)
     })
-    window.webContents.on('did-finish-load', () => sendSessionView(sessionId, window))
+    window.webContents.on('did-finish-load', () => core.windowLoaded(sessionId))
     // Bound shortcuts are taken before the Pane's terminal sees them. Letting go of Cmd, or of any key once Cmd is up,
     // tells the Session Switcher Cmd was let go. Preventing a key-down makes Chromium drop every key-up until the next
     // key-down, Cmd's included, so the Session Switcher's own key goes on to the page, which swallows it.
@@ -908,9 +854,9 @@ app.whenReady().then(async () => {
     else core.keyboardShortcutsUnreadable()
   }
 
-  // Puts the core's settings in effect beyond the core: in the windows, Blind Spot and the menu bar icon's menu.
+  // Puts the core's settings in effect beyond the core and the windows, which the core tells: in the windows' blur,
+  // Blind Spot and the menu bar icon's menu.
   function applySettings () {
-    windows.forEach(sendWindowSettings)
     shellHost.setScrollbackLines(core.settings().pane.scrollbackLines)
     shellHost.setOnQuit(core.settings().shell.onQuit)
     windows.forEach(applyBackgroundEffect)

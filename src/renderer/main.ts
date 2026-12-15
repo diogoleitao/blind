@@ -26,8 +26,9 @@ import type { PaneId } from '../core/state'
 import { terminalInput } from '../core/terminal-keys'
 import { ansiColourNames, type ReadyThemeImport, type ThemeImport, themeImportRefusalMessage } from '../core/theme-import'
 import { type Colour, defaultTheme, type Theme } from '../core/themes'
+import type { SessionView, WindowSettings } from '../core/window-messages'
 import { workflowImportRefusalMessage } from '../core/workflows'
-import type { BlindApi, PalettePrompt, SessionView, WindowSettings } from '../shared/ipc'
+import type { BlindApi, PalettePrompt, WindowMessage } from '../shared/ipc'
 import { programLabel, type QuitPrompt, quitPromptText, quitSessionSummary } from '../shared/quit-prompt'
 
 declare global {
@@ -1437,15 +1438,30 @@ quitDialog.addEventListener('mousedown', (event) => {
 })
 quitBackdrop.addEventListener('mousedown', (event) => event.preventDefault())
 
+// A message type with no case fails the typecheck, so every one the window can be sent is handled.
+function handleWindowMessage (message: WindowMessage) {
+  switch (message.type) {
+    case 'sessionView':
+      return render(message.view)
+    case 'windowSettings':
+      return applyWindowSettings(message.settings)
+    case 'theme':
+      return applyTheme(message.theme)
+    case 'palettePosition':
+      return movePaletteTo(message.position)
+    default:
+      return message satisfies never
+  }
+}
+
 applyChromeColours(theme)
+blind.listen(handleWindowMessage)
 blind.onAskQuit(openQuitDialog)
-blind.onWindowSettings(applyWindowSettings)
 blind.onShowSessionBanner((label) => showBanner(label))
 blind.onShowCopyBanner(() => showBanner('Copied!', { overPalette: true }))
 blind.onShowSessionSwitcher(showSessionSwitcher)
 blind.onHideSessionSwitcher(hideSessionSwitcher)
 blind.onClosePalette(dismissPalette)
-blind.onTheme(applyTheme)
 blind.onOpenPalette(openPalette)
 blind.onToggleActivitySidebar(toggleActivitySidebar)
 blind.onPickTheme(() => openPicker('theme', theme.name))
@@ -1458,10 +1474,8 @@ blind.onShowBanner((text) => showBanner(text))
 blind.onPalettePrompt(openPrompt)
 blind.onShowThemeImport(openThemeImport)
 blind.onShowWorkflowImport(openWorkflowImport)
-blind.onPalettePosition(movePaletteTo)
 blind.onPaneData(writeToTerminal)
 blind.onFlushScrollback(() => terminals.forEach((pane, paneId) => reportScrollback(paneId, pane)))
-blind.onSessionView(render)
 blind.onFindInPane(openFind)
 blind.onClearScreen(clearPaneScreen)
 blind.onCopy(copySelection)

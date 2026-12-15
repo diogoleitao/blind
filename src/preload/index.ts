@@ -2,11 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { type BlindApi, channels } from '../shared/ipc'
 
 const api: BlindApi = {
-  onSessionView: (listener) => {
-    ipcRenderer.on(channels.sessionView, (_event, view) => listener(view))
-  },
-  onWindowSettings: (listener) => {
-    ipcRenderer.on(channels.windowSettings, (_event, settings) => listener(settings))
+  listen: (listener) => {
+    ipcRenderer.on(channels.windowMessage, (_event, message) => listener(message))
   },
   onShowSessionBanner: (listener) => {
     ipcRenderer.on(channels.showSessionBanner, (_event, label) => listener(label))
@@ -49,17 +46,11 @@ const api: BlindApi = {
     ipcRenderer.on(channels.promptPalette, (_event, prompt) => listener(prompt))
   },
   answerPalettePrompt: (prompt, answer) => ipcRenderer.send(channels.answerPalettePrompt, prompt, answer),
-  onPalettePosition: (listener) => {
-    ipcRenderer.on(channels.palettePosition, (_event, position) => listener(position))
-  },
   movePalette: (position) => ipcRenderer.send(channels.movePalette, position),
   onToggleActivitySidebar: (listener) => {
     ipcRenderer.on(channels.toggleActivitySidebar, () => listener())
   },
   chooseActivitySidebarPane: (paneId) => ipcRenderer.send(channels.chooseActivitySidebarPane, paneId),
-  onTheme: (listener) => {
-    ipcRenderer.on(channels.applyTheme, (_event, theme) => listener(theme))
-  },
   onPickTheme: (listener) => {
     ipcRenderer.on(channels.pickTheme, () => listener())
   },

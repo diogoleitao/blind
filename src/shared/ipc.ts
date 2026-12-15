@@ -1,11 +1,9 @@
-import type { ActivitySidebarRow } from '../core/activity-sidebar'
 import type { ProgramStatusReport } from '../core/attention'
-import type { ActivitySound, MenuBarIcon, Settings } from '../core/config'
+import type { ActivitySound, MenuBarIcon } from '../core/config'
 import type { Effect, PaletteResult, SessionSwitcherView, ShownWorkflowImport } from '../core/core'
-import type { PaneRect } from '../core/layout'
-import type { PaneId, TabId } from '../core/state'
+import type { PaneId } from '../core/state'
 import type { ThemeImport } from '../core/theme-import'
-import type { Theme } from '../core/themes'
+import type { CoreWindowMessage } from '../core/window-messages'
 import type { QuitPrompt } from './quit-prompt'
 
 export interface TerminalSize {
@@ -13,27 +11,8 @@ export interface TerminalSize {
   rows: number;
 }
 
-// What a Session's window draws: the Session's label, marked while the Session has Activity, followed by the chips
-// naming the other Sessions with Activity, its Tabs, in order, each with where its Panes sit and whether it has
-// Activity, and what its Activity Sidebar lists.
-export interface SessionView {
-  sessionLabel: string;
-  sessionActivity: boolean;
-  activityChips: string[];
-  // Every Tab, Hidden Tabs included, so their terminals stay open; the Tab bar shows only the others.
-  tabs: { id: TabId; title: string; panes: PaneRect[]; focusedPaneId: PaneId; activity: boolean; hidden: boolean }[];
-  focusedTabId?: TabId;
-  hiddenTabsWithActivity: number;
-  activitySidebar: ActivitySidebarRow[];
-}
-
-// The settings a window follows: its terminals' scrollback, whether its Panes are padded and show a scroll bar, how
-// transparent its background is, and which side its Activity Sidebar slides over.
-export interface WindowSettings {
-  pane: Pick<Settings['pane'], 'scrollbackLines' | 'padding' | 'scrollBar'>;
-  background: Pick<Settings['background'], 'transparency'>;
-  activitySidebar: Settings['activitySidebar'];
-}
+// What a Session's window is told on its one channel.
+export type WindowMessage = CoreWindowMessage
 
 // What the Command Palette asks for in place of a search: a Session's name, a Tab's title, a value for a Workflow
 // starting, or a new Workflow's name.
@@ -43,8 +22,7 @@ export type PalettePrompt = Extract<
 >
 
 export const channels = {
-  sessionView: 'session:view',
-  windowSettings: 'settings:window',
+  windowMessage: 'window:message',
   showSessionBanner: 'session:banner',
   showSessionSwitcher: 'sessionSwitcher:show',
   hideSessionSwitcher: 'sessionSwitcher:hide',
@@ -67,11 +45,9 @@ export const channels = {
   choosePaletteResult: 'palette:choose',
   promptPalette: 'palette:prompt',
   answerPalettePrompt: 'palette:answer',
-  palettePosition: 'palette:position',
   movePalette: 'palette:move',
   toggleActivitySidebar: 'activitySidebar:toggle',
   chooseActivitySidebarPane: 'activitySidebar:choose',
-  applyTheme: 'theme:apply',
   pickTheme: 'theme:pick',
   searchThemes: 'theme:search',
   previewTheme: 'theme:preview',
@@ -107,10 +83,8 @@ export const channels = {
 
 // What the preload script exposes to the renderer as `window.blind`.
 export interface BlindApi {
-  // Called once the page has loaded, and again whenever the Session changes.
-  onSessionView(listener: (view: SessionView) => void): void;
-  // Called once the page has loaded, before its Session view, and again whenever the settings file changes them.
-  onWindowSettings(listener: (settings: WindowSettings) => void): void;
+  // Called with each message for this window.
+  listen(listener: (message: WindowMessage) => void): void;
   // Called with the Session's label when cycling has just swapped this window in, to show the Session Banner.
   onShowSessionBanner(listener: (label: string) => void): void;
   // Called to draw the Session Switcher over this window, or redraw it with the highlight moved.
@@ -145,17 +119,12 @@ export interface BlindApi {
   // Called when an App Action needs a name or title typed into the Command Palette.
   onPalettePrompt(listener: (prompt: PalettePrompt) => void): void;
   answerPalettePrompt(prompt: PalettePrompt, answer: string): void;
-  // Called with the Command Palette's position once the page has loaded, and again whenever the user drags it in any
-  // window or resets it.
-  onPalettePosition(listener: (position: number) => void): void;
   // The user dragged the Command Palette to the position.
   movePalette(position: number): void;
   // Called when the Activity Sidebar's shortcut, or its Command Palette action, asks for it to open or close.
   onToggleActivitySidebar(listener: () => void): void;
   // A row of the Activity Sidebar was chosen, standing for the Pane.
   chooseActivitySidebarPane(paneId: PaneId): void;
-  // Called once the page has loaded, before its Session view, and again whenever the Theme in effect changes.
-  onTheme(listener: (theme: Theme) => void): void;
   // Called when the Command Palette should list the Themes instead of searching.
   onPickTheme(listener: () => void): void;
   searchThemes(query: string): Promise<PaletteResult[]>;
