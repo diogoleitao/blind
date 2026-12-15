@@ -5772,10 +5772,14 @@ describe('Activity', () => {
 
   it("isn't raised on a Pane that's gone, or whose Shell has stopped, though the Shell can still report on its way out", () => {
     const { core, shellHost, sessionId, left } = startWithThreePanes()
+    core.settingsChanged(keepingWithoutNameOrRoot)
     runAppAction(core, 'newSession')
     chooseSession(core, sessionId)
     runAppAction(core, 'closeSession')
     shellHost.exit(left)
+    expect(core.state().sessions.find((session) => session.id === sessionId)!.status).toBe('closed')
+    expect(paneIdsIn(core, sessionId)).toContain(left)
+
     let changes = 0
     core.onStateChange(() => (changes += 1))
 
