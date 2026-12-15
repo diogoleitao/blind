@@ -71,7 +71,9 @@ import {
 } from './theme-import'
 import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } from './themes'
 import {
+  type CoreWindowAnswers,
   type CoreWindowMessage,
+  type CoreWindowQuery,
   type CoreWindowRequest,
   type PalettePrompt,
   type SessionSwitcherRow,
@@ -356,6 +358,14 @@ type WindowRequestHandlers = {
   [Type in CoreWindowRequest['type']]: (sessionId: SessionId, request: Extract<CoreWindowRequest, { type: Type }>) => void
 }
 
+// How the core answers each query from a Session's window, given the Session.
+type WindowQueryHandlers = {
+  [Type in CoreWindowQuery['type']]: (
+    sessionId: SessionId,
+    query: Extract<CoreWindowQuery, { type: Type }>
+  ) => CoreWindowAnswers[Type]
+}
+
 export interface CoreDependencies {
   shellHost: ShellHost;
   stateStore: StateStore;
@@ -379,6 +389,8 @@ export interface Core {
   launchedAgain(): void;
   // The Session's window asked something of the core, as it does only for its own Session.
   windowRequested(sessionId: SessionId, request: CoreWindowRequest): void;
+  // The Session's window asked something of the core and waits for the answer, as it asks only for its own Session.
+  windowAsked<Query extends CoreWindowQuery>(sessionId: SessionId, query: Query): CoreWindowAnswers[Query['type']];
   // Blind stopped being the active app, e.g. because another app was clicked.
   focusLost(): void;
   // Quitting asks for confirmation first when it deletes Sessions, or, while it ends the Shells, when Closed Sessions run
@@ -409,32 +421,15 @@ export interface Core {
   menuBarIcon(): MenuBarIcon;
   // Every Theme file in the themes folder, read again whenever one changes.
   themeFilesChanged(files: ThemeFile[]): void;
-  // The Themes the Command Palette offers for a query: the built-in ones, the Default Theme first, then the Theme
-  // files' by name.
-  themeResults(query: string): PaletteResult[];
   // The file picked to Import a Theme from, over the Session's window.
   themeImportPicked(sessionId: SessionId, source: ThemeSource): void;
   // Every Workflow file in the workflows folder, read again whenever one changes.
   workflowFilesChanged(files: WorkflowFile[]): void;
-  // The Workflows the Command Palette offers for a query, by name.
-  workflowResults(query: string): PaletteResult[];
   // Runs the Workflow that asked whether to run in the Current Tab while its Current Pane runs a program.
   workflowConfirmed(): void;
   // The file picked to Import a Workflow from, over the Session's window. Shows its Workflow, to be saved, or why the
   // Import was refused.
   workflowImportPicked(sessionId: SessionId, source: WorkflowSource): void;
-  // The settings the Command Palette offers for a query, by name, in the schema's order.
-  settingResults(query: string): PaletteResult[];
-  // The values the Command Palette offers the setting for a query: those it's picked from, in the schema's order, the
-  // one in effect marked.
-  settingValueResults(setting: string, query: string): PaletteResult[];
-  // The menu bar icons the Command Palette offers for a query, monochrome first.
-  menuBarIconResults(query: string): PaletteResult[];
-  // The Activity sounds the Command Palette offers for a query, by name.
-  activitySoundResults(query: string): PaletteResult[];
-  // What the Command Palette lists for the Build, for a query: the app's version and commit, then Blind Spot's when its
-  // commit differs. A Blind Spot that reports no Build adds nothing, as there would be nothing to copy.
-  buildResults(query: string): PaletteResult[];
   // Opens a Closed Session again as the Current Session, restoring it as Restore does. One closed through its last Tab
   // gets a fresh Tab at the home directory when the tab.startDirectory setting is home, and otherwise at its Root
   // directory, or the home directory without one.
@@ -459,9 +454,6 @@ export interface Core {
   // Every Session, Open or Closed, in the order cycling follows: Unnamed Sessions after the named ones.
   sessionsInCycleOrder(): Session[];
   menuBar(): MenuBar;
-  // What the Command Palette offers for a query: every Session, Open and Closed, the Tabs and Panes of Open Sessions,
-  // and every App Action it offers. `ss `, `tt ` and `pp ` narrow it to Sessions, Tabs or Panes.
-  paletteResults(query: string): PaletteResult[];
   // The Pane's saved scrollback, for its terminal to replay when it opens.
   scrollback(paneId: PaneId): SavedScrollback | undefined;
   // What Cmd+clicking a link in the Pane's terminal opens: a relative path is taken from the Pane's working directory.
@@ -1746,15 +1738,15 @@ export function createCore ({
     return results.map((result) => ({ ...result, level }))
   }
 
-  // The results that match the query, in the order they're offered.
-  function searchPalette (query: string) {
-    if (query === '' && settings.commandPalette.nesting === 'nested') return nestedResults()
-    if (query === '' && settings.commandPalette.nesting === 'hidden') return [...sessionResults(), ...actionResults()]
-    const prefix = Object.keys(paletteScopes).find((candidate) => query.startsWith(candidate))
-    if (prefix) return paletteScopes[prefix](query.slice(prefix.length))
+  // The results that match the search, in the order they're offered.
+  function searchPalette (search: string) {
+    if (search === '' && settings.commandPalette.nesting === 'nested') return nestedResults()
+    if (search === '' && settings.commandPalette.nesting === 'hidden') return [...sessionResults(), ...actionResults()]
+    const prefix = Object.keys(paletteScopes).find((candidate) => search.startsWith(candidate))
+    if (prefix) return paletteScopes[prefix](search.slice(prefix.length))
     return searchResults(
       [...sessionResults(), ...tabResults(), ...paneResults(), ...workflowResults(), ...actionResults()],
-      query
+      search
     )
   }
 
@@ -2303,6 +2295,73 @@ export function createCore ({
     },
   }
 
+  // Each answers with the results that match the search, in the order they're offered.
+  const windowQueryHandlers: WindowQueryHandlers = {
+    searchPalette: (_sessionId, { search }) => searchPalette(search),
+    searchThemes: (_sessionId, { search }) => {
+      const ofSetting = themeOfSetting().name
+      const results = themes.map(
+        (theme): PaletteResult => ({ type: 'theme', name: theme.name, label: theme.name, inEffect: theme.name === ofSetting })
+      )
+      return searchResults(results, search)
+    },
+    searchMenuBarIcons: (_sessionId, { search }) => {
+      const results = menuBarIcons.map(
+        (icon): PaletteResult => ({
+          type: 'menuBarIcon',
+          icon,
+          label: menuBarIconLabels[icon],
+          inEffect: icon === settings.menuBarIcon,
+        })
+      )
+      return searchResults(results, search)
+    },
+    searchActivitySounds: (_sessionId, { search }) => {
+      const results = activitySounds.map(
+        (sound): PaletteResult => ({ type: 'activitySound', sound, label: sound, inEffect: sound === settings.activity.sound })
+      )
+      return searchResults(results, search)
+    },
+    searchBuild: (_sessionId, { search }) => {
+      const results: PaletteResult[] = [
+        { type: 'build', label: `Version: ${build.version}`, copies: build.version },
+        { type: 'build', label: `Commit: ${shortSha(build.commit)}${build.dev ? ' (dev)' : ''}`, copies: build.commit },
+      ]
+      const blindSpotBuild = shellHost.blindSpotBuild()
+      if (blindSpotBuild && blindSpotBuild.commit !== build.commit) {
+        results.push(
+          { type: 'build', label: `Blind Spot Version: ${blindSpotBuild.version}`, copies: blindSpotBuild.version },
+          { type: 'build', label: `Blind Spot Commit: ${shortSha(blindSpotBuild.commit)}`, copies: blindSpotBuild.commit }
+        )
+      }
+      return searchResults(results, search)
+    },
+    searchWorkflows: (_sessionId, { search }) => searchResults(workflowResults({ marked: false }), search),
+    searchSettings: (_sessionId, { search }) => {
+      if (!settingsReadable) return [{ type: 'settingNotice', label: unreadableSettings(settingsFileFix) }]
+      const results = editableSettings.map(
+        (name): PaletteResult => ({
+          type: 'setting',
+          name,
+          label: name,
+          value: shownValueOf(settings, name),
+          description: descriptionOf(name),
+          invalid: isRejected(rejectedSettings, name),
+        })
+      )
+      return searchResults(results, search)
+    },
+    searchSettingValues: (_sessionId, { setting, search }) => {
+      const inEffect = settingIn(settings, setting)
+      const choices = choicesOf(setting, themeNames())
+      if (!choices) return typedSettingResults(setting, search)
+      const results = choices.map(
+        (value): PaletteResult => ({ type: 'settingValue', setting, value, label: String(value), inEffect: value === inEffect })
+      )
+      return searchResults(results, search)
+    },
+  }
+
   const core: Core = {
     start: command(({ atLogin }: { atLogin: boolean }) => {
       appShown = !atLogin || settings.loginLaunch.start === 'shown'
@@ -2331,6 +2390,13 @@ export function createCore ({
     windowRequested (sessionId, request) {
       const handle = windowRequestHandlers[request.type] as (sessionId: SessionId, request: CoreWindowRequest) => void
       handle(sessionId, request)
+    },
+    windowAsked (sessionId, query) {
+      const answer = windowQueryHandlers[query.type] as (
+        sessionId: SessionId,
+        query: CoreWindowQuery
+      ) => CoreWindowAnswers[typeof query.type]
+      return answer(sessionId, query)
     },
     focusLost: command(() => {
       closeSessionSwitcher()
@@ -2392,7 +2458,6 @@ export function createCore ({
       workflowFiles = files
       if (loaded.rejected.length > 0) emit({ type: 'workflowsRejected', rejected: loaded.rejected })
     }),
-    workflowResults: (query) => searchResults(workflowResults({ marked: false }), query),
     // A Tab closed meanwhile runs nothing.
     workflowConfirmed: command(() => {
       const confirmed = workflowToConfirm
@@ -2462,68 +2527,6 @@ export function createCore ({
         closed: withStatus('closed'),
         actions: offeredActions(menuBarActions).map((action) => ({ action, label: paletteActionLabels[action] })),
       }
-    },
-    paletteResults: searchPalette,
-    themeResults (query) {
-      const ofSetting = themeOfSetting().name
-      const results = themes.map(
-        (theme): PaletteResult => ({ type: 'theme', name: theme.name, label: theme.name, inEffect: theme.name === ofSetting })
-      )
-      return searchResults(results, query)
-    },
-    settingResults (query) {
-      if (!settingsReadable) return [{ type: 'settingNotice', label: unreadableSettings(settingsFileFix) }]
-      const results = editableSettings.map(
-        (name): PaletteResult => ({
-          type: 'setting',
-          name,
-          label: name,
-          value: shownValueOf(settings, name),
-          description: descriptionOf(name),
-          invalid: isRejected(rejectedSettings, name),
-        })
-      )
-      return searchResults(results, query)
-    },
-    settingValueResults (setting, query) {
-      const inEffect = settingIn(settings, setting)
-      const choices = choicesOf(setting, themeNames())
-      if (!choices) return typedSettingResults(setting, query)
-      const results = choices.map(
-        (value): PaletteResult => ({ type: 'settingValue', setting, value, label: String(value), inEffect: value === inEffect })
-      )
-      return searchResults(results, query)
-    },
-    menuBarIconResults (query) {
-      const results = menuBarIcons.map(
-        (icon): PaletteResult => ({
-          type: 'menuBarIcon',
-          icon,
-          label: menuBarIconLabels[icon],
-          inEffect: icon === settings.menuBarIcon,
-        })
-      )
-      return searchResults(results, query)
-    },
-    activitySoundResults (query) {
-      const results = activitySounds.map(
-        (sound): PaletteResult => ({ type: 'activitySound', sound, label: sound, inEffect: sound === settings.activity.sound })
-      )
-      return searchResults(results, query)
-    },
-    buildResults (query) {
-      const results: PaletteResult[] = [
-        { type: 'build', label: `Version: ${build.version}`, copies: build.version },
-        { type: 'build', label: `Commit: ${shortSha(build.commit)}${build.dev ? ' (dev)' : ''}`, copies: build.commit },
-      ]
-      const blindSpotBuild = shellHost.blindSpotBuild()
-      if (blindSpotBuild && blindSpotBuild.commit !== build.commit) {
-        results.push(
-          { type: 'build', label: `Blind Spot Version: ${blindSpotBuild.version}`, copies: blindSpotBuild.version },
-          { type: 'build', label: `Blind Spot Commit: ${shortSha(blindSpotBuild.commit)}`, copies: blindSpotBuild.commit }
-        )
-      }
-      return searchResults(results, query)
     },
     scrollback: (paneId) => scrollback[paneId],
     linkTarget (paneId, text) {

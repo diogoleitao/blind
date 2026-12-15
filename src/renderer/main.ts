@@ -190,7 +190,7 @@ function openPane (rect: PaneRect): PaneTerminal {
   terminal.onResize((size) => blind.send({ type: 'resizePane', paneId, size }))
   terminal.onTitleChange((title) => blind.send({ type: 'reportTitle', paneId, title }))
   element.addEventListener('mousedown', () => blind.send({ type: 'focusPane', paneId }))
-  blind.attachPane(paneId, { cols: terminal.cols, rows: terminal.rows })
+  blind.ask({ type: 'attachPane', paneId, size: { cols: terminal.cols, rows: terminal.rows } })
   return { element, terminal, fit, serialize, search, scrollRegion }
 }
 
@@ -256,7 +256,7 @@ function linkProvider (paneId: PaneId, terminal: Terminal): ILinkProvider {
         .map((link) => ({ text: link.text, range: { start: cells[link.start].start, end: cells[link.end - 1].end } }))
         .filter(({ range }) => range.start.y <= y && y <= range.end.y)
       if (links.length === 0) return callback(undefined)
-      blind.openableLinks(paneId, links.map((link) => link.text)).then((openable) => {
+      blind.ask({ type: 'openableLinks', paneId, texts: links.map((link) => link.text) }).then((openable) => {
         callback(
           links
             .filter((_, index) => openable[index])
@@ -790,20 +790,21 @@ function previewSelectedChoice () {
   }
 }
 
+// What the Command Palette asks for what was typed in it, as it lists each picker's choices or searches.
 const pickerSearches = {
-  theme: blind.searchThemes,
-  menuBarIcon: blind.searchMenuBarIcons,
-  activitySound: blind.searchActivitySounds,
-  build: blind.searchBuild,
-  workflow: blind.searchWorkflows,
-  setting: blind.searchSettings,
-  settingValue: (query: string) => blind.searchSettingValues(settingPicked!, query),
+  theme: (search: string) => blind.ask({ type: 'searchThemes', search }),
+  menuBarIcon: (search: string) => blind.ask({ type: 'searchMenuBarIcons', search }),
+  activitySound: (search: string) => blind.ask({ type: 'searchActivitySounds', search }),
+  build: (search: string) => blind.ask({ type: 'searchBuild', search }),
+  workflow: (search: string) => blind.ask({ type: 'searchWorkflows', search }),
+  setting: (search: string) => blind.ask({ type: 'searchSettings', search }),
+  settingValue: (search: string) => blind.ask({ type: 'searchSettingValues', setting: settingPicked!, search }),
 }
 
 function searchPalette () {
   searchCount += 1
   const search = searchCount
-  const searching = picking ? pickerSearches[picking] : blind.searchPalette
+  const searching = picking ? pickerSearches[picking] : (text: string) => blind.ask({ type: 'searchPalette', search: text })
   latestSearch = searching(paletteInput.value).then((results) => {
     if (search !== searchCount) return
     paletteResults = results

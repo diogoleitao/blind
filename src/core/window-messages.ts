@@ -146,6 +146,32 @@ export type CoreWindowRequest =
   // The user dragged the Command Palette to the position.
   | { type: 'movePalette'; position: number }
 
+// What a Session's window asks of the core and waits for, always for its own Session: what the Command Palette lists for
+// what was typed in it.
+export type CoreWindowQuery =
+  // What the Command Palette offers: every Session, Open and Closed, the Tabs and Panes of Open Sessions, and every App
+  // Action it offers. `ss `, `tt ` and `pp ` narrow it to Sessions, Tabs or Panes.
+  | { type: 'searchPalette'; search: string }
+  // The Themes: the built-in ones, the Default Theme first, then the Theme files' by name.
+  | { type: 'searchThemes'; search: string }
+  // The Menu Bar Icons, monochrome first.
+  | { type: 'searchMenuBarIcons'; search: string }
+  // The Activity Sounds, by name.
+  | { type: 'searchActivitySounds'; search: string }
+  // The Build: the app's version and commit, then Blind Spot's when its commit differs. A Blind Spot that reports no
+  // Build adds nothing, as there would be nothing to copy.
+  | { type: 'searchBuild'; search: string }
+  // The Workflows, by name.
+  | { type: 'searchWorkflows'; search: string }
+  // The settings, by name, in the schema's order.
+  | { type: 'searchSettings'; search: string }
+  // The values offered for the setting, as it's named in the settings list: those it's picked from, in the schema's
+  // order, the one in effect marked.
+  | { type: 'searchSettingValues'; setting: string; search: string }
+
+// What the core answers each of a window's queries with.
+export type CoreWindowAnswers = { [Type in CoreWindowQuery['type']]: PaletteResult[] }
+
 // How many other Sessions a Session's Tab bar names by their Activity before it only says there are more.
 const maximumActivityChips = 3
 

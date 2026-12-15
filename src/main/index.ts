@@ -26,10 +26,13 @@ import { build } from '../shared/build'
 import type { CoreWindowRequest } from '../core/window-messages'
 import {
   channels,
+  isMainWindowQuery,
   isMainWindowRequest,
+  type MainWindowQuery,
   type MainWindowRequest,
   type TerminalSize,
   type WindowMessage,
+  type WindowQuery,
   type WindowRequest,
 } from '../shared/ipc'
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
@@ -724,21 +727,36 @@ app.whenReady().then(async () => {
     if (target?.type === 'path') shell.openPath(target.path)
   }
 
-  ipcMain.handle(channels.searchThemes, (_event, query: string) => core.themeResults(query))
-  ipcMain.handle(channels.searchMenuBarIcons, (_event, query: string) => core.menuBarIconResults(query))
-  ipcMain.handle(channels.searchActivitySounds, (_event, query: string) => core.activitySoundResults(query))
-  ipcMain.handle(channels.searchBuild, (_event, query: string) => core.buildResults(query))
-  ipcMain.handle(channels.searchPalette, (_event, query: string) => core.paletteResults(query))
-  ipcMain.handle(channels.searchWorkflows, (_event, query: string) => core.workflowResults(query))
-  ipcMain.handle(channels.searchSettings, (_event, query: string) => core.settingResults(query))
-  ipcMain.handle(channels.searchSettingValues, (_event, setting: string, query: string) =>
-    core.settingValueResults(setting, query)
-  )
+  // The main process answers its own queries for any window, as it takes its own requests. The rest ask for the Session
+  // whose window asked; one from a window that is no longer its Session's is refused, its page closing.
+  ipcMain.handle(channels.windowQuery, (event, query: WindowQuery) => {
+    if (isMainWindowQuery(query)) return mainWindowAsked(event.sender, query)
+    const sessionId = sessionOfPage(event.sender)
+    if (sessionId === undefined) throw new Error(`A window no Session has asked ${query.type}`)
+    return core.windowAsked(sessionId, query)
+  })
+
+  function mainWindowAsked (page: WebContents, query: MainWindowQuery) {
+    switch (query.type) {
+      case 'openableLinks':
+        return openableLinks(query.paneId, query.texts)
+      case 'attachPane':
+        return attachPane(page, query.paneId, query.size)
+      default:
+        return query satisfies never
+    }
+  }
+
+  function openableLinks (paneId: PaneId, texts: string[]) {
+    return texts.map((text) => {
+      const target = core.linkTarget(paneId, text)
+      return target?.type === 'url' || (target?.type === 'path' && existsSync(target.path))
+    })
+  }
 
   // A Pane whose Shell ran on while its Session was closed gets its headless terminal's replay instead of the restored
   // output, at the window's size.
-  ipcMain.handle(channels.attachPane, async (event, paneId: PaneId, size: TerminalSize) => {
-    const page = event.sender
+  async function attachPane (page: WebContents, paneId: PaneId, size: TerminalSize) {
     const restored = shellHost.isWindowless(paneId) ? undefined : restoredOutput(paneId)
     if (restored !== undefined) tell(page, { type: 'paneData', paneId, data: restored })
     shellHost.resize(paneId, size)
@@ -747,13 +765,7 @@ app.whenReady().then(async () => {
     }
     attachedTo(page).set(paneId, onData)
     await shellHost.attach(paneId, onData)
-  })
-  ipcMain.handle(channels.openableLinks, (_event, paneId: PaneId, texts: string[]) =>
-    texts.map((text) => {
-      const target = core.linkTarget(paneId, text)
-      return target?.type === 'url' || (target?.type === 'path' && existsSync(target.path))
-    })
-  )
+  }
 
   // A transparent panel filling the visible area, floating above other apps, fullscreen ones included, on every Space.
   // It shows without macOS's zoom animation, so cycling swaps windows in a single frame; the Hotkey fades it instead.

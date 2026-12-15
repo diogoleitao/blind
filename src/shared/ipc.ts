@@ -1,6 +1,10 @@
-import type { PaletteResult } from '../core/core'
 import type { PaneId } from '../core/state'
-import type { CoreWindowMessage, CoreWindowRequest } from '../core/window-messages'
+import type {
+  CoreWindowAnswers,
+  CoreWindowMessage,
+  CoreWindowQuery,
+  CoreWindowRequest,
+} from '../core/window-messages'
 import type { QuitPrompt } from './quit-prompt'
 
 export interface TerminalSize {
@@ -59,19 +63,41 @@ export function isMainWindowRequest (request: WindowRequest): request is MainWin
   return Object.hasOwn(mainWindowRequestTypes, request.type)
 }
 
+// What a Session's window asks of the main process on its own and waits for, beside what it asks of the core.
+export type MainWindowQuery =
+  // For each link found in the Pane's terminal, whether Cmd+clicking it opens something: a URL, or a path to a file or
+  // folder that exists.
+  | { type: 'openableLinks'; paneId: PaneId; texts: string[] }
+  // Connects the Pane's terminal to its Shell at the terminal's size, answered once it is.
+  | { type: 'attachPane'; paneId: PaneId; size: TerminalSize }
+
+// What the main process answers each of its own queries with.
+type MainWindowAnswers = {
+  openableLinks: boolean[];
+  attachPane: void;
+}
+
+// What a Session's window asks on its one query channel, always for its own Session.
+export type WindowQuery = CoreWindowQuery | MainWindowQuery
+
+// What each query is answered with.
+export type WindowAnswer<Query extends WindowQuery> = (CoreWindowAnswers & MainWindowAnswers)[Query['type']]
+
+// Every type of query the main process answers itself; one missing fails the typecheck.
+const mainWindowQueryTypes: Record<MainWindowQuery['type'], true> = {
+  openableLinks: true,
+  attachPane: true,
+}
+
+// Whether the main process answers the query itself, rather than handing it to the core.
+export function isMainWindowQuery (query: WindowQuery): query is MainWindowQuery {
+  return Object.hasOwn(mainWindowQueryTypes, query.type)
+}
+
 export const channels = {
   windowMessage: 'window:message',
   windowRequest: 'window:request',
-  attachPane: 'pane:attach',
-  searchPalette: 'palette:search',
-  searchThemes: 'theme:search',
-  searchMenuBarIcons: 'menuBarIcon:search',
-  searchActivitySounds: 'activitySound:search',
-  searchBuild: 'build:search',
-  searchWorkflows: 'workflow:search',
-  searchSettings: 'setting:search',
-  searchSettingValues: 'settingValue:search',
-  openableLinks: 'link:openable',
+  windowQuery: 'window:query',
 } as const
 
 // What the preload script exposes to the renderer as `window.blind`.
@@ -80,17 +106,6 @@ export interface BlindApi {
   listen(listener: (message: WindowMessage) => void): void;
   // Every request from this window that waits for no answer.
   send(request: WindowRequest): void;
-  attachPane(paneId: PaneId, size: TerminalSize): Promise<void>;
-  searchPalette(query: string): Promise<PaletteResult[]>;
-  searchThemes(query: string): Promise<PaletteResult[]>;
-  searchMenuBarIcons(query: string): Promise<PaletteResult[]>;
-  searchActivitySounds(query: string): Promise<PaletteResult[]>;
-  searchBuild(query: string): Promise<PaletteResult[]>;
-  searchWorkflows(query: string): Promise<PaletteResult[]>;
-  searchSettings(query: string): Promise<PaletteResult[]>;
-  // The values the Command Palette lists for the setting, as it's named in the settings list.
-  searchSettingValues(setting: string, query: string): Promise<PaletteResult[]>;
-  // Answers, for each link found in the Pane's terminal, whether Cmd+clicking it opens something: a URL, or a path to a
-  // file or folder that exists.
-  openableLinks(paneId: PaneId, texts: string[]): Promise<boolean[]>;
+  // Every query from this window, each answered as its type says.
+  ask<Query extends WindowQuery>(query: Query): Promise<WindowAnswer<Query>>;
 }
