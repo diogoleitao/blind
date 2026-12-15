@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { defaultKeyBindings } from './app-actions'
 import type { ProgramState } from './attention'
 import { defaultSettings } from './config'
 import { createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
 import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
-import { defaultKeyBindings, type KeyPress } from './key-bindings'
+import type { KeyPress } from './key-bindings'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
 import { idsIn, panesIn, type Session } from './state'
 import { defaultTheme } from './themes'
@@ -421,6 +422,20 @@ describe('cycling the Current Session', () => {
 
     core.newTab(core.state().currentSessionId!)
     expect(labelsInCycleOrder(core)).toEqual(['c', 'a', 'b', 'Session 1 (~)'])
+    core.focusNextSession()
+    expect(currentLabel(core)).toBe('a')
+  })
+
+  it('re-sorts after any App Action a key runs, even one that only copies', () => {
+    const { core, clock } = startWithRecentSessions()
+
+    for (const expected of ['b', 'a', 'Session 1 (~)', 'c']) {
+      clock.advance(1_000)
+      core.focusNextSession()
+      expect(currentLabel(core)).toBe(expected)
+    }
+
+    core.keyPressed(core.state().currentSessionId!, press('c', 'KeyC', 'meta'))
     core.focusNextSession()
     expect(currentLabel(core)).toBe('a')
   })

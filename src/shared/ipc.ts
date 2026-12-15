@@ -142,7 +142,7 @@ export interface BlindApi {
   dismissPalette(): void;
   searchPalette(query: string): Promise<PaletteResult[]>;
   choosePaletteResult(result: PaletteResult): void;
-  // Called when an app action needs a name or title typed into the Command Palette.
+  // Called when an App Action needs a name or title typed into the Command Palette.
   onPalettePrompt(listener: (prompt: PalettePrompt) => void): void;
   answerPalettePrompt(prompt: PalettePrompt, answer: string): void;
   // Called with the Command Palette's position once the page has loaded, and again whenever the user drags it in any

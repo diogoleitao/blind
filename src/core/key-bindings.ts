@@ -1,5 +1,3 @@
-import type { PaletteAction } from './core'
-
 // The physical layout of the keyboard a key was pressed on, as macOS reports it.
 export type KeyboardType = 'ansi' | 'iso' | 'jis'
 
@@ -23,73 +21,6 @@ export interface Shortcut {
   shift: boolean;
   alt: boolean;
   control: boolean;
-}
-
-type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
-
-// Every app action but Next Session and Previous Session, whose keys the Session Switcher's fixed shortcut has, plus
-// opening the Command Palette, copying and pasting, and focusing the Tab at each of the first nine positions.
-export type BoundAction =
-  | Exclude<PaletteAction, 'nextSession' | 'previousSession'>
-  | 'openCommandPalette'
-  | 'copy'
-  | 'paste'
-  | `focusTab${TabNumber}`
-
-// iTerm2's shortcuts, plus Cmd+K for the Command Palette, Cmd+B for the Activity Sidebar, Cmd+H for hiding a Tab and
-// Cmd+Shift+K for clearing the screen. Cmd+Right and Cmd+Left move to the next and previous Tab, leaving Cmd+Shift+]
-// and Cmd+Shift+[ unbound. Null leaves an action unbound.
-export const defaultKeyBindings: Record<BoundAction, string | null> = {
-  openCommandPalette: 'Cmd+K',
-  newSession: 'Cmd+N',
-  renameSession: null,
-  setSessionRoot: null,
-  clearSessionRoot: null,
-  closeSession: null,
-  deleteSession: null,
-  newTab: 'Cmd+T',
-  renameTab: null,
-  clearTabTitle: null,
-  hideTab: 'Cmd+H',
-  splitPaneVertically: 'Cmd+D',
-  splitPaneHorizontally: 'Cmd+Shift+D',
-  closePane: 'Cmd+W',
-  nextTab: 'Cmd+Right',
-  previousTab: 'Cmd+Left',
-  nextPane: 'Cmd+]',
-  previousPane: 'Cmd+[',
-  focusPaneLeft: 'Cmd+Alt+Left',
-  focusPaneRight: 'Cmd+Alt+Right',
-  focusPaneUp: 'Cmd+Alt+Up',
-  focusPaneDown: 'Cmd+Alt+Down',
-  toggleActivitySidebar: 'Cmd+B',
-  findInPane: 'Cmd+F',
-  clearScreen: 'Cmd+Shift+K',
-  runWorkflow: null,
-  newWorkflow: null,
-  importWorkflow: null,
-  copy: 'Cmd+C',
-  paste: 'Cmd+V',
-  focusTab1: 'Cmd+1',
-  focusTab2: 'Cmd+2',
-  focusTab3: 'Cmd+3',
-  focusTab4: 'Cmd+4',
-  focusTab5: 'Cmd+5',
-  focusTab6: 'Cmd+6',
-  focusTab7: 'Cmd+7',
-  focusTab8: 'Cmd+8',
-  focusTab9: 'Cmd+9',
-  changeTheme: null,
-  importTheme: null,
-  changeMenuBarIcon: null,
-  changeActivitySound: null,
-  resetCommandPalettePosition: null,
-  openSettings: 'Cmd+,',
-  openSettingsJson: null,
-  openKeyboardShortcutsJson: null,
-  showBuild: null,
-  quit: null,
-  quitAndEndShells: null,
 }
 
 const modifierNames: Record<string, keyof Omit<Shortcut, 'key'>> = {

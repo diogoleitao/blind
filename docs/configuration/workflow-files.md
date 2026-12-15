@@ -20,7 +20,7 @@ A Workflow file is a `.jsonc` file in the workflows folder: JSON with comments a
 A Step is one of two kinds:
 
 - A Type Step, `{ "type": "<text>" }`, types the text into the Pane, values filled in, then presses Enter.
-- An Action Step, `{ "action": "<name>" }`, runs an app action; see [Action Steps](#action-steps).
+- An Action Step, `{ "action": "<name>" }`, runs an App Action; see [Action Steps](#action-steps).
 
 blind writes the Workflow file's JSON schema, `workflow.schema.json`, to the workflows folder every time it starts. Name it in `$schema`, as above, and an editor that reads `$schema`, such as VS Code, suggests every field and flags a value it can't take.
 

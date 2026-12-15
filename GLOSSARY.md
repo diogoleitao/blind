@@ -103,8 +103,12 @@ _Avoid_: Switcher HUD, app switcher, Session picker, Session list
 The Banner confirming what the Command Palette has just copied.
 
 **Command Palette**:
-The searchable dialog for jumping to any Session, Tab or Pane and for running any app action.
+The searchable dialog for jumping to any Session, Tab or Pane and for running App Actions.
 _Avoid_: Cmd+K menu, launcher, quick open
+
+**App Action**:
+Something the app does that the user can trigger by name: from the Command Palette, a keyboard shortcut, the Menu Bar Icon or an Action Step.
+_Avoid_: Command
 
 ### Attention
 
@@ -154,3 +158,6 @@ _Avoid_: Macro, Script, Recipe, Snippet, Automation
 
 **Step**:
 One thing a Workflow does, in order.
+
+**Action Step**:
+A Step that runs an App Action on the Workflow's own Tab.

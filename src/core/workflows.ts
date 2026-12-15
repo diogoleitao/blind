@@ -1,39 +1,24 @@
-import type { PaletteAction } from './core'
+import { type ActionStepAction, actionStepActions, takesText, type TextAction } from './app-actions'
 import { isObject, readJsonc } from './jsonc'
 
-// The app actions an Action Step can run: those acting within the Workflow's own Session and Tab. Listed one by one, so
-// that a new app action isn't a Step until someone decides it should be. Those that ask for text, which an Action Step
-// can give, come first.
-const textActionStepActions = ['renameSession', 'renameTab'] as const satisfies readonly PaletteAction[]
-const otherActionStepActions = [
-  'setSessionRoot',
-  'clearSessionRoot',
-  'clearTabTitle',
-  'hideTab',
-  'splitPaneVertically',
-  'splitPaneHorizontally',
-  'closePane',
-  'nextPane',
-  'previousPane',
-  'focusPaneLeft',
-  'focusPaneRight',
-  'focusPaneUp',
-  'focusPaneDown',
-  'clearScreen',
-] as const satisfies readonly PaletteAction[]
+// The App Actions an Action Step can run that take text, which the Step can give, and the others.
+type TextActionStepAction = Extract<ActionStepAction, TextAction>
+type OtherActionStepAction = Exclude<ActionStepAction, TextAction>
 
-export type ActionStepAction = (typeof textActionStepActions)[number] | (typeof otherActionStepActions)[number]
+// The App Actions an Action Step can run, those that take text, which an Action Step can give, apart.
+const textActionStepActions = actionStepActions.filter((action): action is TextActionStepAction => takesText(action))
+const otherActionStepActions = actionStepActions.filter(
+  (action): action is OtherActionStepAction => !takesText(action)
+)
 
 // One thing a Workflow does, in order. A Type Step types its text into the Pane, values filled in, then presses Enter.
 export interface TypeStep {
   type: string;
 }
 
-// An Action Step runs an app action on the Workflow's own Tab. An action that asks for text takes `text`, values filled
-// in, or else its suggestion.
-export type ActionStep =
-  | { action: (typeof otherActionStepActions)[number] }
-  | { action: (typeof textActionStepActions)[number]; text?: string }
+// An Action Step runs an App Action on the Workflow's own Tab. An App Action that takes text takes `text`, values
+// filled in, or else its suggestion.
+export type ActionStep = { action: OtherActionStepAction } | { action: TextActionStepAction; text?: string }
 
 export type Step = TypeStep | ActionStep
 

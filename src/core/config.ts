@@ -1,5 +1,6 @@
+import { type BoundAction, defaultKeyBindings } from './app-actions'
 import { isObject, readJsonc } from './jsonc'
-import { type BoundAction, defaultKeyBindings, parseShortcut, sameShortcut, type Shortcut } from './key-bindings'
+import { parseShortcut, sameShortcut, type Shortcut } from './key-bindings'
 import { builtInThemes, defaultTheme } from './themes'
 
 const cycleOrders = ['alphabetical', 'recent', 'created'] as const

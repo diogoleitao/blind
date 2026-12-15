@@ -53,7 +53,7 @@ A Type Step types its text, values filled in, into the focused Pane of the Workf
 
 ## Action Steps
 
-An Action Step runs an app action the Command Palette lists on the Workflow's Tab and its focused Pane, as if that Tab were the Current Tab, wherever you are. These are the actions a Step can run:
+An Action Step runs an App Action the Command Palette lists on the Workflow's Tab and its focused Pane, as if that Tab were the Current Tab, wherever you are. These are the actions a Step can run:
 
 - Rename Session, Set Session Root, Clear Session Root
 - Rename Tab, Clear Tab Title, Hide Tab

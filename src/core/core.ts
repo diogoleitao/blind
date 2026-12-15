@@ -1,4 +1,19 @@
 import type { ActivitySidebarRow } from './activity-sidebar'
+import {
+  type ActionStepAction,
+  type AppAction,
+  type BoundAction,
+  type MenuBarAction,
+  menuBarActions,
+  needsTab,
+  type PaletteAction,
+  paletteActionLabels,
+  type TabAction,
+  type TabNumber,
+  tabNumbers,
+  takesText,
+  type TextAction,
+} from './app-actions'
 import { type ProgramStatusReport, replaces, wantsTheUser } from './attention'
 import {
   type FocusDirection,
@@ -40,7 +55,7 @@ import {
 } from './editable-settings'
 import { fuzzyScore } from './fuzzy'
 import { setJsoncProperty } from './jsonc'
-import { type BoundAction, isSessionCycleKey, type KeyPress, matchesShortcut } from './key-bindings'
+import { isSessionCycleKey, type KeyPress, matchesShortcut } from './key-bindings'
 import { type LinkTarget, linkTarget } from './links'
 import type {
   Build,
@@ -65,7 +80,6 @@ import {
 import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } from './themes'
 import {
   type ActionStep,
-  type ActionStepAction,
   fillIn,
   importWorkflow,
   loadWorkflows,
@@ -264,52 +278,6 @@ export type ShownWorkflowImport =
   | { type: 'ready'; name: string; fileName: string; steps: ShownStep[] }
   | RefusedWorkflowImport
 
-// Every app action, in the order the Command Palette offers them, by its label.
-export const paletteActionLabels = {
-  newSession: 'New Session',
-  renameSession: 'Rename Session',
-  setSessionRoot: 'Set Session Root',
-  clearSessionRoot: 'Clear Session Root',
-  closeSession: 'Close Session',
-  deleteSession: 'Delete Session',
-  newTab: 'New Tab',
-  renameTab: 'Rename Tab',
-  clearTabTitle: 'Clear Tab Title',
-  hideTab: 'Hide Tab',
-  splitPaneVertically: 'Split Pane Vertically',
-  splitPaneHorizontally: 'Split Pane Horizontally',
-  closePane: 'Close Pane',
-  nextSession: 'Next Session',
-  previousSession: 'Previous Session',
-  nextTab: 'Next Tab',
-  previousTab: 'Previous Tab',
-  nextPane: 'Next Pane',
-  previousPane: 'Previous Pane',
-  focusPaneLeft: 'Focus Pane Left',
-  focusPaneRight: 'Focus Pane Right',
-  focusPaneUp: 'Focus Pane Above',
-  focusPaneDown: 'Focus Pane Below',
-  toggleActivitySidebar: 'Toggle Activity Sidebar',
-  findInPane: 'Find in Pane',
-  clearScreen: 'Clear Screen',
-  runWorkflow: 'Run Workflow',
-  newWorkflow: 'New Workflow',
-  importWorkflow: 'Import Workflow',
-  changeTheme: 'Change Theme',
-  importTheme: 'Import Theme',
-  changeMenuBarIcon: 'Change Menu Bar Icon',
-  changeActivitySound: 'Change Activity Sound',
-  resetCommandPalettePosition: 'Reset Command Palette Position',
-  openSettings: 'Open Settings',
-  openSettingsJson: 'Open Settings (JSON)',
-  openKeyboardShortcutsJson: 'Open Keyboard Shortcuts (JSON)',
-  showBuild: 'Show Build',
-  quit: 'Quit Blind',
-  quitAndEndShells: 'Quit and End Shells',
-} as const
-
-export type PaletteAction = keyof typeof paletteActionLabels
-
 // How deep a result sits in the Command Palette's nested view: 0 at the top, 1 under a Session, 2 under a Tab.
 export type PaletteLevel = 0 | 1 | 2
 
@@ -384,26 +352,14 @@ const menuBarIconLabels: Record<MenuBarIcon, string> = {
 // What fixes a settings file the settings list can't edit, or removes a setting it can't empty.
 const settingsFileFix = paletteActionLabels.openSettingsJson
 
-// The app actions the menu bar icon's menu offers after the Open Sessions, in order. The Closed Sessions submenu
-// follows newSession.
-const menuBarActions = [
-  'newSession',
-  'openSettingsJson',
-  'openKeyboardShortcutsJson',
-  'quit',
-  'quitAndEndShells',
-] as const satisfies PaletteAction[]
-
-export type MenuBarAction = (typeof menuBarActions)[number]
-
 // A Session the menu bar icon's menu lists, under its label.
 export interface MenuBarSession {
   sessionId: SessionId;
   label: string;
 }
 
-// What the menu bar icon's menu lists: the Open Sessions and the Closed Sessions apart, each in cycle order, then the
-// app actions under their Command Palette labels.
+// What the Menu Bar Icon's menu lists: the Open Sessions and the Closed Sessions apart, each in cycle order, then the
+// App Actions under their Command Palette labels.
 export interface MenuBar {
   open: MenuBarSession[];
   closed: MenuBarSession[];
@@ -455,6 +411,15 @@ interface WorkflowRun {
 // A commit's SHA as git abbreviates it, e.g. `45e9d74`.
 function shortSha (commit: string) {
   return commit.slice(0, 7)
+}
+
+// How each App Action runs: on a Tab when it needs one, with the text it's given when it takes text.
+type AppActionRunners = {
+  [Action in AppAction]: Action extends TextAction
+    ? (tab: Tab, text?: string) => void
+    : Action extends TabAction
+      ? (tab: Tab) => void
+      : () => void
 }
 
 export interface CoreDependencies {
@@ -555,7 +520,8 @@ export interface Core {
   // What the Command Palette lists for the Build, for a query: the app's version and commit, then Blind Spot's when its
   // commit differs. A Blind Spot that reports no Build adds nothing, as there would be nothing to copy.
   buildResults(query: string): PaletteResult[];
-  // Opens an Unnamed Session with one Tab at the home directory and makes it the Current Session.
+  // Opens an Unnamed Session with one Tab at the home directory and makes it the Current Session, showing the app if
+  // it's hidden.
   newSession(): void;
   // Opens a Closed Session again as the Current Session, restoring it as Restore does. One closed through its last Tab
   // gets a fresh Tab at the home directory when the tab.startDirectory setting is home, and otherwise at its Root
@@ -564,7 +530,7 @@ export interface Core {
   // Shows the app with the Session chosen from the menu bar icon's menu as the Current Session, reopening a Closed
   // Session first.
   menuBarSessionChosen(sessionId: SessionId): void;
-  // Runs an app action chosen from the menu bar icon's menu; a new Session is shown even while the app is hidden.
+  // Runs an App Action chosen from the Menu Bar Icon's menu; a new Session is shown even while the app is hidden.
   menuBarActionChosen(action: MenuBarAction): void;
   // Gives the Session a name, freeing its label number. A name another Session holds gets the smallest free number from
   // 2, e.g. `api 2`, so names stay unique; a blank name changes nothing.
@@ -630,10 +596,10 @@ export interface Core {
   sessionsInCycleOrder(): Session[];
   menuBar(): MenuBar;
   // What the Command Palette offers for a query: every Session, Open and Closed, the Tabs and Panes of Open Sessions,
-  // and every app action. `ss `, `tt ` and `pp ` narrow it to Sessions, Tabs or Panes.
+  // and every App Action it offers. `ss `, `tt ` and `pp ` narrow it to Sessions, Tabs or Panes.
   paletteResults(query: string): PaletteResult[];
   // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused and reopening a
-  // Closed Session first; or runs an app action on the Current Session; or copies what a part of the Build holds.
+  // Closed Session first; or runs an App Action on the Current Session; or copies what a part of the Build holds.
   choosePaletteResult(result: PaletteResult): void;
   // Where each of the Tab's Panes sits, in layout order.
   paneRects(tabId: TabId): PaneRect[];
@@ -1070,7 +1036,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return panesIn(state).find((pane) => pane.id === paneId)
   }
 
-  // Runs `act` on the Session's focused Tab, as the app actions on the Current Tab do; nothing without one.
+  // Runs `act` on the Session's focused Tab, as the App Actions on the Current Tab do; nothing without one.
   function withFocusedTabOf (sessionId: SessionId, act: (tab: Tab) => void) {
     const tab = focusedTabOf(sessionId)
     if (tab) act(tab)
@@ -1322,6 +1288,42 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       const position = shown.findIndex((tab) => tab.id === session.focusedTabId)
       return { ...session, focusedTabId: shown[(position + offset + count) % count].id }
     })
+  }
+
+  // Focuses the shown Tab at a zero-based position among the shown Tabs, if there is one.
+  function focusTabAt (sessionId: SessionId, position: number) {
+    updateSession(sessionId, (session) => {
+      const tab = shownTabs(session.tabs)[position]
+      return tab && tab.id !== session.focusedTabId ? { ...session, focusedTabId: tab.id } : session
+    })
+  }
+
+  // Opens a Tab after the others and focuses it, in the directory the tab.startDirectory setting picks.
+  function openNewTab (sessionId: SessionId) {
+    const session = findSession(sessionId)
+    const current = session && focusedTab(session)
+    if (!current) return
+    const tab = openTab(
+      resolveStartDirectory(settings.tab.startDirectory, session.rootDirectory, focusedPane(current).workingDirectory)
+    )
+    updateSession(sessionId, (session) => ({ ...session, tabs: [...session.tabs, tab], focusedTabId: tab.id }))
+  }
+
+  // Makes an Open Session a Closed Session at once, stopping its Shells and keeping its Tabs and Panes for Restore.
+  function closeSessionNow (sessionId: SessionId) {
+    const session = findSession(sessionId)
+    if (session?.status !== 'open') return
+    if (deletesOnClose(session)) return deleteSession(session)
+    updateSession(sessionId, (session) => ({ ...session, status: 'closed' }))
+    closeWindow(sessionId)
+  }
+
+  // Deleting always asks for confirmation first, naming the programs the Session runs.
+  function requestDelete (sessionId: SessionId) {
+    const session = findSession(sessionId)
+    if (!session) return
+    const programs = programsOf(session)
+    emit({ type: 'confirmDelete', sessionId, ...(programs.length > 0 ? { programs } : {}) })
   }
 
   // The Pane's sibling fills its space; closing the last Pane closes its Tab, and closing the last Tab closes the Session.
@@ -1812,8 +1814,8 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     'wf ': (search) => searchResults(workflowResults(), search),
   }
 
-  // Every Session, each Open Session followed by its Tabs and each Tab by its Panes, then every app action, each at its
-  // level.
+  // Every Session, each Open Session followed by its Tabs and each Tab by its Panes, then every App Action the
+  // Command Palette offers, each at its level.
   function nestedResults (): PaletteResult[] {
     return [
       ...sessionsInCycleOrder().flatMap((session) => [
@@ -2072,7 +2074,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       const takesProgramTitle = step.action === 'renameTab' && step.text === undefined
       const text = takesProgramTitle ? programTitleSuggestedFrom(pane) : filledInTextOf(step, run.values)
       if (takesProgramTitle && text === undefined) return
-      return takeWorkflowStep(run, () => actionStepRunners[step.action](tab, text))
+      return takeWorkflowStep(run, () => runActionStep(step.action, tab, text))
     }
     const awaitsPrompt = run.inNewTab && run.step === 0
     if (awaitsPrompt && (!run.printed || pane.runningProgram !== undefined)) return
@@ -2135,104 +2137,111 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return !findPane(run.paneId) || findSessionWithPane(run.paneId)?.status !== 'open' || !findTab(run.tabId)
   }
 
-  // The app actions an Action Step runs, on the Workflow's own Tab as if it were the Current Tab. One that asks for text
-  // takes the text given, or else its suggestion, without asking.
-  const actionStepRunners: Record<ActionStepAction, (tab: Tab, text?: string) => void> = {
-    renameSession: (tab, text) => {
-      const session = sessionOfTab(tab.id)
-      if (session) renameSessionTo(session.id, text ?? sessionNameSuggestionOf(tab, session.id))
+  // The Session the Tab is in, which every Tab an App Action runs on has.
+  function sessionIdOf (tab: Tab) {
+    return sessionOfTab(tab.id)!.id
+  }
+
+  // The Current Session's focused Tab, which the Command Palette and the Menu Bar Icon run App Actions on.
+  function currentTab () {
+    return state.currentSessionId === undefined ? undefined : focusedTabOf(state.currentSessionId)
+  }
+
+  // What each App Action that takes text suggests: Rename Session and Rename Tab ask with it, and an Action Step that
+  // gives no text takes it without asking.
+  const appActionSuggestions: Record<TextAction, (tab: Tab) => string> = {
+    renameSession: (tab) => sessionNameSuggestionOf(tab, sessionIdOf(tab)),
+    renameTab: renameSuggestionOf,
+  }
+
+  // Focusing the Tab at each of the first nine shown positions.
+  const focusTabRunners = Object.fromEntries(
+    tabNumbers.map((number) => [`focusTab${number}`, (tab: Tab) => focusTabAt(sessionIdOf(tab), number - 1)])
+  ) as Record<`focusTab${TabNumber}`, (tab: Tab) => void>
+
+  // Each App Action, run on the Tab given as if it were the Current Tab. One that takes text asks for it unless it's
+  // given some.
+  const appActionRunners: AppActionRunners = {
+    openCommandPalette: (tab) => emit({ type: 'openPalette', sessionId: sessionIdOf(tab) }),
+    newSession: () => {
+      addSession()
+      if (appShown) emit({ type: 'showSession', sessionId: state.currentSessionId! })
+      else showAppIfHidden()
     },
-    renameTab: (tab, text) => renameTabTo(tab.id, text ?? renameSuggestionOf(tab)),
+    renameSession: (tab, text) => {
+      const sessionId = sessionIdOf(tab)
+      if (text !== undefined) return renameSessionTo(sessionId, text)
+      emit({ type: 'askSessionName', sessionId, suggestion: appActionSuggestions.renameSession(tab) })
+    },
     setSessionRoot: setSessionRootFrom,
-    clearSessionRoot: (tab) => {
-      const session = sessionOfTab(tab.id)
-      if (session) clearSessionRootOf(session.id)
+    clearSessionRoot: (tab) => clearSessionRootOf(sessionIdOf(tab)),
+    closeSession: (tab) => closeSessionNow(sessionIdOf(tab)),
+    deleteSession: (tab) => requestDelete(sessionIdOf(tab)),
+    newTab: (tab) => openNewTab(sessionIdOf(tab)),
+    renameTab: (tab, text) => {
+      if (text !== undefined) return renameTabTo(tab.id, text)
+      emit({
+        type: 'askTabTitle',
+        sessionId: sessionIdOf(tab),
+        tabId: tab.id,
+        suggestion: appActionSuggestions.renameTab(tab),
+      })
     },
     clearTabTitle: (tab) => updateTab(tab.id, clearTitle),
     hideTab: hideTabNow,
     splitPaneVertically: (tab) => splitPaneIn(tab, 'vertical'),
     splitPaneHorizontally: (tab) => splitPaneIn(tab, 'horizontal'),
     closePane: closeFocusedPaneOf,
+    nextSession: () => focusSessionBy(1),
+    previousSession: () => focusSessionBy(-1),
+    nextTab: (tab) => focusTabBy(sessionIdOf(tab), 1),
+    previousTab: (tab) => focusTabBy(sessionIdOf(tab), -1),
     nextPane: (tab) => focusPaneBy(tab, 1),
     previousPane: (tab) => focusPaneBy(tab, -1),
     focusPaneLeft: (tab) => focusPaneTowards(tab, 'left'),
     focusPaneRight: (tab) => focusPaneTowards(tab, 'right'),
     focusPaneUp: (tab) => focusPaneTowards(tab, 'up'),
     focusPaneDown: (tab) => focusPaneTowards(tab, 'down'),
+    toggleActivitySidebar: (tab) => emit({ type: 'toggleActivitySidebar', sessionId: sessionIdOf(tab) }),
+    findInPane: (tab) => emit({ type: 'findInPane', sessionId: sessionIdOf(tab), paneId: tab.focusedPaneId }),
     clearScreen: clearScreenOf,
+    runWorkflow: (tab) => {
+      if (workflows.length > 0) emit({ type: 'pickWorkflow', sessionId: sessionIdOf(tab) })
+    },
+    newWorkflow: (tab) => emit({ type: 'askWorkflowName', sessionId: sessionIdOf(tab) }),
+    importWorkflow: (tab) => emit({ type: 'pickWorkflowImport', sessionId: sessionIdOf(tab) }),
+    copy: (tab) => emit({ type: 'copy', sessionId: sessionIdOf(tab) }),
+    paste: (tab) => emit({ type: 'paste', sessionId: sessionIdOf(tab) }),
+    ...focusTabRunners,
+    changeTheme: (tab) => emit({ type: 'pickTheme', sessionId: sessionIdOf(tab) }),
+    importTheme: (tab) => emit({ type: 'pickThemeImport', sessionId: sessionIdOf(tab) }),
+    changeMenuBarIcon: (tab) => emit({ type: 'pickMenuBarIcon', sessionId: sessionIdOf(tab) }),
+    changeActivitySound: (tab) => emit({ type: 'pickActivitySound', sessionId: sessionIdOf(tab) }),
+    resetCommandPalettePosition: () => emit({ type: 'resetPalettePosition' }),
+    openSettings: (tab) => emit({ type: 'pickSetting', sessionId: sessionIdOf(tab) }),
+    openSettingsJson: () => emit({ type: 'openSettingsFile' }),
+    openKeyboardShortcutsJson: () => emit({ type: 'openKeyboardShortcutsFile' }),
+    showBuild: (tab) => emit({ type: 'pickBuild', sessionId: sessionIdOf(tab) }),
+    quit: () => confirmQuit({}),
+    quitAndEndShells: () => confirmQuit({ andEndShells: true }),
   }
 
-  // The app actions on the Current Session, by the core's own commands.
-  const sessionActions: Record<
-    Exclude<
-      PaletteAction,
-      'newSession' | 'resetCommandPalettePosition' | 'openSettingsJson' | 'openKeyboardShortcutsJson' | 'quit' | 'quitAndEndShells'
-    >,
-    (sessionId: SessionId) => void
-  > = {
-    renameSession: (sessionId) =>
-      withFocusedTabOf(sessionId, (tab) =>
-        emit({ type: 'askSessionName', sessionId, suggestion: sessionNameSuggestionOf(tab, sessionId) })
-      ),
-    setSessionRoot: (sessionId) => core.setSessionRoot(sessionId),
-    clearSessionRoot: (sessionId) => core.clearSessionRoot(sessionId),
-    closeSession: (sessionId) => core.closeSession(sessionId),
-    deleteSession: (sessionId) => core.deleteRequested(sessionId),
-    newTab: (sessionId) => core.newTab(sessionId),
-    renameTab: (sessionId) => {
-      const tab = focusedTabOf(sessionId)
-      if (tab) emit({ type: 'askTabTitle', sessionId, tabId: tab.id, suggestion: renameSuggestionOf(tab) })
-    },
-    clearTabTitle: (sessionId) => {
-      const tab = focusedTabOf(sessionId)
-      if (tab) core.clearTabTitle(tab.id)
-    },
-    hideTab: (sessionId) => core.hideTab(sessionId),
-    splitPaneVertically: (sessionId) => core.splitPane(sessionId, 'vertical'),
-    splitPaneHorizontally: (sessionId) => core.splitPane(sessionId, 'horizontal'),
-    closePane: (sessionId) => core.closePane(sessionId),
-    nextSession: () => core.focusNextSession(),
-    previousSession: () => core.focusPreviousSession(),
-    nextTab: (sessionId) => core.focusNextTab(sessionId),
-    previousTab: (sessionId) => core.focusPreviousTab(sessionId),
-    nextPane: (sessionId) => core.focusNextPane(sessionId),
-    previousPane: (sessionId) => core.focusPreviousPane(sessionId),
-    focusPaneLeft: (sessionId) => core.focusPaneInDirection(sessionId, 'left'),
-    focusPaneRight: (sessionId) => core.focusPaneInDirection(sessionId, 'right'),
-    focusPaneUp: (sessionId) => core.focusPaneInDirection(sessionId, 'up'),
-    focusPaneDown: (sessionId) => core.focusPaneInDirection(sessionId, 'down'),
-    toggleActivitySidebar: (sessionId) => emit({ type: 'toggleActivitySidebar', sessionId }),
-    findInPane: (sessionId) => {
-      const tab = focusedTabOf(sessionId)
-      if (tab) emit({ type: 'findInPane', sessionId, paneId: tab.focusedPaneId })
-    },
-    clearScreen: (sessionId) => withFocusedTabOf(sessionId, clearScreenOf),
-    changeTheme: (sessionId) => emit({ type: 'pickTheme', sessionId }),
-    importTheme: (sessionId) => emit({ type: 'pickThemeImport', sessionId }),
-    changeMenuBarIcon: (sessionId) => emit({ type: 'pickMenuBarIcon', sessionId }),
-    changeActivitySound: (sessionId) => emit({ type: 'pickActivitySound', sessionId }),
-    openSettings: (sessionId) => emit({ type: 'pickSetting', sessionId }),
-    showBuild: (sessionId) => emit({ type: 'pickBuild', sessionId }),
-    runWorkflow: (sessionId) => {
-      if (workflows.length > 0) emit({ type: 'pickWorkflow', sessionId })
-    },
-    newWorkflow: (sessionId) => emit({ type: 'askWorkflowName', sessionId }),
-    importWorkflow: (sessionId) => emit({ type: 'pickWorkflowImport', sessionId }),
+  // Runs the App Action from a key, the Command Palette or the Menu Bar Icon on the Tab given; one that needs a Tab
+  // doesn't run without one.
+  function runAppAction (action: AppAction, tab: Tab | undefined) {
+    if (needsTab(action) && !tab) return
+    const run = appActionRunners[action] as (tab?: Tab) => void
+    run(tab)
   }
 
-  // Without a Session, only the actions that don't act on one run.
-  function runAction (action: BoundAction | PaletteAction, sessionId: SessionId | undefined) {
-    if (action === 'newSession') return core.newSession()
-    if (action === 'resetCommandPalettePosition') return emit({ type: 'resetPalettePosition' })
-    if (action === 'openSettingsJson') return emit({ type: 'openSettingsFile' })
-    if (action === 'openKeyboardShortcutsJson') return emit({ type: 'openKeyboardShortcutsFile' })
-    if (action === 'quit') return core.quitRequested()
-    if (action === 'quitAndEndShells') return core.quitAndEndShellsRequested()
-    if (sessionId === undefined) return
-    if (action === 'openCommandPalette') return emit({ type: 'openPalette', sessionId })
-    if (action === 'copy' || action === 'paste') return emit({ type: action, sessionId })
-    if (action.startsWith('focusTab')) return core.focusTab(sessionId, Number(action.slice('focusTab'.length)) - 1)
-    sessionActions[action as keyof typeof sessionActions](sessionId)
+  // A key ends any run of cycle presses, whichever App Action it runs, as the Command Palette and the Menu Bar Icon do.
+  const runBoundAction = command(runAppAction)
+
+  // Runs an Action Step's App Action on the Workflow's own Tab. One that takes text takes the text given, or else its
+  // suggestion, without asking.
+  function runActionStep (action: ActionStepAction, tab: Tab, text: string | undefined) {
+    const run = appActionRunners[action] as (tab: Tab, text?: string) => void
+    run(tab, takesText(action) ? (text ?? appActionSuggestions[action](tab)) : undefined)
   }
 
   const core: Core = {
@@ -2372,54 +2381,26 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       themeImportToSave = undefined
       emit({ type: 'writeThemeFile', fileName, text })
     }),
-    newSession: command(() => {
-      addSession()
-      emit({ type: 'showSession', sessionId: state.currentSessionId! })
-    }),
+    newSession: command(appActionRunners.newSession),
     reopenSession: command(reopenSession),
     menuBarSessionChosen: command((sessionId) => {
       if (!findSession(sessionId)) return
       jumpToSession(sessionId)
       showAppIfHidden()
     }),
-    menuBarActionChosen: command((action) => {
-      if (action !== 'newSession') return runAction(action, undefined)
-      addSession()
-      if (appShown) return emit({ type: 'showSession', sessionId: state.currentSessionId! })
-      appShown = true
-      emit({ type: 'showApp', sessionId: state.currentSessionId! })
-    }),
+    menuBarActionChosen: command((action) => runAppAction(action, currentTab())),
     renameSession: command(renameSessionTo),
     setSessionRoot: command((sessionId) => withFocusedTabOf(sessionId, setSessionRootFrom)),
     clearSessionRoot: command(clearSessionRootOf),
-    closeSession: command((sessionId) => {
-      const session = findSession(sessionId)
-      if (session?.status !== 'open') return
-      if (deletesOnClose(session)) return deleteSession(session)
-      updateSession(sessionId, (session) => ({ ...session, status: 'closed' }))
-      closeWindow(sessionId)
-    }),
-    deleteRequested: command((sessionId) => {
-      const session = findSession(sessionId)
-      if (!session) return
-      const programs = programsOf(session)
-      emit({ type: 'confirmDelete', sessionId, ...(programs.length > 0 ? { programs } : {}) })
-    }),
+    closeSession: command(closeSessionNow),
+    deleteRequested: command(requestDelete),
     deleteConfirmed: command((sessionId) => {
       const session = findSession(sessionId)
       if (session) deleteSession(session)
     }),
     focusPreviousSession: () => focusSessionBy(-1),
     focusNextSession: () => focusSessionBy(1),
-    newTab: command((sessionId) => {
-      const session = findSession(sessionId)
-      const current = session && focusedTab(session)
-      if (!current) return
-      const tab = openTab(
-        resolveStartDirectory(settings.tab.startDirectory, session.rootDirectory, focusedPane(current).workingDirectory)
-      )
-      updateSession(sessionId, (session) => ({ ...session, tabs: [...session.tabs, tab], focusedTabId: tab.id }))
-    }),
+    newTab: command(openNewTab),
     splitPane: command((sessionId, direction) => withFocusedTabOf(sessionId, (tab) => splitPaneIn(tab, direction))),
     closePane: command((sessionId) => withFocusedTabOf(sessionId, closeFocusedPaneOf)),
     closePaneConfirmed: command((paneId) => {
@@ -2444,7 +2425,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
         ([, shortcut]) => shortcut && matchesShortcut(keyPress, shortcut)
       )
       if (!bound) return false
-      runAction(bound[0] as BoundAction, sessionId)
+      runBoundAction(bound[0] as BoundAction, focusedTabOf(sessionId))
       return true
     },
     sessionCycleKeyPressed ({ backwards }) {
@@ -2462,12 +2443,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
         tabs: session.tabs.map((tab) => (hasPane(tab, paneId) ? withFocusedPane(tab, paneId) : tab)),
       }))
     }),
-    focusTab: command((sessionId, position) => {
-      updateSession(sessionId, (session) => {
-        const tab = shownTabs(session.tabs)[position]
-        return tab && tab.id !== session.focusedTabId ? { ...session, focusedTabId: tab.id } : session
-      })
-    }),
+    focusTab: command(focusTabAt),
     focusPreviousTab: command((sessionId) => focusTabBy(sessionId, -1)),
     focusNextTab: command((sessionId) => focusTabBy(sessionId, 1)),
     renameTab: command(renameTabTo),
@@ -2577,7 +2553,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       if (result.type === 'session') jumpToSession(result.sessionId)
       if (result.type === 'tab') jumpToTab(result.tabId)
       if (result.type === 'pane') jumpToPane(result.paneId)
-      if (result.type === 'action') runAction(result.action, state.currentSessionId)
+      if (result.type === 'action') runAppAction(result.action, currentTab())
       if (result.type === 'theme') chooseTheme(result.name)
       if (result.type === 'menuBarIcon') chooseMenuBarIcon(result.icon)
       if (result.type === 'activitySound') chooseActivitySound(result.sound)

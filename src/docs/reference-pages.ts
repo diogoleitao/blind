@@ -1,6 +1,5 @@
+import { defaultKeyBindings, paletteActionLabels } from '../core/app-actions'
 import { keyboardShortcutsSchema, settingsSchema } from '../core/config'
-import { paletteActionLabels } from '../core/core'
-import { defaultKeyBindings } from '../core/key-bindings'
 
 // What the Settings page reads of a setting's schema, or of a group's.
 export interface SettingSchema {
@@ -133,7 +132,7 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
     ),
   ]
   return generatedPage(
-    "defaultKeyBindings in src/core/key-bindings.ts and the Command Palette's titles in src/core/core.ts",
+    'the App Actions in src/core/app-actions.ts',
     'Keyboard shortcuts',
     [file, rebinding, [shortcutSyntax], rejected, menuKeys, cycling, table]
   )
