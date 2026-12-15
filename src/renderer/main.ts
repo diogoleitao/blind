@@ -186,10 +186,10 @@ function openPane (rect: PaneRect): PaneTerminal {
   const scrollRegion = watchScrollRegion(terminal)
   terminal.open(terminalElement)
   fit.fit()
-  terminal.onData((data) => blind.writeToPane(paneId, data))
-  terminal.onResize((size) => blind.resizePane(paneId, size))
-  terminal.onTitleChange((title) => blind.reportTitle(paneId, title))
-  element.addEventListener('mousedown', () => blind.focusPane(paneId))
+  terminal.onData((data) => blind.send({ type: 'writeToPane', paneId, data }))
+  terminal.onResize((size) => blind.send({ type: 'resizePane', paneId, size }))
+  terminal.onTitleChange((title) => blind.send({ type: 'reportTitle', paneId, title }))
+  element.addEventListener('mousedown', () => blind.send({ type: 'focusPane', paneId }))
   blind.attachPane(paneId, { cols: terminal.cols, rows: terminal.rows })
   return { element, terminal, fit, serialize, search, scrollRegion }
 }
@@ -199,13 +199,15 @@ function openPane (rect: PaneRect): PaneTerminal {
 function watchForActivity (paneId: PaneId, terminal: Terminal) {
   terminal.parser.registerOscHandler(7501, (payload) => {
     const status = programStatus(payload)
-    if (status?.type === 'query') blind.writeToPane(paneId, programStatusSupported)
-    if (status?.type === 'report') blind.reportProgramStatus(paneId, { id: status.id, state: status.state })
+    if (status?.type === 'query') blind.send({ type: 'writeToPane', paneId, data: programStatusSupported })
+    if (status?.type === 'report') {
+      blind.send({ type: 'reportProgramStatus', paneId, report: { id: status.id, state: status.state } })
+    }
     return true
   })
   for (const osc of notificationOscs) {
     terminal.parser.registerOscHandler(osc, (payload) => {
-      if (isNotification(osc, payload)) blind.reportNotification(paneId)
+      if (isNotification(osc, payload)) blind.send({ type: 'reportNotification', paneId })
       return true
     })
   }
@@ -218,7 +220,7 @@ function keyPress ({ key, code, metaKey, shiftKey, altKey, ctrlKey }: KeyboardEv
 
 // A plain click on a link is left to selecting text.
 function openLinkOnCmdClick (paneId: PaneId, event: MouseEvent, text: string) {
-  if (event.metaKey) blind.openLink(paneId, text)
+  if (event.metaKey) blind.send({ type: 'openLink', paneId, text })
 }
 
 // The text of the buffer line at `y`, one-based, joined with the lines it wraps onto and from, and each of its
@@ -319,7 +321,7 @@ function copySelection () {
   const selected = field
     ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
     : focusedPaneId && terminals.get(focusedPaneId)?.terminal.getSelection()
-  if (selected) blind.copyText(selected)
+  if (selected) blind.send({ type: 'copyText', text: selected })
 }
 
 // Into a text field the text goes on one line, replacing what is selected there, as typing it would; the terminal
@@ -425,7 +427,7 @@ function reportScrollback (paneId: PaneId, pane: PaneTerminal) {
     excludeAltBuffer: true,
     excludeModes: true,
   })
-  blind.reportScrollback(paneId, scrollback)
+  blind.send({ type: 'reportScrollback', paneId, scrollback })
 }
 
 // Open terminals keep their scrollback up to the new number of lines from now on. The background takes the new
@@ -580,7 +582,7 @@ window.addEventListener('keydown', (event) => {
   event.stopImmediatePropagation()
 }, true)
 window.addEventListener('mousemove', (event) => {
-  if (!sessionSwitcher.hidden && !event.metaKey) blind.cmdReleased()
+  if (!sessionSwitcher.hidden && !event.metaKey) blind.send({ type: 'cmdReleased' })
 }, true)
 window.addEventListener('blur', hideSessionSwitcher)
 
@@ -779,9 +781,13 @@ function previewSelectedChoice () {
   const choice = result && choiceOf(result)
   if (choice === undefined || choice === previewedChoice) return
   previewedChoice = choice
-  if (picking === 'theme' && result?.type === 'theme') blind.previewTheme(result.name)
-  if (picking === 'menuBarIcon' && result?.type === 'menuBarIcon') blind.previewMenuBarIcon(result.icon)
-  if (picking === 'activitySound' && result?.type === 'activitySound') blind.previewActivitySound(result.sound)
+  if (picking === 'theme' && result?.type === 'theme') blind.send({ type: 'previewTheme', name: result.name })
+  if (picking === 'menuBarIcon' && result?.type === 'menuBarIcon') {
+    blind.send({ type: 'previewMenuBarIcon', icon: result.icon })
+  }
+  if (picking === 'activitySound' && result?.type === 'activitySound') {
+    blind.send({ type: 'previewActivitySound', sound: result.sound })
+  }
 }
 
 const pickerSearches = {
@@ -951,7 +957,7 @@ function openSettingValues ({ name, value }: Extract<PaletteResult, { type: 'set
 
 // Leaves the setting's values for the settings list, the setting selected, putting back any value previewed.
 function backToSettingsList (setting: string) {
-  blind.dismissPalette()
+  blind.send({ type: 'dismissPalette' })
   openSettingsList(setting)
 }
 
@@ -1125,9 +1131,9 @@ function answerImport () {
   if (answered.shown.type === 'refused') {
     const action = answered.of === 'theme' ? 'importTheme' : 'importWorkflow'
     const label = answered.of === 'theme' ? 'Import Theme' : 'Import Workflow'
-    blind.choosePaletteResult({ type: 'action', action, label })
-  } else if (answered.of === 'theme') blind.saveThemeImport()
-  else blind.saveWorkflowImport()
+    blind.send({ type: 'choosePaletteResult', result: { type: 'action', action, label } })
+  } else if (answered.of === 'theme') blind.send({ type: 'saveThemeImport' })
+  else blind.send({ type: 'saveWorkflowImport' })
 }
 
 // The focused Pane's terminal takes the keyboard back. A drag under way ends without moving the palette, and a search
@@ -1149,7 +1155,7 @@ function closePalette () {
 function dismissPalette () {
   if (palette.hidden) return
   closePalette()
-  blind.dismissPalette()
+  blind.send({ type: 'dismissPalette' })
 }
 
 // The typed text answers the prompt that was showing; `closePalette` clears it. A Workflow's required placeholder
@@ -1159,7 +1165,7 @@ function answerPrompt (shown: PalettePrompt) {
   if (shown.type === 'askWorkflowValue' && !shown.optional && answer === '') return
   if (shown.type === 'askWorkflowName' && answer.trim() === '') return
   closePalette()
-  blind.answerPalettePrompt(shown, answer)
+  blind.send({ type: 'answerPalettePrompt', prompt: shown, answer })
 }
 
 // Does nothing once the palette has closed, e.g. by Escape while Enter waited for a search. Choosing where the user
@@ -1168,15 +1174,15 @@ function answerPrompt (shown: PalettePrompt) {
 function chooseResult (index: number) {
   const result = paletteResults[index]
   if (palette.hidden || !result || isCurrent(result) || isNotice(result)) return
-  if (result.type === 'build') return blind.choosePaletteResult(result)
+  if (result.type === 'build') return blind.send({ type: 'choosePaletteResult', result })
   if (result.type === 'setting') return openSettingValues(result)
   const setting = settingPicked
   if (setting !== undefined) {
-    blind.choosePaletteResult(result)
+    blind.send({ type: 'choosePaletteResult', result })
     return openSettingsList(setting)
   }
   closePalette()
-  blind.choosePaletteResult(result)
+  blind.send({ type: 'choosePaletteResult', result })
 }
 
 // Escape goes back from a setting's values to the settings list, and otherwise closes the palette.
@@ -1229,7 +1235,7 @@ window.addEventListener('mouseup', () => {
   paletteDrag = undefined
   if (!moved) return
   palettePosition = shownPalettePosition
-  blind.movePalette(shownPalettePosition)
+  blind.send({ type: 'movePalette', position: shownPalettePosition })
 })
 paletteInput.addEventListener('blur', dismissPalette)
 
@@ -1306,7 +1312,7 @@ function toggleActivitySidebar () {
 function chooseActivitySidebarPane (paneId: PaneId | undefined) {
   if (paneId === undefined || !activitySidebarIsOpen()) return
   closeActivitySidebar()
-  blind.chooseActivitySidebarPane(paneId)
+  blind.send({ type: 'chooseActivitySidebarPane', paneId })
 }
 
 // Kept while closed, for the next opening. While open, the rows change in place and the selection follows its Pane, or
@@ -1428,7 +1434,7 @@ function answerQuit (confirmed: boolean) {
   quitDialog.hidden = true
   quitBackdrop.hidden = true
   if (!confirmed && focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
-  blind.answerQuit(confirmed)
+  blind.send({ type: 'answerQuit', confirmed })
 }
 
 // Return confirms, wherever the keyboard is within the dialog, a section's line included.
@@ -1502,7 +1508,7 @@ function handleWindowMessage (message: WindowMessage) {
       return paste(message.text)
     case 'flushScrollback':
       terminals.forEach((pane, paneId) => reportScrollback(paneId, pane))
-      return blind.scrollbackFlushed()
+      return blind.send({ type: 'scrollbackFlushed' })
     case 'askQuit':
       return openQuitDialog(message.asked)
     case 'showSessionBanner':

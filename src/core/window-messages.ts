@@ -1,7 +1,9 @@
 import type { ActivitySidebarRow } from './activity-sidebar'
+import type { ProgramStatusReport } from './attention'
 import type { ActivitySound, MenuBarIcon, Settings } from './config'
+import type { PaletteResult } from './core'
 import { type PaneRect, paneRects } from './layout'
-import type { PaneId, Session, SessionId, Tab, TabId } from './state'
+import type { PaneId, Session, Tab, TabId } from './state'
 import type { ThemeImport } from './theme-import'
 import type { Theme } from './themes'
 import type { RefusedWorkflowImport } from './workflows'
@@ -57,15 +59,14 @@ export type ShownWorkflowImport =
   | { type: 'ready'; name: string; fileName: string; steps: ShownStep[] }
   | RefusedWorkflowImport
 
-// What the Command Palette asks for in place of a search: a Session's name, offering `suggestion`, answered with
-// `renameSession`; the title of a Tab in the Session, offering `suggestion`, answered with `renameTab`; the value of one
-// of the placeholders of the Workflow starting, answered with `workflowValueAnswered`; or a new Workflow's name,
-// answered with `newWorkflowNamed`.
+// What the Command Palette asks for in place of a search, each answered with `answerPalettePrompt`, which echoes it: the
+// Session's name, offering `suggestion`; the title of a Tab in the Session, offering `suggestion`; the value of one of
+// the placeholders of the Workflow starting; or a new Workflow's name.
 export type PalettePrompt =
-  | { type: 'askSessionName'; sessionId: SessionId; suggestion: string }
-  | { type: 'askTabTitle'; sessionId: SessionId; tabId: TabId; suggestion: string }
-  | { type: 'askWorkflowValue'; sessionId: SessionId; workflow: string; placeholder: string; optional: boolean }
-  | { type: 'askWorkflowName'; sessionId: SessionId }
+  | { type: 'askSessionName'; suggestion: string }
+  | { type: 'askTabTitle'; tabId: TabId; suggestion: string }
+  | { type: 'askWorkflowValue'; workflow: string; placeholder: string; optional: boolean }
+  | { type: 'askWorkflowName' }
 
 // What the core tells one Session's window: what it draws, the settings it follows, the Theme in effect, and where the
 // Command Palette sits; and what to do or show over it.
@@ -112,6 +113,38 @@ export type CoreWindowMessage =
   | { type: 'showThemeImport'; themeImport: ThemeImport }
   // Has the Command Palette show the Workflow a picked file makes, to be saved, or why the Import was refused.
   | { type: 'showWorkflowImport'; workflowImport: ShownWorkflowImport }
+
+// What a Session's window asks of the core, always for its own Session, which the core is given beside the request.
+export type CoreWindowRequest =
+  // A Pane was clicked, which focuses it within its Tab.
+  | { type: 'focusPane'; paneId: PaneId }
+  // The mouse moved without Cmd held while the Session Switcher showed, so Cmd was let go unseen.
+  | { type: 'cmdReleased' }
+  // The Command Palette closed without a choice, ending any preview and cancelling any Import it showed.
+  | { type: 'dismissPalette' }
+  | { type: 'choosePaletteResult'; result: PaletteResult }
+  // The text typed for the prompt the Command Palette showed, echoing the prompt.
+  | { type: 'answerPalettePrompt'; prompt: PalettePrompt; answer: string }
+  // The Theme the Command Palette's selection moved to.
+  | { type: 'previewTheme'; name: string }
+  // The menu bar icon the Command Palette's selection moved to.
+  | { type: 'previewMenuBarIcon'; icon: MenuBarIcon }
+  // The Activity sound the Command Palette's selection moved to.
+  | { type: 'previewActivitySound'; sound: ActivitySound }
+  // Saves the Theme file the Command Palette showed.
+  | { type: 'saveThemeImport' }
+  // Saves the Workflow file the Command Palette showed.
+  | { type: 'saveWorkflowImport' }
+  // A row of the Activity Sidebar was chosen, standing for the Pane.
+  | { type: 'chooseActivitySidebarPane'; paneId: PaneId }
+  // The Pane's terminal serialized, for Restore.
+  | { type: 'reportScrollback'; paneId: PaneId; scrollback: string }
+  // A program in the Pane sent a desktop notification.
+  | { type: 'reportNotification'; paneId: PaneId }
+  // A program in the Pane reported one of its status records.
+  | { type: 'reportProgramStatus'; paneId: PaneId; report: ProgramStatusReport }
+  // The user dragged the Command Palette to the position.
+  | { type: 'movePalette'; position: number }
 
 // How many other Sessions a Session's Tab bar names by their Activity before it only says there are more.
 const maximumActivityChips = 3

@@ -72,6 +72,8 @@ import {
 import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } from './themes'
 import {
   type CoreWindowMessage,
+  type CoreWindowRequest,
+  type PalettePrompt,
   type SessionSwitcherRow,
   sessionViewOf,
   type ShownStep,
@@ -102,6 +104,7 @@ import {
   type PaneId,
   type Session,
   type SessionId,
+  sessionWithPane,
   type SplitDirection,
   type Tab,
   type TabId,
@@ -348,6 +351,11 @@ type AppActionRunners = {
       : () => void
 }
 
+// How the core takes each request from a Session's window, given the Session.
+type WindowRequestHandlers = {
+  [Type in CoreWindowRequest['type']]: (sessionId: SessionId, request: Extract<CoreWindowRequest, { type: Type }>) => void
+}
+
 export interface CoreDependencies {
   shellHost: ShellHost;
   stateStore: StateStore;
@@ -369,8 +377,8 @@ export interface Core {
   // Blind was launched again while it runs: shows the app if it's hidden, opening a new Session first with no Open
   // Sessions, as the Hotkey does.
   launchedAgain(): void;
-  // The Command Palette closed without a choice, ending any Theme preview and cancelling any Import it showed.
-  paletteDismissed(): void;
+  // The Session's window asked something of the core, as it does only for its own Session.
+  windowRequested(sessionId: SessionId, request: CoreWindowRequest): void;
   // Blind stopped being the active app, e.g. because another app was clicked.
   focusLost(): void;
   // Quitting asks for confirmation first when it deletes Sessions, or, while it ends the Shells, when Closed Sessions run
@@ -404,32 +412,17 @@ export interface Core {
   // The Themes the Command Palette offers for a query: the built-in ones, the Default Theme first, then the Theme
   // files' by name.
   themeResults(query: string): PaletteResult[];
-  // Puts the Theme in effect while the Command Palette lists the Themes: choosing a Theme keeps one, and dismissing the
-  // palette restores the Theme from before.
-  previewTheme(name: string): void;
   // The file picked to Import a Theme from, over the Session's window.
   themeImportPicked(sessionId: SessionId, source: ThemeSource): void;
-  // Saves the Theme file the Command Palette shows. It joins the Themes once the themes folder is read again, and
-  // changes neither the Theme in effect nor the theme setting.
-  themeImportSaved(): void;
   // Every Workflow file in the workflows folder, read again whenever one changes.
   workflowFilesChanged(files: WorkflowFile[]): void;
   // The Workflows the Command Palette offers for a query, by name.
   workflowResults(query: string): PaletteResult[];
-  // The value typed for the placeholder the Command Palette asked about. An empty value for a required placeholder asks
-  // again. Once every value is in, the Workflow runs.
-  workflowValueAnswered(value: string): void;
   // Runs the Workflow that asked whether to run in the Current Tab while its Current Pane runs a program.
   workflowConfirmed(): void;
-  // The name typed for a new Workflow, over the Session's window. Creates its Workflow file, named after it in
-  // snake_case, from an example, to be opened; a name that makes no file name, or clashes with a Workflow's name or a
-  // file's, creates nothing and says why.
-  newWorkflowNamed(sessionId: SessionId, name: string): void;
   // The file picked to Import a Workflow from, over the Session's window. Shows its Workflow, to be saved, or why the
   // Import was refused.
   workflowImportPicked(sessionId: SessionId, source: WorkflowSource): void;
-  // Saves the Workflow file the Command Palette shows. It joins the Workflows once the workflows folder is read again.
-  workflowImportSaved(): void;
   // The settings the Command Palette offers for a query, by name, in the schema's order.
   settingResults(query: string): PaletteResult[];
   // The values the Command Palette offers the setting for a query: those it's picked from, in the schema's order, the
@@ -437,12 +430,8 @@ export interface Core {
   settingValueResults(setting: string, query: string): PaletteResult[];
   // The menu bar icons the Command Palette offers for a query, monochrome first.
   menuBarIconResults(query: string): PaletteResult[];
-  // Like `previewTheme`, for the menu bar icon.
-  previewMenuBarIcon(icon: MenuBarIcon): void;
   // The Activity sounds the Command Palette offers for a query, by name.
   activitySoundResults(query: string): PaletteResult[];
-  // Plays the Activity sound the Command Palette's selection moved to, whatever the activity.ring setting says.
-  previewActivitySound(sound: ActivitySound): void;
   // What the Command Palette lists for the Build, for a query: the app's version and commit, then Blind Spot's when its
   // commit differs. A Blind Spot that reports no Build adds nothing, as there would be nothing to copy.
   buildResults(query: string): PaletteResult[];
@@ -455,13 +444,8 @@ export interface Core {
   menuBarSessionChosen(sessionId: SessionId): void;
   // Runs an App Action chosen from the Menu Bar Icon's menu; a new Session is shown even while the app is hidden.
   menuBarActionChosen(action: MenuBarAction): void;
-  // Gives the Session a name, freeing its label number. A name another Session holds gets the smallest free number from
-  // 2, e.g. `api 2`, so names stay unique; a blank name changes nothing.
-  renameSession(sessionId: SessionId, name: string): void;
   // Removes the Session, Open or Closed, for good, with its scrollback, stopping its Shells.
   deleteConfirmed(sessionId: SessionId): void;
-  // Fixes the Tab's title until it's cleared; a blank title clears it.
-  renameTab(tabId: TabId, title: string): void;
   // Closes the Pane and stops its Shell, as Close Pane does without asking.
   closePaneConfirmed(paneId: PaneId): void;
   // Runs the action the key is bound to on the Session whose window it was pressed in, answering whether one was, so
@@ -470,10 +454,6 @@ export interface Core {
   // Cmd and the key left of 1 were pressed, `backwards` with Shift, as keyPressed takes them, for a press caught before
   // it reached a window's key events. It works the Session Switcher on the Current Session.
   sessionCycleKeyPressed(options: { backwards: boolean }): void;
-  // Cmd was let go, which makes the Session the Session Switcher highlights the Current Session.
-  cmdReleased(): void;
-  // Focuses a Pane within its Tab, e.g. because it was clicked.
-  focusPane(paneId: PaneId): void;
   // The Session's name, or for an Unnamed Session `Session N (<dir>)` with the focused Pane's working directory.
   sessionLabel(sessionId: SessionId): string | undefined;
   // Every Session, Open or Closed, in the order cycling follows: Unnamed Sessions after the named ones.
@@ -482,29 +462,14 @@ export interface Core {
   // What the Command Palette offers for a query: every Session, Open and Closed, the Tabs and Panes of Open Sessions,
   // and every App Action it offers. `ss `, `tt ` and `pp ` narrow it to Sessions, Tabs or Panes.
   paletteResults(query: string): PaletteResult[];
-  // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused and reopening a
-  // Closed Session first; or runs an App Action on the Current Session; or copies what a part of the Build holds.
-  choosePaletteResult(result: PaletteResult): void;
-  // A Pane's terminal reported its serialized scrollback, which is kept up to its last lines, as many as the scrollback
-  // lines setting says, and stamped with the clock's time.
-  scrollbackChanged(paneId: PaneId, scrollback: string): void;
   // The Pane's saved scrollback, for its terminal to replay when it opens.
   scrollback(paneId: PaneId): SavedScrollback | undefined;
   // What Cmd+clicking a link in the Pane's terminal opens: a relative path is taken from the Pane's working directory.
   // Absent for an unknown Pane.
   linkTarget(paneId: PaneId, text: string): LinkTarget | undefined;
-  // A program in the Pane sent a desktop notification, OSC 9, 99 or 777, raising Activity on it.
-  notificationReceived(paneId: PaneId): void;
-  // A program in the Pane reported one of its status records, OSC 7501: one blocked, done or in error raises Activity on
-  // the Pane.
-  programStatusReported(paneId: PaneId, report: ProgramStatusReport): void;
-  // Jumps to the Pane a row of the Activity Sidebar stands for, as the Command Palette does, clearing its Activity.
-  activitySidebarPaneChosen(paneId: PaneId): void;
   // The Session's window finished loading its page: it gets its window settings, the Theme, the Command Palette's
   // position and its Session view, in that order.
   windowLoaded(sessionId: SessionId): void;
-  // The user dragged the Command Palette to the position, which every Open Session's window takes and is saved.
-  paletteMoved(position: number): void;
   onEffect(listener: (effect: Effect) => void): void;
   onStateChange(listener: (state: CoreState) => void): void;
   // Each message is for one Session's window. Every Open Session is sent to, whether or not it has a window yet.
@@ -967,7 +932,7 @@ export function createCore ({
   }
 
   function findSessionWithPane (paneId: PaneId) {
-    return state.sessions.find((session) => session.tabs.some((tab) => hasPane(tab, paneId)))
+    return sessionWithPane(state, paneId)
   }
 
   function findPane (paneId: PaneId) {
@@ -1058,7 +1023,8 @@ export function createCore ({
     })
   }
 
-  // A blank name changes nothing.
+  // Gives the Session a name, freeing its label number. A name another Session holds gets the smallest free number from
+  // 2, e.g. `api 2`, so names stay unique; a blank name changes nothing.
   function renameSessionTo (sessionId: SessionId, name: string) {
     const trimmed = name.trim()
     if (trimmed === '') return
@@ -1070,7 +1036,7 @@ export function createCore ({
     return uniqueName(folderName(focusedPane(tab).workingDirectory), sessionId)
   }
 
-  // A blank title clears the Tab's title.
+  // Fixes the Tab's title until it's cleared; a blank title clears it.
   function renameTabTo (tabId: TabId, title: string) {
     const trimmed = title.trim()
     updateTab(tabId, (tab) => {
@@ -1187,8 +1153,8 @@ export function createCore ({
   }
 
   function paneReported (report: PaneReport) {
-    if (report.type === 'notification') return core.notificationReceived(report.paneId)
-    if (report.type === 'programStatus') return core.programStatusReported(report.paneId, report.report)
+    if (report.type === 'notification') return notificationReceived(report.paneId)
+    if (report.type === 'programStatus') return programStatusReported(report.paneId, report.report)
     shellEventReceived(report)
   }
 
@@ -1953,7 +1919,7 @@ export function createCore ({
     const next = placeholdersOf(workflow).find(({ name }) => !Object.hasOwn(values, name))
     if (next) {
       const { name: placeholder, optional } = next
-      return sendToWindow(sessionId, { type: 'askWorkflowValue', sessionId, workflow: workflow.name, placeholder, optional })
+      return sendToWindow(sessionId, { type: 'askWorkflowValue', workflow: workflow.name, placeholder, optional })
     }
     workflowStart = undefined
     runWorkflow(workflow, values)
@@ -2114,7 +2080,7 @@ export function createCore ({
     renameSession: (tab, text) => {
       const sessionId = sessionIdOf(tab)
       if (text !== undefined) return renameSessionTo(sessionId, text)
-      sendToWindow(sessionId, { type: 'askSessionName', sessionId, suggestion: appActionSuggestions.renameSession(tab) })
+      sendToWindow(sessionId, { type: 'askSessionName', suggestion: appActionSuggestions.renameSession(tab) })
     },
     setSessionRoot: setSessionRootFrom,
     clearSessionRoot: (tab) => clearSessionRootOf(sessionIdOf(tab)),
@@ -2123,8 +2089,7 @@ export function createCore ({
     newTab: (tab) => openNewTab(sessionIdOf(tab)),
     renameTab: (tab, text) => {
       if (text !== undefined) return renameTabTo(tab.id, text)
-      const sessionId = sessionIdOf(tab)
-      sendToWindow(sessionId, { type: 'askTabTitle', sessionId, tabId: tab.id, suggestion: appActionSuggestions.renameTab(tab) })
+      sendToWindow(sessionIdOf(tab), { type: 'askTabTitle', tabId: tab.id, suggestion: appActionSuggestions.renameTab(tab) })
     },
     clearTabTitle: (tab) => updateTab(tab.id, clearTitle),
     hideTab: hideTabNow,
@@ -2147,10 +2112,7 @@ export function createCore ({
     runWorkflow: (tab) => {
       if (workflows.length > 0) sendToWindow(sessionIdOf(tab), { type: 'pickWorkflow' })
     },
-    newWorkflow: (tab) => {
-      const sessionId = sessionIdOf(tab)
-      sendToWindow(sessionId, { type: 'askWorkflowName', sessionId })
-    },
+    newWorkflow: (tab) => sendToWindow(sessionIdOf(tab), { type: 'askWorkflowName' }),
     importWorkflow: (tab) => emit({ type: 'pickWorkflowImport', sessionId: sessionIdOf(tab) }),
     copy: (tab) => sendToWindow(sessionIdOf(tab), { type: 'copy' }),
     paste: (tab) => emit({ type: 'paste', sessionId: sessionIdOf(tab) }),
@@ -2190,6 +2152,157 @@ export function createCore ({
     run(tab, takesText(action) ? (text ?? appActionSuggestions[action](tab)) : undefined)
   }
 
+  // A Pane's terminal reported its serialized scrollback, which is kept up to its last lines, as many as the scrollback
+  // lines setting says, and stamped with the clock's time.
+  function scrollbackReported (paneId: PaneId, reported: string) {
+    if (!findSessionWithPane(paneId)) return
+    const text = capScrollback(reported, settings.pane.scrollbackLines)
+    scrollback = { ...scrollback, [paneId]: { text, savedAt: clock.now() } }
+    save()
+  }
+
+  // A program in the Pane sent a desktop notification, OSC 9, 99 or 777, raising Activity on it.
+  function notificationReceived (paneId: PaneId) {
+    if (!canRaiseActivity(paneId)) return
+    updatePaneActivity(paneId, (pane) => ({ ...pane, notified: true }))
+  }
+
+  // A program in the Pane reported one of its status records, OSC 7501: one blocked, done or in error raises Activity on
+  // the Pane. A report in a state that doesn't want the user drops the records it replaces.
+  function programStatusReported (paneId: PaneId, report: ProgramStatusReport) {
+    if (!wantsTheUser(report.state)) {
+      const dropped = (record: string) => replaces(report, record)
+      return updatePaneActivity(paneId, (pane) =>
+        pane.records.some(dropped) ? { ...pane, records: pane.records.filter((record) => !dropped(record)) } : pane
+      )
+    }
+    if (!canRaiseActivity(paneId)) return
+    const { id } = report
+    updatePaneActivity(paneId, (pane) => (pane.records.includes(id) ? pane : { ...pane, records: [...pane.records, id] }))
+  }
+
+  // The value typed for the placeholder the Command Palette asked about. An empty value for a required placeholder asks
+  // again. Once every value is in, the Workflow runs.
+  function workflowValueAnswered (value: string) {
+    if (!workflowStart) return
+    const next = placeholdersOf(workflowStart.workflow).find(({ name }) => !Object.hasOwn(workflowStart!.values, name))
+    if (next && (value !== '' || next.optional)) {
+      workflowStart = { ...workflowStart, values: { ...workflowStart.values, [next.name]: value } }
+    }
+    askNextWorkflowValue()
+  }
+
+  // The name typed for a new Workflow, over the Session's window. Creates its Workflow file, named after it in
+  // snake_case, from an example, to be opened; a name that makes no file name, or clashes with a Workflow's name or a
+  // file's, creates nothing and says why.
+  function newWorkflowNamed (sessionId: SessionId, name: string) {
+    const made = newWorkflowFileFor(name, workflowFiles)
+    if (made.type === 'refused') {
+      return sendToWindow(sessionId, { type: 'showBanner', text: newWorkflowRefusalBannerText(name, made) })
+    }
+    emit({ type: 'createWorkflowFile', fileName: made.fileName, text: made.text })
+  }
+
+  // The answer typed for the prompt the Command Palette showed over the Session's window.
+  function palettePromptAnswered (sessionId: SessionId, prompt: PalettePrompt, answer: string) {
+    switch (prompt.type) {
+      case 'askSessionName':
+        return renameSessionTo(sessionId, answer)
+      case 'askTabTitle':
+        return renameTabTo(prompt.tabId, answer)
+      case 'askWorkflowName':
+        return newWorkflowNamed(sessionId, answer)
+      case 'askWorkflowValue':
+        return workflowValueAnswered(answer)
+      default:
+        return prompt satisfies never
+    }
+  }
+
+  const windowRequestHandlers: WindowRequestHandlers = {
+    // Focuses a Pane within its Tab.
+    focusPane: command((_sessionId, { paneId }) => {
+      const session = findSessionWithPane(paneId)
+      if (!session) return
+      updateSession(session.id, (session) => ({
+        ...session,
+        tabs: session.tabs.map((tab) => (hasPane(tab, paneId) ? withFocusedPane(tab, paneId) : tab)),
+      }))
+    }),
+    // Makes the Session the Session Switcher highlights the Current Session. Not a command: it comes with every key let
+    // go, which mustn't end a run of cycle presses.
+    cmdReleased: () => commitSessionSwitcher(),
+    // Ends any Theme preview and cancels any Import the Command Palette showed.
+    dismissPalette: command(() => {
+      workflowStart = undefined
+      workflowImportToSave = undefined
+      themeImportToSave = undefined
+      previewedTheme = undefined
+      previewedMenuBarIcon = undefined
+      applyChoicesInEffect()
+    }),
+    // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused and reopening a
+    // Closed Session first; or runs an App Action on the Current Session; or copies what a part of the Build holds.
+    choosePaletteResult: command((_sessionId, { result }) => {
+      if (result.type === 'session') jumpToSession(result.sessionId)
+      if (result.type === 'tab') jumpToTab(result.tabId)
+      if (result.type === 'pane') jumpToPane(result.paneId)
+      if (result.type === 'action') runAppAction(result.action, currentTab())
+      if (result.type === 'theme') chooseTheme(result.name)
+      if (result.type === 'menuBarIcon') chooseMenuBarIcon(result.icon)
+      if (result.type === 'activitySound') chooseActivitySound(result.sound)
+      if (result.type === 'workflow') startWorkflow(result.name)
+      if (result.type === 'settingValue') chooseSetting(result.setting, result.value)
+      if (result.type === 'build' && state.currentSessionId !== undefined) {
+        emit({ type: 'copyToClipboard', text: result.copies })
+        sendToWindow(state.currentSessionId, { type: 'showCopyBanner' })
+      }
+    }),
+    answerPalettePrompt: command((sessionId, { prompt, answer }) => palettePromptAnswered(sessionId, prompt, answer)),
+    // Puts the Theme in effect while the Command Palette lists the Themes: choosing a Theme keeps one, and dismissing the
+    // palette restores the Theme from before.
+    previewTheme: command((_sessionId, { name }) => {
+      if (!findTheme(name)) return
+      previewedTheme = name
+      applyThemeInEffect()
+    }),
+    // Like `previewTheme`, for the menu bar icon.
+    previewMenuBarIcon: command((_sessionId, { icon }) => {
+      if (!menuBarIcons.includes(icon)) return
+      previewedMenuBarIcon = icon
+      applyMenuBarIconInEffect()
+    }),
+    // Plays the Activity sound, whatever the activity.ring setting says.
+    previewActivitySound: command((_sessionId, { sound }) => {
+      if (activitySounds.includes(sound)) emit({ type: 'playActivitySound', sound })
+    }),
+    // The Theme file joins the Themes once the themes folder is read again, and changes neither the Theme in effect nor
+    // the theme setting.
+    saveThemeImport: command(() => {
+      if (!themeImportToSave) return
+      const { fileName, text } = themeImportToSave
+      themeImportToSave = undefined
+      emit({ type: 'writeThemeFile', fileName, text })
+    }),
+    // The Workflow file joins the Workflows once the workflows folder is read again.
+    saveWorkflowImport: command(() => {
+      if (!workflowImportToSave) return
+      const { fileName, text } = workflowImportToSave
+      workflowImportToSave = undefined
+      emit({ type: 'writeWorkflowFile', fileName, text })
+    }),
+    // Jumps to the Pane, as the Command Palette does, clearing its Activity.
+    chooseActivitySidebarPane: command((_sessionId, { paneId }) => jumpToPaneReopening(paneId)),
+    reportScrollback: (_sessionId, { paneId, scrollback }) => scrollbackReported(paneId, scrollback),
+    reportNotification: (_sessionId, { paneId }) => notificationReceived(paneId),
+    reportProgramStatus: (_sessionId, { paneId, report }) => programStatusReported(paneId, report),
+    // Every Open Session's window takes the position, which is saved.
+    movePalette: (_sessionId, { position }) => {
+      movePalette(position)
+      emit({ type: 'savePalettePosition', position })
+    },
+  }
+
   const core: Core = {
     start: command(({ atLogin }: { atLogin: boolean }) => {
       appShown = !atLogin || settings.loginLaunch.start === 'shown'
@@ -2215,14 +2328,10 @@ export function createCore ({
       if (state.currentSessionId === undefined) addSession()
       showAppIfHidden()
     }),
-    paletteDismissed: command(() => {
-      workflowStart = undefined
-      workflowImportToSave = undefined
-      themeImportToSave = undefined
-      previewedTheme = undefined
-      previewedMenuBarIcon = undefined
-      applyChoicesInEffect()
-    }),
+    windowRequested (sessionId, request) {
+      const handle = windowRequestHandlers[request.type] as (sessionId: SessionId, request: CoreWindowRequest) => void
+      handle(sessionId, request)
+    },
     focusLost: command(() => {
       closeSessionSwitcher()
       if (!appShown) return
@@ -2284,14 +2393,6 @@ export function createCore ({
       if (loaded.rejected.length > 0) emit({ type: 'workflowsRejected', rejected: loaded.rejected })
     }),
     workflowResults: (query) => searchResults(workflowResults({ marked: false }), query),
-    workflowValueAnswered: command((value) => {
-      if (!workflowStart) return
-      const next = placeholdersOf(workflowStart.workflow).find(({ name }) => !Object.hasOwn(workflowStart!.values, name))
-      if (next && (value !== '' || next.optional)) {
-        workflowStart = { ...workflowStart, values: { ...workflowStart.values, [next.name]: value } }
-      }
-      askNextWorkflowValue()
-    }),
     // A Tab closed meanwhile runs nothing.
     workflowConfirmed: command(() => {
       const confirmed = workflowToConfirm
@@ -2299,34 +2400,15 @@ export function createCore ({
       const tab = confirmed && findTab(confirmed.tabId)
       if (tab) runWorkflowIn(tab, confirmed.workflow, confirmed.values, false)
     }),
-    newWorkflowNamed: command((sessionId, name) => {
-      const made = newWorkflowFileFor(name, workflowFiles)
-      if (made.type === 'refused') {
-        return sendToWindow(sessionId, { type: 'showBanner', text: newWorkflowRefusalBannerText(name, made) })
-      }
-      emit({ type: 'createWorkflowFile', fileName: made.fileName, text: made.text })
-    }),
     workflowImportPicked: command((sessionId, source) => {
       const workflowImport = importWorkflow(source, workflowFiles)
       workflowImportToSave = workflowImport.type === 'ready' ? workflowImport : undefined
       sendToWindow(sessionId, { type: 'showWorkflowImport', workflowImport: shownWorkflowImport(workflowImport) })
     }),
-    workflowImportSaved: command(() => {
-      if (!workflowImportToSave) return
-      const { fileName, text } = workflowImportToSave
-      workflowImportToSave = undefined
-      emit({ type: 'writeWorkflowFile', fileName, text })
-    }),
     themeImportPicked: command((sessionId, source) => {
       const themeImport = importTheme(source, themeImportTarget)
       themeImportToSave = themeImport.type === 'ready' ? themeImport : undefined
       sendToWindow(sessionId, { type: 'showThemeImport', themeImport })
-    }),
-    themeImportSaved: command(() => {
-      if (!themeImportToSave) return
-      const { fileName, text } = themeImportToSave
-      themeImportToSave = undefined
-      emit({ type: 'writeThemeFile', fileName, text })
     }),
     reopenSession: command(reopenSession),
     menuBarSessionChosen: command((sessionId) => {
@@ -2335,7 +2417,6 @@ export function createCore ({
       showAppIfHidden()
     }),
     menuBarActionChosen: command((action) => runAppAction(action, currentTab())),
-    renameSession: command(renameSessionTo),
     deleteConfirmed: command((sessionId) => {
       const session = findSession(sessionId)
       if (session) deleteSession(session)
@@ -2365,17 +2446,6 @@ export function createCore ({
       if (settings.session.cycleMode === 'switcher') stepSessionSwitcher(step)
       else focusSessionBy(step)
     },
-    // Not a command: it comes with every key let go, which mustn't end a run of cycle presses.
-    cmdReleased: commitSessionSwitcher,
-    focusPane: command((paneId) => {
-      const session = findSessionWithPane(paneId)
-      if (!session) return
-      updateSession(session.id, (session) => ({
-        ...session,
-        tabs: session.tabs.map((tab) => (hasPane(tab, paneId) ? withFocusedPane(tab, paneId) : tab)),
-      }))
-    }),
-    renameTab: command(renameTabTo),
     sessionLabel (sessionId) {
       const session = findSession(sessionId)
       return session && labelOf(session)
@@ -2394,11 +2464,6 @@ export function createCore ({
       }
     },
     paletteResults: searchPalette,
-    previewTheme: command((name) => {
-      if (!findTheme(name)) return
-      previewedTheme = name
-      applyThemeInEffect()
-    }),
     themeResults (query) {
       const ofSetting = themeOfSetting().name
       const results = themes.map(
@@ -2406,11 +2471,6 @@ export function createCore ({
       )
       return searchResults(results, query)
     },
-    previewMenuBarIcon: command((icon) => {
-      if (!menuBarIcons.includes(icon)) return
-      previewedMenuBarIcon = icon
-      applyMenuBarIconInEffect()
-    }),
     settingResults (query) {
       if (!settingsReadable) return [{ type: 'settingNotice', label: unreadableSettings(settingsFileFix) }]
       const results = editableSettings.map(
@@ -2445,9 +2505,6 @@ export function createCore ({
       )
       return searchResults(results, query)
     },
-    previewActivitySound: command((sound) => {
-      if (activitySounds.includes(sound)) emit({ type: 'playActivitySound', sound })
-    }),
     activitySoundResults (query) {
       const results = activitySounds.map(
         (sound): PaletteResult => ({ type: 'activitySound', sound, label: sound, inEffect: sound === settings.activity.sound })
@@ -2468,59 +2525,17 @@ export function createCore ({
       }
       return searchResults(results, query)
     },
-    choosePaletteResult: command((result) => {
-      if (result.type === 'session') jumpToSession(result.sessionId)
-      if (result.type === 'tab') jumpToTab(result.tabId)
-      if (result.type === 'pane') jumpToPane(result.paneId)
-      if (result.type === 'action') runAppAction(result.action, currentTab())
-      if (result.type === 'theme') chooseTheme(result.name)
-      if (result.type === 'menuBarIcon') chooseMenuBarIcon(result.icon)
-      if (result.type === 'activitySound') chooseActivitySound(result.sound)
-      if (result.type === 'workflow') startWorkflow(result.name)
-      if (result.type === 'settingValue') chooseSetting(result.setting, result.value)
-      if (result.type === 'build' && state.currentSessionId !== undefined) {
-        emit({ type: 'copyToClipboard', text: result.copies })
-        sendToWindow(state.currentSessionId, { type: 'showCopyBanner' })
-      }
-    }),
-    scrollbackChanged (paneId, reported) {
-      if (!findSessionWithPane(paneId)) return
-      const text = capScrollback(reported, settings.pane.scrollbackLines)
-      scrollback = { ...scrollback, [paneId]: { text, savedAt: clock.now() } }
-      save()
-    },
     scrollback: (paneId) => scrollback[paneId],
     linkTarget (paneId, text) {
       const pane = findPane(paneId)
       return pane && linkTarget(text, pane.workingDirectory, homeDirectory)
     },
-    notificationReceived (paneId) {
-      if (!canRaiseActivity(paneId)) return
-      updatePaneActivity(paneId, (pane) => ({ ...pane, notified: true }))
-    },
-    // A report in a state that doesn't want the user drops the records it replaces.
-    programStatusReported (paneId, report) {
-      if (!wantsTheUser(report.state)) {
-        const dropped = (record: string) => replaces(report, record)
-        return updatePaneActivity(paneId, (pane) =>
-          pane.records.some(dropped) ? { ...pane, records: pane.records.filter((record) => !dropped(record)) } : pane
-        )
-      }
-      if (!canRaiseActivity(paneId)) return
-      const { id } = report
-      updatePaneActivity(paneId, (pane) => (pane.records.includes(id) ? pane : { ...pane, records: [...pane.records, id] }))
-    },
-    activitySidebarPaneChosen: command(jumpToPaneReopening),
     windowLoaded (sessionId) {
       const session = findSession(sessionId)
       if (session?.status !== 'open') return
       for (const message of [windowSettingsMessage(), themeMessage(), palettePositionMessage(), sessionViewMessage(session)]) {
         sendToWindow(sessionId, message)
       }
-    },
-    paletteMoved (position) {
-      movePalette(position)
-      emit({ type: 'savePalettePosition', position })
     },
     onEffect (listener) {
       effectListeners.push(listener)

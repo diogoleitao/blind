@@ -58,6 +58,11 @@ export function panesIn (state: CoreState): Pane[] {
   return state.sessions.flatMap((session) => session.tabs.flatMap((tab) => tab.panes))
 }
 
+// The Session, Open or Closed, the Pane is in.
+export function sessionWithPane (state: CoreState, paneId: PaneId): Session | undefined {
+  return state.sessions.find((session) => session.tabs.some((tab) => tab.panes.some((pane) => pane.id === paneId)))
+}
+
 // Every Session, Tab and Pane id.
 export function idsIn (state: CoreState): string[] {
   return state.sessions.flatMap((session) => [

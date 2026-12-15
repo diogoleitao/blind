@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { type AppAction, defaultKeyBindings } from './app-actions'
-import type { ProgramState } from './attention'
-import { defaultSettings } from './config'
+import type { ProgramState, ProgramStatusReport } from './attention'
+import { type ActivitySound, defaultSettings, type MenuBarIcon } from './config'
 import { type Core, createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
 import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
 import { type KeyPress, parseShortcut } from './key-bindings'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
-import { idsIn, panesIn, type Session, type SessionId, type TabId } from './state'
+import { idsIn, type PaneId, panesIn, type Session, type SessionId, sessionWithPane, type TabId } from './state'
 import { defaultTheme } from './themes'
 import type { CoreWindowMessage } from './window-messages'
 import { newWorkflowText } from './workflows'
@@ -116,7 +116,7 @@ function startWithKeyboardShortcuts (keyboardShortcuts: string) {
 function runAppAction (core: Core, action: AppAction, sessionId?: SessionId) {
   if (sessionId === undefined) {
     const offered = core.paletteResults('').find((result) => result.type === 'action' && result.action === action)
-    if (offered) return core.choosePaletteResult(offered)
+    if (offered) return choosePaletteResult(core, offered)
   }
   const shortcut = (defaultKeyBindings as Partial<Record<AppAction, string | null>>)[action]
   if (!shortcut) throw new Error(`${action} has no default shortcut`)
@@ -128,7 +128,112 @@ function runAppAction (core: Core, action: AppAction, sessionId?: SessionId) {
 function chooseSession (core: Core, sessionId: SessionId) {
   const result = core.paletteResults('ss ').find((candidate) => candidate.type === 'session' && candidate.sessionId === sessionId)
   if (!result) throw new Error(`The Command Palette offers no Session ${sessionId}`)
-  core.choosePaletteResult(result)
+  choosePaletteResult(core, result)
+}
+
+// The Current Session, whose window the Command Palette, the Session Switcher and the Activity Sidebar show over.
+function currentSession (core: Core) {
+  return core.state().currentSessionId!
+}
+
+// The Session whose window has the Pane's terminal; for a Pane no Session has, the Current Session's window, which may
+// have its terminal still.
+function sessionOfPane (core: Core, paneId: PaneId) {
+  return sessionWithPane(core.state(), paneId)?.id ?? currentSession(core)
+}
+
+// The Session whose window shows the Tab.
+function sessionOfTab (core: Core, tabId: TabId) {
+  const session = core.state().sessions.find((candidate) => candidate.tabs.some((tab) => tab.id === tabId))
+  return session?.id ?? currentSession(core)
+}
+
+// Each of these sends the core what a Session's window sends it, as the window would.
+
+function focusPane (core: Core, paneId: PaneId) {
+  core.windowRequested(sessionOfPane(core, paneId), { type: 'focusPane', paneId })
+}
+
+function cmdReleased (core: Core) {
+  core.windowRequested(currentSession(core), { type: 'cmdReleased' })
+}
+
+function dismissPalette (core: Core) {
+  core.windowRequested(currentSession(core), { type: 'dismissPalette' })
+}
+
+function choosePaletteResult (core: Core, result: PaletteResult) {
+  core.windowRequested(currentSession(core), { type: 'choosePaletteResult', result })
+}
+
+// Answers the prompt for the Session's name in the Session's window.
+function renameSession (core: Core, sessionId: SessionId, name: string) {
+  core.windowRequested(sessionId, {
+    type: 'answerPalettePrompt',
+    prompt: { type: 'askSessionName', suggestion: '' },
+    answer: name,
+  })
+}
+
+// Answers the prompt for the Tab's title in its Session's window.
+function renameTab (core: Core, tabId: TabId, title: string) {
+  core.windowRequested(sessionOfTab(core, tabId), {
+    type: 'answerPalettePrompt',
+    prompt: { type: 'askTabTitle', tabId, suggestion: '' },
+    answer: title,
+  })
+}
+
+// Answers the prompt for a new Workflow's name in the Session's window.
+function nameNewWorkflow (core: Core, sessionId: SessionId, name: string) {
+  core.windowRequested(sessionId, { type: 'answerPalettePrompt', prompt: { type: 'askWorkflowName' }, answer: name })
+}
+
+// Answers the last placeholder prompt the core sent, in the window it sent it to.
+function answerWorkflowValue (core: Core, value: string) {
+  const asked = sentOfType(recordedWindowMessages.get(core)!, 'askWorkflowValue').at(-1)
+  if (!asked) throw new Error('The core asked for no placeholder value')
+  core.windowRequested(asked.sessionId, { type: 'answerPalettePrompt', prompt: asked.message, answer: value })
+}
+
+function previewTheme (core: Core, name: string) {
+  core.windowRequested(currentSession(core), { type: 'previewTheme', name })
+}
+
+function previewMenuBarIcon (core: Core, icon: MenuBarIcon) {
+  core.windowRequested(currentSession(core), { type: 'previewMenuBarIcon', icon })
+}
+
+function previewActivitySound (core: Core, sound: ActivitySound) {
+  core.windowRequested(currentSession(core), { type: 'previewActivitySound', sound })
+}
+
+function saveThemeImport (core: Core) {
+  core.windowRequested(currentSession(core), { type: 'saveThemeImport' })
+}
+
+function saveWorkflowImport (core: Core) {
+  core.windowRequested(currentSession(core), { type: 'saveWorkflowImport' })
+}
+
+function chooseActivitySidebarPane (core: Core, paneId: PaneId) {
+  core.windowRequested(currentSession(core), { type: 'chooseActivitySidebarPane', paneId })
+}
+
+function reportScrollback (core: Core, paneId: PaneId, scrollback: string) {
+  core.windowRequested(sessionOfPane(core, paneId), { type: 'reportScrollback', paneId, scrollback })
+}
+
+function reportNotification (core: Core, paneId: PaneId) {
+  core.windowRequested(sessionOfPane(core, paneId), { type: 'reportNotification', paneId })
+}
+
+function reportProgramStatus (core: Core, paneId: PaneId, report: ProgramStatusReport) {
+  core.windowRequested(sessionOfPane(core, paneId), { type: 'reportProgramStatus', paneId, report })
+}
+
+function movePalette (core: Core, position: number) {
+  core.windowRequested(currentSession(core), { type: 'movePalette', position })
 }
 
 // Close Session has no shortcut by default. A test that closes a Session other than the Current one, leaving the
@@ -325,7 +430,7 @@ describe("an Unnamed Session's label", () => {
     shellHost.changeWorkingDirectory(right.id, '/Users/me/code/web')
     expect(core.sessionLabel(sessionId)).toBe('Session 1 (~/code/web)')
 
-    core.focusPane(left.id)
+    focusPane(core, left.id)
     expect(core.sessionLabel(sessionId)).toBe('Session 1 (~/code/api)')
 
     runAppAction(core, 'newTab')
@@ -339,7 +444,7 @@ describe("an Unnamed Session's label", () => {
     runAppAction(core, 'newSession')
     const [first, second, third] = core.state().sessions
 
-    core.renameSession(first.id, 'api')
+    renameSession(core, first.id, 'api')
     runAppAction(core, 'newSession')
 
     const fourth = core.state().sessions[3]
@@ -387,7 +492,7 @@ describe("the Tab bar's Session label", () => {
     runAppAction(core, 'newSession')
     const [first, second] = core.state().sessions
 
-    core.renameSession(first.id, 'api')
+    renameSession(core, first.id, 'api')
     shellHost.changeWorkingDirectory(second.tabs[0].panes[0].id, '/Users/me/code/web')
     runAppAction(core, 'setSessionRoot')
 
@@ -417,10 +522,10 @@ describe('cycling the Current Session', () => {
     const started = startCore()
     const { core } = started
     runAppAction(core, 'newSession')
-    core.renameSession(core.state().sessions[0].id, 'zed')
+    renameSession(core, core.state().sessions[0].id, 'zed')
     for (const name of [undefined, 'api', 'web']) {
       runAppAction(core, 'newSession')
-      if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
+      if (name) renameSession(core, core.state().sessions.at(-1)!.id, name)
     }
     started.effects.length = 0
     return started
@@ -472,11 +577,11 @@ describe('cycling the Current Session', () => {
   function startWithRecentSessions () {
     const started = startCore()
     const { core, clock } = started
-    core.renameSession(core.state().sessions[0].id, 'a')
+    renameSession(core, core.state().sessions[0].id, 'a')
     for (const name of ['b', 'c', undefined]) {
       clock.advance(1_000)
       runAppAction(core, 'newSession')
-      if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
+      if (name) renameSession(core, core.state().sessions.at(-1)!.id, name)
     }
     runAppAction(core, 'previousSession')
     runAppAction(core, 'newTab')
@@ -573,7 +678,7 @@ describe('cycling the Current Session', () => {
       pressCycleKey(core)
       expect(currentLabel(core)).toBe('web')
 
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('zed')
     })
 
@@ -582,11 +687,11 @@ describe('cycling the Current Session', () => {
       const onIso = (keyPress: KeyPress): KeyPress => ({ ...keyPress, keyboard: 'iso' })
 
       core.keyPressed(core.state().currentSessionId!, onIso(press('§', 'Unidentified', 'meta')))
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('zed')
 
       core.keyPressed(core.state().currentSessionId!, onIso(press('±', 'IntlBackslash', 'meta', 'shift')))
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('web')
     })
 
@@ -595,11 +700,11 @@ describe('cycling the Current Session', () => {
 
       core.sessionCycleKeyPressed({ backwards: false })
       core.sessionCycleKeyPressed({ backwards: false })
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('Session 1 (~)')
 
       core.sessionCycleKeyPressed({ backwards: true })
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('zed')
     })
 
@@ -607,7 +712,7 @@ describe('cycling the Current Session', () => {
       const { core, effects } = startWithFiveSessions()
 
       const taken = core.keyPressed(core.state().currentSessionId!, { ...press('`', 'Backquote', 'meta'), keyboard: 'iso' })
-      core.cmdReleased()
+      cmdReleased(core)
 
       expect(taken).toBe(false)
       expect(effects).toEqual([])
@@ -617,13 +722,13 @@ describe('cycling the Current Session', () => {
       const { core } = startWithFiveSessions()
 
       pressCycleKey(core, 2)
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('Session 1 (~)')
 
       for (let pressed = 0; pressed < 4; pressed += 1) {
         core.keyPressed(core.state().currentSessionId!, press('~', 'Backquote', 'meta', 'shift'))
       }
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('Session 2 (~)')
     })
 
@@ -662,7 +767,7 @@ describe('cycling the Current Session', () => {
 
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds - 1)
-      core.cmdReleased()
+      cmdReleased(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
 
       expect(toldWindows(windowMessages)).toEqual([{ sessionId: web, message: { type: 'closePalette' } }])
@@ -685,7 +790,7 @@ describe('cycling the Current Session', () => {
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
       pressCycleKey(core)
-      core.cmdReleased()
+      cmdReleased(core)
 
       const highlightOnly = (message: CoreWindowMessage) =>
         message.type === 'showSessionSwitcher' ? { ...message, view: { highlighted: message.view.highlighted } } : message
@@ -719,7 +824,7 @@ describe('cycling the Current Session', () => {
       clock.advance(sessionSwitcherDelayMilliseconds)
       const [drawn] = sentOfType(windowMessages, 'showSessionSwitcher')
       expect(drawn.message.view.rows.map((row) => row.label)).toEqual(['api', 'web', 'Session 1 (~)', 'Session 2 (~)'])
-      core.cmdReleased()
+      cmdReleased(core)
 
       expect(currentLabel(core)).toBe('Session 1 (~)')
     })
@@ -728,7 +833,7 @@ describe('cycling the Current Session', () => {
       const { core, effects, windowMessages } = startWithFiveSessions()
 
       expect(core.keyPressed(core.state().currentSessionId!, press('`', 'KeyX', 'meta'))).toBe(false)
-      core.cmdReleased()
+      cmdReleased(core)
 
       expect(effects).toEqual([])
       expect(toldWindows(windowMessages)).toEqual([])
@@ -739,7 +844,7 @@ describe('cycling the Current Session', () => {
 
       expect(core.keyPressed(core.state().currentSessionId!, cycleKey)).toBe(true)
       clock.advance(sessionSwitcherDelayMilliseconds)
-      core.cmdReleased()
+      cmdReleased(core)
 
       expect(effects).toEqual([])
       expect(toldWindows(windowMessages)).toEqual([])
@@ -784,7 +889,7 @@ describe('cycling the Current Session', () => {
       expect(core.keyPressed(core.state().currentSessionId!, press('7', 'Digit7', 'meta'))).toBe(true)
       expect(currentLabel(core)).toBe('web')
 
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('zed')
     })
 
@@ -795,7 +900,7 @@ describe('cycling the Current Session', () => {
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
       expect(core.keyPressed(web, press('Escape', 'Escape', 'meta'))).toBe(true)
-      core.cmdReleased()
+      cmdReleased(core)
       expect(currentLabel(core)).toBe('web')
       expect(toldWindows(windowMessages).at(-1)).toEqual({ sessionId: web, message: { type: 'hideSessionSwitcher' } })
 
@@ -820,14 +925,14 @@ describe('cycling the Current Session', () => {
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
       core.focusLost()
-      core.cmdReleased()
+      cmdReleased(core)
       expect(toldWindows(windowMessages).at(-1)).toEqual({ sessionId: web, message: { type: 'hideSessionSwitcher' } })
       expect(effects).toEqual([{ type: 'hideApp' }])
 
       core.hotkeyPressed()
       pressCycleKey(core)
       core.hotkeyPressed()
-      core.cmdReleased()
+      cmdReleased(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
       expect(currentLabel(core)).toBe('web')
       expect(sentOfType(windowMessages, 'showSessionSwitcher')).toHaveLength(1)
@@ -854,7 +959,7 @@ describe('cycling the Current Session', () => {
       core.keyPressed(core.state().currentSessionId!, cycleKey)
       core.keyPressed(core.state().currentSessionId!, backwardsCycleKey)
       clock.advance(sessionSwitcherDelayMilliseconds)
-      core.cmdReleased()
+      cmdReleased(core)
 
       expect(effects).toEqual([
         { type: 'showSession', sessionId: zed },
@@ -874,7 +979,7 @@ describe('cycling the Current Session', () => {
       core.keyPressed(core.state().currentSessionId!, cycleKey)
       core.keyPressed(core.state().currentSessionId!, cycleKey)
       clock.advance(sessionSwitcherDelayMilliseconds)
-      core.cmdReleased()
+      cmdReleased(core)
 
       expect(effects).toEqual([
         { type: 'showSession', sessionId: zed },
@@ -929,7 +1034,7 @@ describe('cycling the Current Session', () => {
       const [, sessionTwo, , api] = core.state().sessions
       const swaps = () => effectsOfType(effects, 'showSession').length
 
-      core.choosePaletteResult(core.paletteResults('ss ').find((result) => result.label === 'zed')!)
+      choosePaletteResult(core, core.paletteResults('ss ').find((result) => result.label === 'zed')!)
       core.menuBarSessionChosen(api.id)
       core.keyPressed(sessionTwo.id, closeSessionKey)
       core.reopenSession(sessionTwo.id)
@@ -1166,10 +1271,10 @@ describe('keyboard shortcuts', () => {
     core.keyPressed(sessionId, press('n', 'KeyN', 'meta'))
     expect(core.state().sessions).toHaveLength(2)
     core.keyPressed(core.state().currentSessionId!, press('`', 'Backquote', 'meta'))
-    core.cmdReleased()
+    cmdReleased(core)
     expect(core.state().currentSessionId).toBe(sessionId)
     core.keyPressed(sessionId, press('~', 'Backquote', 'meta', 'shift'))
-    core.cmdReleased()
+    cmdReleased(core)
     expect(core.state().currentSessionId).not.toBe(sessionId)
     // A new Session and the two Session Switcher presses, each let go of at once, each swap a Session in.
     expect(effectsOfType(effects, 'showSession')).toHaveLength(3)
@@ -1385,7 +1490,7 @@ describe('keyboard shortcuts', () => {
 describe('terminal input', () => {
   it("searches the focused Pane's scrollback with Cmd+F", () => {
     const { core, effects, windowMessages, sessionId, topRight } = startWithThreePanes()
-    core.focusPane(topRight)
+    focusPane(core, topRight)
 
     expect(core.keyPressed(sessionId, press('f', 'KeyF', 'meta'))).toBe(true)
 
@@ -1395,7 +1500,7 @@ describe('terminal input', () => {
 
   it("clears the focused Pane's screen with Cmd+Shift+K, in its window's terminal and in its headless terminal", () => {
     const { core, effects, windowMessages, sessionId, left } = startWithThreePanes()
-    core.focusPane(left)
+    focusPane(core, left)
 
     expect(core.keyPressed(sessionId, press('K', 'KeyK', 'meta', 'shift'))).toBe(true)
 
@@ -1405,8 +1510,8 @@ describe('terminal input', () => {
 
   it("keeps a Pane's scrollback for Restore after Clear Screen", () => {
     const before = startWithThreePanes()
-    before.core.scrollbackChanged(before.left, '$ ls\r\nsrc')
-    before.core.focusPane(before.left)
+    reportScrollback(before.core, before.left, '$ ls\r\nsrc')
+    focusPane(before.core, before.left)
 
     before.core.keyPressed(before.sessionId, press('K', 'KeyK', 'meta', 'shift'))
     const after = startCore(before.stateStore)
@@ -1464,7 +1569,7 @@ describe('dismissing the Command Palette', () => {
   it('leaves the app shown over the Current Session', () => {
     const { core, effects } = startCore()
 
-    core.paletteDismissed()
+    dismissPalette(core)
 
     expect(effects).toEqual([])
   })
@@ -1583,7 +1688,7 @@ describe('moving focus between Panes', () => {
 
   it('goes to the earliest Pane in layout order when several touch the same length of edge', () => {
     const { core, left, topRight } = startWithThreePanes()
-    core.focusPane(left)
+    focusPane(core, left)
 
     runAppAction(core, 'focusPaneRight')
 
@@ -1592,7 +1697,7 @@ describe('moving focus between Panes', () => {
 
   it("stays put when there's no Pane in that direction", () => {
     const { core, topRight } = startWithThreePanes()
-    core.focusPane(topRight)
+    focusPane(core, topRight)
 
     runAppAction(core, 'focusPaneUp')
     runAppAction(core, 'focusPaneRight')
@@ -1603,7 +1708,7 @@ describe('moving focus between Panes', () => {
   it('focuses a Pane by its id, as a click on it does', () => {
     const { core, left } = startWithThreePanes()
 
-    core.focusPane(left)
+    focusPane(core, left)
 
     expect(focusedPaneId(core)).toBe(left)
   })
@@ -1637,7 +1742,7 @@ describe('closing a Pane', () => {
 
   it('focuses the Pane nearest to it in the split that fills its space', () => {
     const { core, left, topRight } = startWithThreePanes()
-    core.focusPane(left)
+    focusPane(core, left)
 
     runAppAction(core, 'closePane')
 
@@ -1881,7 +1986,7 @@ describe('hiding a Tab', () => {
     const hideTab = core.paletteResults('Hide Tab').find((result) => result.type === 'action')
 
     expect(hideTab).toEqual({ type: 'action', action: 'hideTab', label: 'Hide Tab' })
-    core.choosePaletteResult(hideTab!)
+    choosePaletteResult(core, hideTab!)
 
     expect(hiddenTabs()).toEqual([c])
     expect(core.state().currentSessionId).toBe(sessionId)
@@ -1952,7 +2057,7 @@ describe('hiding a Tab', () => {
       const { core, a, b, c, session, hiddenTabs, tabOrder } = startWithHiddenTab()
       const result = core.paletteResults('tt ').find((candidate) => candidate.type === 'tab' && candidate.tabId === a)!
 
-      core.choosePaletteResult(result)
+      choosePaletteResult(core, result)
 
       expect(hiddenTabs()).toEqual([])
       expect(session().focusedTabId).toBe(a)
@@ -1963,7 +2068,7 @@ describe('hiding a Tab', () => {
       const { core, effects, a, b, c, tabOrder } = startWithHiddenTab('{ "hiddenTab": { "returnPosition": "original" } }')
       const result = core.paletteResults('tt ').find((candidate) => candidate.type === 'tab' && candidate.tabId === a)!
 
-      core.choosePaletteResult(result)
+      choosePaletteResult(core, result)
 
       expect(effects).not.toContainEqual(expect.objectContaining({ type: 'settingsRejected' }))
       expect(tabOrder()).toEqual([a, b, c])
@@ -1973,7 +2078,7 @@ describe('hiding a Tab', () => {
       expect(defaultSettings.hiddenTab.returnPosition).toBe('end')
       const { core, b, c, a, tabOrder } = startWithHiddenTab('{ "hiddenTab": { "returnPosition": "end" } }')
 
-      core.choosePaletteResult(core.paletteResults('tt ').find((candidate) => candidate.type === 'tab' && candidate.tabId === a)!)
+      choosePaletteResult(core, core.paletteResults('tt ').find((candidate) => candidate.type === 'tab' && candidate.tabId === a)!)
 
       expect(tabOrder()).toEqual([b, c, a])
     })
@@ -1982,7 +2087,7 @@ describe('hiding a Tab', () => {
       const { core, a, session, hiddenTabs } = startWithHiddenTab()
       const paneId = session().tabs.find((tab) => tab.id === a)!.panes[0].id
 
-      core.notificationReceived(paneId)
+      reportNotification(core, paneId)
 
       expect(tabView(core, a).activity).toBe(true)
       expect(hiddenTabs()).toEqual([a])
@@ -1991,9 +2096,9 @@ describe('hiding a Tab', () => {
     it('happens when one of its Panes is chosen in the Activity Sidebar', () => {
       const { core, a, session, hiddenTabs } = startWithHiddenTab()
       const paneId = session().tabs.find((tab) => tab.id === a)!.panes[0].id
-      core.notificationReceived(paneId)
+      reportNotification(core, paneId)
 
-      core.activitySidebarPaneChosen(paneId)
+      chooseActivitySidebarPane(core, paneId)
 
       expect(hiddenTabs()).toEqual([])
       expect(session().focusedTabId).toBe(a)
@@ -2022,7 +2127,7 @@ describe('hiding a Tab', () => {
 
     it('marks the Hidden Tab in the nested view, with its Panes under it', () => {
       const { core, a } = startWithHiddenTab('{ "commandPalette": { "nesting": "nested" } }')
-      core.choosePaletteResult(core.paletteResults('tt ').find((result) => result.type === 'tab' && result.tabId === a)!)
+      choosePaletteResult(core, core.paletteResults('tt ').find((result) => result.type === 'tab' && result.tabId === a)!)
       runAppAction(core, 'splitPaneVertically')
       runAppAction(core, 'hideTab')
 
@@ -2043,13 +2148,13 @@ describe('hiding a Tab', () => {
       const paneOf = (tabId: string) => session().tabs.find((tab) => tab.id === tabId)!.panes[0].id
       expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(0)
 
-      core.notificationReceived(paneOf(a))
+      reportNotification(core, paneOf(a))
       expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(1)
 
-      core.notificationReceived(paneOf(b))
+      reportNotification(core, paneOf(b))
       expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(2)
 
-      core.activitySidebarPaneChosen(paneOf(a))
+      chooseActivitySidebarPane(core, paneOf(a))
       expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(1)
     })
 
@@ -2101,12 +2206,12 @@ describe('renaming a Tab', () => {
     const { core, effects, windowMessages, sessionId, tabId } = startWithVim()
 
     chooseAction(core, 'Rename Tab')
-    core.renameTab(tabId, 'notes')
+    renameTab(core, tabId, 'notes')
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'vim' } },
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'notes' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'vim' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'notes' } },
     ])
     expect(effects).toEqual([])
   })
@@ -2114,7 +2219,7 @@ describe('renaming a Tab', () => {
   it('fixes the title, whatever the Pane runs or wherever it moves', () => {
     const { core, shellHost, tabId, paneId } = startWithVim()
 
-    core.renameTab(tabId, 'notes')
+    renameTab(core, tabId, 'notes')
     shellHost.changeRunningProgram(paneId, undefined)
     shellHost.changeWorkingDirectory(paneId, '/Users/me/code/api')
 
@@ -2124,18 +2229,18 @@ describe('renaming a Tab', () => {
   it('goes back to the live title once cleared, by the action or by a blank title', () => {
     const { core, tabId } = startWithVim()
 
-    core.renameTab(tabId, 'notes')
+    renameTab(core, tabId, 'notes')
     chooseAction(core, 'Clear Tab Title')
     expect(tabView(core, tabId).title).toBe('vim')
 
-    core.renameTab(tabId, 'notes')
-    core.renameTab(tabId, '  ')
+    renameTab(core, tabId, 'notes')
+    renameTab(core, tabId, '  ')
     expect(tabView(core, tabId).title).toBe('vim')
   })
 
   it('keeps the fixed title through Restore', () => {
     const before = startWithVim()
-    before.core.renameTab(before.tabId, 'notes')
+    renameTab(before.core, before.tabId, 'notes')
 
     const after = startCore(before.stateStore)
 
@@ -2160,7 +2265,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'triage-39' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'triage-39' } },
     ])
   })
 
@@ -2171,7 +2276,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'nvim' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'nvim' } },
     ])
   })
 
@@ -2185,7 +2290,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'notes.md' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'notes.md' } },
     ])
   })
 
@@ -2212,7 +2317,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId: session.id, message: { type: 'askTabTitle', sessionId: session.id, tabId: tab.id, suggestion: 'htop' } },
+      { sessionId: session.id, message: { type: 'askTabTitle', tabId: tab.id, suggestion: 'htop' } },
     ])
   })
 
@@ -2225,7 +2330,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'claude' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'claude' } },
     ])
   })
 
@@ -2237,7 +2342,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'claude' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'claude' } },
     ])
   })
 
@@ -2263,12 +2368,12 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
   it('suggests the title over the fixed title the Tab was renamed to', () => {
     const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
 
-    core.renameTab(tabId, 'notes')
+    renameTab(core, tabId, 'notes')
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'triage-39' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'triage-39' } },
     ])
   })
 
@@ -2280,7 +2385,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     chooseAction(core, 'Rename Tab')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'me' } },
+      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'me' } },
     ])
   })
 
@@ -2295,7 +2400,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     expect(toldWindows(after.windowMessages)).toEqual([
       {
         sessionId: before.sessionId,
-        message: { type: 'askTabTitle', sessionId: before.sessionId, tabId: before.tabId, suggestion: 'me' },
+        message: { type: 'askTabTitle', tabId: before.tabId, suggestion: 'me' },
       },
     ])
   })
@@ -2354,7 +2459,7 @@ describe("a Session's window", () => {
   it("gets its Session view whenever the state changes, as every Open Session's window does, and a Closed Session's doesn't", () => {
     const { core, windowMessages } = startCore()
     const closed = core.state().sessions[0].id
-    core.renameSession(closed, 'kept')
+    renameSession(core, closed, 'kept')
     runAppAction(core, 'newSession')
     runAppAction(core, 'newSession')
     const [, second, third] = core.state().sessions.map((session) => session.id)
@@ -2392,7 +2497,7 @@ describe("a Session's window", () => {
   it("gets the Theme, as every Open Session's window does, when the Theme in effect changes", () => {
     const { core, windowMessages, sessionIds } = startWithTwoSessions()
 
-    core.previewTheme('Gruvbox')
+    previewTheme(core, 'Gruvbox')
 
     expect(windowMessages).toEqual(
       sessionIds.map((sessionId) => ({
@@ -2405,7 +2510,7 @@ describe("a Session's window", () => {
   it("gets the Command Palette's position, as every Open Session's window does, when the user drags it, which is saved", () => {
     const { core, effects, windowMessages, sessionIds } = startWithTwoSessions()
 
-    core.paletteMoved(0.4)
+    movePalette(core, 0.4)
 
     expect(windowMessages).toEqual(
       sessionIds.map((sessionId) => ({ sessionId, message: { type: 'palettePosition', position: 0.4 } }))
@@ -2415,7 +2520,7 @@ describe("a Session's window", () => {
 
   it("gets the Command Palette's starting position, 15% down, as every Open Session's window does, once it's reset", () => {
     const { core, effects, windowMessages, sessionIds } = startWithTwoSessions()
-    core.paletteMoved(0.4)
+    movePalette(core, 0.4)
     effects.length = 0
     windowMessages.length = 0
 
@@ -2447,10 +2552,10 @@ describe("a Session's window", () => {
   it('draws the Session from its label, Activity, chips, Tabs and Activity Sidebar', () => {
     const { core } = startCore()
     const other = core.state().sessions[0]
-    core.renameSession(other.id, 'api')
+    renameSession(core, other.id, 'api')
     runAppAction(core, 'newSession')
     const sessionId = core.state().currentSessionId!
-    core.renameSession(sessionId, 'web')
+    renameSession(core, sessionId, 'web')
     runAppAction(core, 'newTab')
     runAppAction(core, 'focusTab1')
     runAppAction(core, 'splitPaneVertically')
@@ -2461,9 +2566,9 @@ describe("a Session's window", () => {
     const hiddenPane = hidden.panes[0].id
     const otherPane = other.tabs[0].panes[0].id
 
-    core.notificationReceived(left)
-    core.notificationReceived(hiddenPane)
-    core.notificationReceived(otherPane)
+    reportNotification(core, left)
+    reportNotification(core, hiddenPane)
+    reportNotification(core, otherPane)
 
     expect(sessionView(core, sessionId)).toEqual({
       sessionLabel: 'web',
@@ -2547,7 +2652,7 @@ describe('Restore', () => {
     const started = startCore()
     const { core, shellHost } = started
     const api = core.state().sessions[0].id
-    core.renameSession(api, 'api')
+    renameSession(core, api, 'api')
     runAppAction(core, 'splitPaneVertically')
     runAppAction(core, 'newTab')
     runAppAction(core, 'newSession')
@@ -2635,9 +2740,9 @@ describe('Restore', () => {
 
   it("brings back each Pane's scrollback as its terminal last reported it, with the clock's time of that report", () => {
     const before = startWithThreePanes()
-    before.core.scrollbackChanged(before.left, '$ ls\r\nsrc')
+    reportScrollback(before.core, before.left, '$ ls\r\nsrc')
     before.clock.advance(60_000)
-    before.core.scrollbackChanged(before.left, '$ ls\r\nsrc\r\n$ pwd\r\n/Users/me')
+    reportScrollback(before.core, before.left, '$ ls\r\nsrc\r\n$ pwd\r\n/Users/me')
 
     const after = startCore(before.stateStore)
 
@@ -2650,7 +2755,7 @@ describe('Restore', () => {
     const paneId = core.state().sessions[0].tabs[0].panes[0].id
     const lines = Array.from({ length: 10_005 }, (_, index) => `line ${index + 1}`)
 
-    core.scrollbackChanged(paneId, lines.join('\r\n'))
+    reportScrollback(core, paneId, lines.join('\r\n'))
 
     const kept = core.scrollback(paneId)!.text.split('\r\n')
     expect(kept).toHaveLength(10_000)
@@ -2660,10 +2765,10 @@ describe('Restore', () => {
 
   it("drops a closed Pane's scrollback, even when its terminal reports it after the close", () => {
     const before = startWithThreePanes()
-    before.core.scrollbackChanged(before.bottomRight, '$ ls')
+    reportScrollback(before.core, before.bottomRight, '$ ls')
 
     runAppAction(before.core, 'closePane')
-    before.core.scrollbackChanged(before.bottomRight, '$ ls\r\nsrc')
+    reportScrollback(before.core, before.bottomRight, '$ ls\r\nsrc')
     const after = startCore(before.stateStore)
 
     expect(after.core.scrollback(before.bottomRight)).toBeUndefined()
@@ -2681,20 +2786,20 @@ describe('quitting', () => {
     const started = startCore(undefined, config)
     const { core, shellHost } = started
     const api = core.state().sessions[0].id
-    core.renameSession(api, 'api')
+    renameSession(core, api, 'api')
     runAppAction(core, 'splitPaneVertically')
     const [vim] = paneIdsIn(core, api)
     shellHost.changeRunningProgram(vim, 'vim')
     runAppAction(core, 'newSession')
     const web = core.state().sessions[1].id
-    core.renameSession(web, 'web')
+    renameSession(core, web, 'web')
     runAppAction(core, 'newTab')
     const [, claude] = paneIdsIn(core, web)
     shellHost.changeRunningProgram(claude, 'claude')
     runAppAction(core, 'hideTab')
     runAppAction(core, 'newSession')
     const docs = core.state().sessions[2].id
-    core.renameSession(docs, 'docs')
+    renameSession(core, docs, 'docs')
     chooseSession(core, web)
     runAppAction(core, 'closeSession')
     chooseSession(core, docs)
@@ -2871,16 +2976,16 @@ describe('launching with Shells still running from before the app quit', () => {
   } = {}) {
     const before = startCore()
     const api = before.core.state().sessions[0].id
-    before.core.renameSession(api, 'api')
+    renameSession(before.core, api, 'api')
     runAppAction(before.core, 'splitPaneVertically')
     runAppAction(before.core, 'newSession')
     const web = before.core.state().sessions[1].id
-    before.core.renameSession(web, 'web')
+    renameSession(before.core, web, 'web')
     runAppAction(before.core, 'closeSession')
     const paneIds = [...paneIdsIn(before.core, api), ...paneIdsIn(before.core, web)]
     before.shellHost.changeRunningProgram(paneIds[0], 'vim')
     before.shellHost.setTitle(paneIds[0], 'notes.md')
-    before.core.scrollbackChanged(paneIds[1], '$ ls')
+    reportScrollback(before.core, paneIds[1], '$ ls')
     before.core.quitConfirmed()
     const after = startCore(before.stateStore, config, false, {
       fromBefore: [
@@ -3025,9 +3130,9 @@ describe('the settings file', () => {
   function startWithTwoSessions () {
     const started = startCore()
     const { core } = started
-    core.renameSession(core.state().sessions[0].id, 'b')
+    renameSession(core, core.state().sessions[0].id, 'b')
     runAppAction(core, 'newSession')
-    core.renameSession(core.state().sessions[1].id, 'a')
+    renameSession(core, core.state().sessions[1].id, 'a')
     started.effects.length = 0
     return started
   }
@@ -3201,7 +3306,7 @@ describe('the scrollback lines setting', () => {
   // Reports `count` numbered lines as the first Pane's scrollback and answers the lines kept.
   function reportLines (core: ReturnType<typeof startCore>['core'], count: number) {
     const paneId = core.state().sessions[0].tabs[0].panes[0].id
-    core.scrollbackChanged(paneId, Array.from({ length: count }, (_, index) => `line ${index + 1}`).join('\r\n'))
+    reportScrollback(core, paneId, Array.from({ length: count }, (_, index) => `line ${index + 1}`).join('\r\n'))
     return core.scrollback(paneId)!.text.split('\r\n')
   }
 
@@ -3562,11 +3667,11 @@ describe('Themes', () => {
     const { core, effects } = startCore(undefined, '{ "theme": "Catppuccin" }')
     effects.length = 0
 
-    core.previewTheme('Gruvbox')
-    core.previewTheme('Tokyo Night')
-    core.previewTheme('Dracula')
+    previewTheme(core, 'Gruvbox')
+    previewTheme(core, 'Tokyo Night')
+    previewTheme(core, 'Dracula')
     expect(core.theme().name).toBe('Tokyo Night')
-    core.paletteDismissed()
+    dismissPalette(core)
 
     expect(core.theme().name).toBe('Catppuccin')
     expect(core.settings().theme).toBe('Catppuccin')
@@ -3579,7 +3684,7 @@ describe('Themes', () => {
     const nord = { fileName: 'nord.jsonc', text: '{ "name": "Nord" }' }
     core.themeFilesChanged([nord])
 
-    core.previewTheme('Nord')
+    previewTheme(core, 'Nord')
     core.themeFilesChanged([])
     expect(core.theme().name).toBe('Catppuccin')
     chooseTheme(core, 'Nord')
@@ -3592,7 +3697,7 @@ describe('Themes', () => {
   it('marks the Theme the theme setting puts in effect, not the one previewed', () => {
     const { core } = startCore(undefined, '{ "theme": "Gruvbox" }')
 
-    core.previewTheme('Catppuccin')
+    previewTheme(core, 'Catppuccin')
 
     expect(inEffect(core.themeResults(''))).toEqual(['theme Gruvbox'])
     expect(inEffect(core.themeResults('cat'))).toEqual([])
@@ -3616,8 +3721,8 @@ describe('Themes', () => {
     )
     effects.length = 0
 
-    core.previewTheme('Gruvbox')
-    core.choosePaletteResult(core.themeResults('gruv')[0])
+    previewTheme(core, 'Gruvbox')
+    choosePaletteResult(core, core.themeResults('gruv')[0])
     const written = `{
   // Mine.
   "theme": /* was */ "Gruvbox",
@@ -3743,7 +3848,7 @@ describe('importing a Theme', () => {
     core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
     effects.length = 0
 
-    core.themeImportSaved()
+    saveThemeImport(core)
 
     expect(effects).toEqual([
       { type: 'writeThemeFile', fileName: 'dracula.jsonc', text: expect.stringContaining('"name": "dracula"') },
@@ -3757,8 +3862,8 @@ describe('importing a Theme', () => {
     core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
     effects.length = 0
 
-    core.paletteDismissed()
-    core.themeImportSaved()
+    dismissPalette(core)
+    saveThemeImport(core)
 
     expect(effects).toEqual([])
   })
@@ -3799,7 +3904,7 @@ describe('importing a Theme', () => {
     core.themeImportPicked(sessionId, { fileName: 'notes.txt', text: 'Buy milk.' })
     effects.length = 0
 
-    core.themeImportSaved()
+    saveThemeImport(core)
 
     expect(effects).toEqual([])
   })
@@ -3819,7 +3924,7 @@ describe('reopening a Closed Session', () => {
     const before = startCore()
     const { core, shellHost } = before
     const api = core.state().sessions[0].id
-    core.renameSession(api, 'api')
+    renameSession(core, api, 'api')
     runAppAction(core, 'splitPaneVertically')
     runAppAction(core, 'newTab')
     runAppAction(core, 'newSession')
@@ -3827,7 +3932,7 @@ describe('reopening a Closed Session', () => {
     ['/Users/me/code/api', '/Users/me/code/api/src', '/tmp'].forEach((directory, index) =>
       shellHost.changeWorkingDirectory(panes[index].id, directory)
     )
-    core.scrollbackChanged(panes[0].id, '$ ls\r\nsrc')
+    reportScrollback(core, panes[0].id, '$ ls\r\nsrc')
     const after = relaunchWith(before.stateStore, (session) =>
       session.id === api ? { ...session, status: 'closed' } : session
     )
@@ -3912,9 +4017,9 @@ describe('reopening a Closed Session', () => {
 function startWithTakenNames () {
   const started = startCore()
   const { core, shellHost } = started
-  core.renameSession(core.state().sessions[0].id, 'api')
+  renameSession(core, core.state().sessions[0].id, 'api')
   runAppAction(core, 'newSession')
-  core.renameSession(core.state().sessions[1].id, 'api 2')
+  renameSession(core, core.state().sessions[1].id, 'api 2')
   runAppAction(core, 'newSession')
   const unnamed = core.state().sessions[2]
   shellHost.changeWorkingDirectory(unnamed.tabs[0].panes[0].id, '/Users/me/code/api')
@@ -3931,7 +4036,7 @@ describe('renaming a Session', () => {
     chooseAction(core, 'Rename Session')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askSessionName', sessionId, suggestion: 'somewhere' } },
+      { sessionId, message: { type: 'askSessionName', suggestion: 'somewhere' } },
     ])
     expect(effects).toEqual([])
   })
@@ -3942,7 +4047,7 @@ describe('renaming a Session', () => {
     chooseAction(core, 'Rename Session')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId: unnamed, message: { type: 'askSessionName', sessionId: unnamed, suggestion: 'api 3' } },
+      { sessionId: unnamed, message: { type: 'askSessionName', suggestion: 'api 3' } },
     ])
   })
 
@@ -3950,19 +4055,19 @@ describe('renaming a Session', () => {
     const { core, shellHost, windowMessages } = startCore()
     const session = core.state().sessions[0]
     shellHost.changeWorkingDirectory(session.tabs[0].panes[0].id, '/Users/me/code/api')
-    core.renameSession(session.id, 'api')
+    renameSession(core, session.id, 'api')
 
     chooseAction(core, 'Rename Session')
 
     expect(toldWindows(windowMessages)).toEqual([
-      { sessionId: session.id, message: { type: 'askSessionName', sessionId: session.id, suggestion: 'api' } },
+      { sessionId: session.id, message: { type: 'askSessionName', suggestion: 'api' } },
     ])
   })
 
   it('gives a name another Session holds the next free number, keeping names unique', () => {
     const { core, unnamed } = startWithTakenNames()
 
-    core.renameSession(unnamed, 'api')
+    renameSession(core, unnamed, 'api')
 
     expect(core.state().sessions.map((session) => session.name)).toEqual(['api', 'api 2', 'api 3'])
   })
@@ -3970,7 +4075,7 @@ describe('renaming a Session', () => {
   it("keeps a Session's name when it's renamed to the name it already has", () => {
     const { core } = startWithTakenNames()
 
-    core.renameSession(core.state().sessions[1].id, 'api 2')
+    renameSession(core, core.state().sessions[1].id, 'api 2')
 
     expect(core.state().sessions[1].name).toBe('api 2')
   })
@@ -3978,7 +4083,7 @@ describe('renaming a Session', () => {
   it('ignores a blank name, leaving the Session as it was', () => {
     const { core, unnamed } = startWithTakenNames()
 
-    core.renameSession(unnamed, '   ')
+    renameSession(core, unnamed, '   ')
 
     expect(core.sessionLabel(unnamed)).toBe('Session 1 (~/code/api)')
   })
@@ -4041,7 +4146,7 @@ describe("a Session's Root directory", () => {
 
   it('once set, gives a name another Session holds the number 2', () => {
     const { core, shellHost } = startCore()
-    core.renameSession(core.state().sessions[0].id, 'api')
+    renameSession(core, core.state().sessions[0].id, 'api')
     runAppAction(core, 'newSession')
     shellHost.changeWorkingDirectory(core.state().sessions[1].tabs[0].panes[0].id, '/Users/me/code/api')
 
@@ -4081,7 +4186,7 @@ describe("a Session's Root directory", () => {
 
   it('once set, moves the Session it names among the named Sessions in cycle order', () => {
     const { core, shellHost } = startCore()
-    core.renameSession(core.state().sessions[0].id, 'zed')
+    renameSession(core, core.state().sessions[0].id, 'zed')
     runAppAction(core, 'newSession')
     shellHost.changeWorkingDirectory(core.state().sessions[1].tabs[0].panes[0].id, '/Users/me/code/api')
 
@@ -4105,7 +4210,7 @@ describe("a Session's Root directory", () => {
     const { core, shellHost } = startCore()
     const session = core.state().sessions[0]
     const paneId = session.tabs[0].panes[0].id
-    core.renameSession(session.id, 'backend')
+    renameSession(core, session.id, 'backend')
     shellHost.changeWorkingDirectory(paneId, '/Users/me/code/api')
 
     chooseAction(core, 'Set Session Root')
@@ -4149,7 +4254,7 @@ describe('closing a Session', () => {
     core.settingsChanged(keepingWithoutNameOrRoot)
     runAppAction(core, 'closePane')
     runAppAction(core, 'newTab')
-    core.scrollbackChanged(left, '$ ls\r\nsrc')
+    reportScrollback(core, left, '$ ls\r\nsrc')
     clock.advance(1_000)
     runAppAction(core, 'newSession')
     const other = core.state().sessions[1].id
@@ -4263,7 +4368,7 @@ describe('deleting a Session', () => {
   it('once confirmed, removes an Open Session for good, stopping its Shells and closing its window', () => {
     const before = startWithThreePanes()
     const { core, shellHost, effects, sessionId, left, topRight, bottomRight } = before
-    core.scrollbackChanged(left, '$ ls')
+    reportScrollback(core, left, '$ ls')
     runAppAction(core, 'newSession')
     const other = core.state().sessions[1].id
     runAppAction(core, 'nextSession')
@@ -4299,7 +4404,7 @@ describe('deleting a Session', () => {
 
   it('once confirmed, removes a Closed Session, stopping the Shells still running in it, with no window to close', () => {
     const { core, shellHost, effects } = startCore()
-    core.renameSession(core.state().sessions[0].id, 'api')
+    renameSession(core, core.state().sessions[0].id, 'api')
     runAppAction(core, 'splitPaneVertically')
     const closed = core.state().sessions[0]
     const [exited, running] = closed.tabs[0].panes.map((pane) => pane.id)
@@ -4505,7 +4610,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       const session = core.state().sessions[1]
       runAppAction(core, 'splitPaneVertically')
       const paneIds = core.state().sessions[1].tabs[0].panes.map((pane) => pane.id)
-      core.scrollbackChanged(paneIds[0], '$ ls')
+      reportScrollback(core, paneIds[0], '$ ls')
       started.shellHost.stopped.length = 0
       started.effects.length = 0
       return { ...started, sessionId: session.id, other, paneIds }
@@ -4568,7 +4673,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       runAppAction(core, 'closeSession')
       runAppAction(core, 'newSession')
       const named = core.state().sessions[2].id
-      core.renameSession(named, 'api')
+      renameSession(core, named, 'api')
       runAppAction(core, 'newSession')
       const rooted = core.state().sessions[3].id
       chooseAction(core, 'Set Session Root')
@@ -4586,10 +4691,10 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
     it('on quitting, passes the Current Session on to the most recently used Open Session left', () => {
       const before = startDeleting()
       const { core, clock, other } = before
-      core.renameSession(other, 'api')
+      renameSession(core, other, 'api')
       runAppAction(core, 'newSession')
       const web = core.state().sessions[2].id
-      core.renameSession(web, 'web')
+      renameSession(core, web, 'web')
       clock.advance(1_000)
       runAppAction(core, 'newSession')
       before.effects.length = 0
@@ -4638,8 +4743,8 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
 
     it('quits without asking when quitting deletes none', () => {
       const { core, effects, sessionId, other } = startDeleting()
-      core.renameSession(sessionId, 'api')
-      core.renameSession(other, 'web')
+      renameSession(core, sessionId, 'api')
+      renameSession(core, other, 'web')
 
       core.quitRequested()
 
@@ -4648,7 +4753,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
 
     it('on quitting, ends the Shells of the Sessions it deletes alone', () => {
       const { core, shellHost, other, paneIds } = startDeleting()
-      core.renameSession(other, 'web')
+      renameSession(core, other, 'web')
 
       core.quitConfirmed()
 
@@ -4657,7 +4762,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
 
     it('makes a named one a Closed Session as usual', () => {
       const { core, sessionId } = startDeleting()
-      core.renameSession(sessionId, 'api')
+      renameSession(core, sessionId, 'api')
 
       runAppAction(core, 'closeSession')
 
@@ -4692,7 +4797,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
 
     // Named, or given a Root directory.
     const kept = [
-      (core: ReturnType<typeof startCore>['core'], sessionId: string) => core.renameSession(sessionId, 'api'),
+      (core: ReturnType<typeof startCore>['core'], sessionId: string) => renameSession(core, sessionId, 'api'),
       (core: ReturnType<typeof startCore>['core']) => chooseAction(core, 'Set Session Root'),
     ]
 
@@ -4728,7 +4833,7 @@ describe('the Command Palette', () => {
     const started = startCore()
     const { core, shellHost, clock } = started
     const web = core.state().sessions[0].id
-    core.renameSession(web, 'web')
+    renameSession(core, web, 'web')
     shellHost.changeWorkingDirectory(core.state().sessions[0].tabs[0].panes[0].id, '/Users/me/code/web')
     runAppAction(core, 'newTab')
     shellHost.changeWorkingDirectory(core.state().sessions[0].tabs[1].panes[0].id, '/Users/me/code/web/src')
@@ -4737,7 +4842,7 @@ describe('the Command Palette', () => {
     for (const name of ['api', 'old', undefined]) {
       clock.advance(1_000)
       runAppAction(core, 'newSession')
-      if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
+      if (name) renameSession(core, core.state().sessions.at(-1)!.id, name)
     }
     const [, api, old, unnamed] = core.state().sessions.map((session) => session.id)
     shellHost.changeWorkingDirectory(core.state().sessions[1].tabs[0].panes[0].id, '/Users/me/code/api')
@@ -4794,8 +4899,8 @@ describe('the Command Palette', () => {
 
   it('searches with `ss ` the Open Sessions best match first, keeping cycle order on ties', () => {
     const { core, web, api } = startWithPaletteSessions()
-    core.renameSession(api, 'docs')
-    core.renameSession(web, 'ops')
+    renameSession(core, api, 'docs')
+    renameSession(core, web, 'ops')
 
     expect(summarize(core.paletteResults('ss o'))).toEqual([
       'session ops',
@@ -4929,7 +5034,7 @@ describe('the Command Palette', () => {
       expect(currentIn(core.paletteResults(''))).toEqual(['session api', 'tab api', 'pane api'])
 
       runAppAction(core, 'nextSession')
-      core.focusPane(webSession.tabs[1].panes[0].id)
+      focusPane(core, webSession.tabs[1].panes[0].id)
       expect(currentIn(core.paletteResults(''))).toEqual(['session web', 'tab src', 'pane src'])
 
       runAppAction(core, 'previousTab')
@@ -5031,7 +5136,7 @@ describe('the Command Palette', () => {
     it('set to nested, follows a Tab with two Panes by its Panes, and a Tab with one Pane by none', () => {
       const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
       const sessionId = core.state().sessions[0].id
-      core.renameSession(sessionId, 'a')
+      renameSession(core, sessionId, 'a')
       runAppAction(core, 'splitPaneVertically')
       runAppAction(core, 'newTab')
       const [t1, t2] = core.state().sessions[0].tabs
@@ -5077,7 +5182,7 @@ describe('the Command Palette', () => {
     it('set to nested, marks the Current Tab and Current Pane among the nested results', () => {
       const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
       const web = core.state().sessions[0].id
-      core.renameSession(web, 'web')
+      renameSession(core, web, 'web')
       runAppAction(core, 'newTab')
       runAppAction(core, 'splitPaneVertically')
 
@@ -5094,13 +5199,13 @@ describe('the Command Palette', () => {
       const nested = (type: string, label: string) =>
         core.paletteResults('').find((result) => result.type === type && result.label === label && 'level' in result)!
 
-      core.choosePaletteResult(nested('tab', 'web'))
+      choosePaletteResult(core, nested('tab', 'web'))
       const session = core.state().sessions[0]
       expect(core.state().currentSessionId).toBe(web)
       expect(session.focusedTabId).toBe(session.tabs[0].id)
       expect(effects).toEqual([{ type: 'showSession', sessionId: web }])
 
-      core.choosePaletteResult(nested('pane', 'src'))
+      choosePaletteResult(core, nested('pane', 'src'))
       expect(core.state().sessions[0].focusedTabId).toBe(session.tabs[1].id)
       expect(core.state().sessions[0].tabs[1].focusedPaneId).toBe(session.tabs[1].panes[0].id)
     })
@@ -5396,7 +5501,7 @@ describe('the Command Palette', () => {
     const { core, effects, web } = startWithPaletteSessions()
     const tab = core.paletteResults('tt ').find((result) => result.type === 'tab' && result.label === 'web')!
 
-    core.choosePaletteResult(tab)
+    choosePaletteResult(core, tab)
 
     expect(core.state().currentSessionId).toBe(web)
     expect(core.state().sessions[0].focusedTabId).toBe(core.state().sessions[0].tabs[0].id)
@@ -5409,7 +5514,7 @@ describe('the Command Palette', () => {
     effects.length = 0
     const pane = core.paletteResults('pp ').find((result) => result.type === 'pane' && result.label === 'src')!
 
-    core.choosePaletteResult(pane)
+    choosePaletteResult(core, pane)
 
     const session = core.state().sessions[0]
     expect(core.state().currentSessionId).toBe(web)
@@ -5422,7 +5527,7 @@ describe('the Command Palette', () => {
     const { core, shellHost, effects, old } = startWithPaletteSessions()
     const closed = core.paletteResults('ss old')[0]
 
-    core.choosePaletteResult(closed)
+    choosePaletteResult(core, closed)
 
     const session = core.state().sessions[2]
     expect(session.status).toBe('open')
@@ -5434,7 +5539,7 @@ describe('the Command Palette', () => {
   it('choosing a Closed Session that kept its Tabs brings them back with a Restore', () => {
     const before = startCore()
     const api = before.core.state().sessions[0].id
-    before.core.renameSession(api, 'api')
+    renameSession(before.core, api, 'api')
     runAppAction(before.core, 'splitPaneVertically')
     runAppAction(before.core, 'newSession')
     const saved = before.core.state().sessions[0]
@@ -5442,7 +5547,7 @@ describe('the Command Palette', () => {
       session.id === api ? { ...session, status: 'closed' } : session
     )
 
-    core.choosePaletteResult(core.paletteResults('ss api')[0])
+    choosePaletteResult(core, core.paletteResults('ss api')[0])
 
     expect(core.state().sessions[0]).toEqual({ ...saved, lastUsedAt: 1_000 })
     expect(core.state().currentSessionId).toBe(api)
@@ -5454,7 +5559,7 @@ describe('the Command Palette', () => {
   it('choosing an Open Session makes it the Current Session', () => {
     const { core, effects, api } = startWithPaletteSessions()
 
-    core.choosePaletteResult(core.paletteResults('ss api')[0])
+    choosePaletteResult(core, core.paletteResults('ss api')[0])
 
     expect(core.state().currentSessionId).toBe(api)
     expect(effects).toEqual([{ type: 'showSession', sessionId: api }])
@@ -5464,7 +5569,7 @@ describe('the Command Palette', () => {
     const { core, effects, unnamed } = startWithPaletteSessions()
     core.settingsChanged(keepingWithoutNameOrRoot)
     const choose = (label: string) =>
-      core.choosePaletteResult(core.paletteResults('').find((result) => result.label === label)!)
+      choosePaletteResult(core, core.paletteResults('').find((result) => result.label === label)!)
     const current = () => core.state().sessions.find((session) => session.id === unnamed)!
 
     choose('New Tab')
@@ -5508,7 +5613,7 @@ describe("the menu bar icon's menu", () => {
     const { core, shellHost } = startCore(undefined, keepingWithoutNameOrRoot)
     for (const name of ['web', undefined, 'api', 'zed']) {
       runAppAction(core, 'newSession')
-      if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
+      if (name) renameSession(core, core.state().sessions.at(-1)!.id, name)
     }
     const [first, , unnamed, , zed] = core.state().sessions
     shellHost.changeWorkingDirectory(first.tabs[0].panes[0].id, '/Users/me/code/api')
@@ -5644,9 +5749,9 @@ describe('the menu bar icon', () => {
 
     expect(summarize(core.menuBarIconResults(''))).toEqual(['menuBarIcon Monochrome', 'menuBarIcon Colour'])
     expect(summarize(core.menuBarIconResults('col'))).toEqual(['menuBarIcon Colour'])
-    core.previewMenuBarIcon('monochrome')
+    previewMenuBarIcon(core, 'monochrome')
     expect(core.menuBarIcon()).toBe('monochrome')
-    core.paletteDismissed()
+    dismissPalette(core)
 
     expect(core.menuBarIcon()).toBe('colour')
     expect(core.settings().menuBarIcon).toBe('colour')
@@ -5659,7 +5764,7 @@ describe('the menu bar icon', () => {
   it('marks the icon the menuBarIcon setting puts in effect, not the one previewed', () => {
     const { core } = startCore(undefined, '{ "menuBarIcon": "colour" }')
 
-    core.previewMenuBarIcon('monochrome')
+    previewMenuBarIcon(core, 'monochrome')
 
     expect(inEffect(core.menuBarIconResults(''))).toEqual(['menuBarIcon Colour'])
   })
@@ -5668,11 +5773,11 @@ describe('the menu bar icon', () => {
     const { core, effects } = startCore(undefined, '{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
     effects.length = 0
 
-    core.previewMenuBarIcon('colour')
-    core.choosePaletteResult(core.menuBarIconResults('col')[0])
+    previewMenuBarIcon(core, 'colour')
+    choosePaletteResult(core, core.menuBarIconResults('col')[0])
     const written = '{\n  // Mine.\n  "session": { "cycleOrder": "created" },\n  "menuBarIcon": "colour"\n}\n'
     core.settingsChanged(written)
-    core.paletteDismissed()
+    dismissPalette(core)
 
     expect(core.menuBarIcon()).toBe('colour')
     expect(core.settings().menuBarIcon).toBe('colour')
@@ -5687,7 +5792,7 @@ describe('the menu bar icon', () => {
     core.settingsUnreadable()
     effects.length = 0
 
-    core.choosePaletteResult(core.menuBarIconResults('col')[0])
+    choosePaletteResult(core, core.menuBarIconResults('col')[0])
 
     expect(core.menuBarIcon()).toBe('colour')
     expect(effects).toEqual([{ type: 'applyMenuBarIcon', icon: 'colour' }, { type: 'settingsUnreadable' }])
@@ -5745,7 +5850,7 @@ describe('the Build', () => {
     const { core, effects, windowMessages } = startCore(undefined, undefined, false, { blindSpotBuild })
     const sessionId = core.state().sessions[0].id
 
-    core.choosePaletteResult(core.buildResults('').find((result) => result.label.startsWith(`${row}:`))!)
+    choosePaletteResult(core, core.buildResults('').find((result) => result.label.startsWith(`${row}:`))!)
 
     expect(effects).toEqual([{ type: 'copyToClipboard', text: copied }])
     expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'showCopyBanner' } }])
@@ -5757,7 +5862,7 @@ describe('Activity', () => {
     const { core, tabId, left } = startWithThreePanes()
 
     expect(tabView(core, tabId).activity).toBe(false)
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(tabView(core, tabId).activity).toBe(true)
   })
@@ -5765,22 +5870,22 @@ describe('Activity', () => {
   it('is never raised on the Current Pane, even while the app is hidden', () => {
     const { core, tabId, bottomRight } = startWithThreePanes()
 
-    core.notificationReceived(bottomRight)
+    reportNotification(core, bottomRight)
     core.hotkeyPressed()
-    core.notificationReceived(bottomRight)
+    reportNotification(core, bottomRight)
 
     expect(tabView(core, tabId).activity).toBe(false)
   })
 
   it('clears when its Pane becomes the Current Pane, and is raised again by a later notification', () => {
     const { core, tabId, left, bottomRight } = startWithThreePanes()
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
-    core.focusPane(left)
-    core.focusPane(bottomRight)
+    focusPane(core, left)
+    focusPane(core, bottomRight)
     expect(tabView(core, tabId).activity).toBe(false)
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
     expect(tabView(core, tabId).activity).toBe(true)
   })
 
@@ -5789,14 +5894,14 @@ describe('Activity', () => {
     let changes = 0
     core.onStateChange(() => (changes += 1))
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(changes).toBe(1)
   })
 
   it('goes with its Pane when the Pane closes', () => {
     const { core, shellHost, tabId, left } = startWithThreePanes()
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     shellHost.exit(left)
 
@@ -5808,7 +5913,7 @@ describe('Activity', () => {
     const { core, sessionId, tabId, left } = startWithThreePanes()
     core.settingsChanged(keepingWithoutNameOrRoot)
     runAppAction(core, 'newSession')
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     chooseSession(core, sessionId)
     runAppAction(core, 'closeSession')
@@ -5821,7 +5926,7 @@ describe('Activity', () => {
   it('is raised on a Pane of a Closed Session, whose Shell keeps running', () => {
     const { core, left } = startWithClosedSession()
 
-    core.programStatusReported(left, { id: '', state: 'done' })
+    reportProgramStatus(core, left, { id: '', state: 'done' })
 
     expect(activitySidebar(core)).toContainEqual(expect.objectContaining({ paneId: left }))
   })
@@ -5829,7 +5934,7 @@ describe('Activity', () => {
   it("on a Closed Session's Pane shows in neither the Session label row's chips nor the Command Palette", () => {
     const { core, current, left } = startWithClosedSession()
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(activitySidebar(core)).toContainEqual(expect.objectContaining({ paneId: left }))
     expect(sessionView(core, current).activityChips).toEqual([])
@@ -5845,8 +5950,8 @@ describe('Activity', () => {
     let changes = 0
     core.onStateChange(() => (changes += 1))
 
-    core.notificationReceived(left)
-    core.programStatusReported('missing', { id: '', state: 'done' })
+    reportNotification(core, left)
+    reportProgramStatus(core, 'missing', { id: '', state: 'done' })
 
     expect(changes).toBe(0)
     expect(activitySidebar(core)).toEqual([])
@@ -5854,7 +5959,7 @@ describe('Activity', () => {
 
   it("isn't brought back by Restore", () => {
     const { core, stateStore, tabId, left } = startWithThreePanes()
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     const relaunched = startCore(stateStore).core
 
@@ -5867,31 +5972,31 @@ describe('Activity', () => {
       const started = startCore()
       for (let count = 1; count < 5; count += 1) runAppAction(started.core, 'newSession')
       const sessions = started.core.state().sessions
-      started.core.renameSession(sessions[0].id, 'web')
-      started.core.renameSession(sessions[2].id, 'api')
+      renameSession(started.core, sessions[0].id, 'web')
+      renameSession(started.core, sessions[2].id, 'api')
       const [web, second, api, fourth] = sessions.map((session) => session.tabs[0].panes[0].id)
       return { ...started, web, second, api, fourth, current: sessions[4].id }
     }
 
     it('name the other Sessions with Activity in cycle order, by their Tab bar labels', () => {
       const { core, web, second, api, current } = startWithFiveSessions()
-      core.notificationReceived(second)
-      core.notificationReceived(api)
-      core.notificationReceived(web)
+      reportNotification(core, second)
+      reportNotification(core, api)
+      reportNotification(core, web)
 
       expect(sessionView(core, current).activityChips).toEqual(['api', 'web', 'Session 2'])
     })
 
     it("leave out the Session's own Activity", () => {
       const { core, sessionId, left } = startWithThreePanes()
-      core.notificationReceived(left)
+      reportNotification(core, left)
 
       expect(sessionView(core, sessionId).activityChips).toEqual([])
     })
 
     it('become a single `3+` past three Sessions', () => {
       const { core, web, second, api, fourth, current } = startWithFiveSessions()
-      for (const paneId of [web, second, api, fourth]) core.notificationReceived(paneId)
+      for (const paneId of [web, second, api, fourth]) reportNotification(core, paneId)
 
       expect(sessionView(core, current).activityChips).toEqual(['3+'])
     })
@@ -5902,7 +6007,7 @@ describe('Activity', () => {
       const { core, sessionId, left } = startWithThreePanes()
       expect(sessionView(core, sessionId).sessionActivity).toBe(false)
 
-      core.notificationReceived(left)
+      reportNotification(core, left)
 
       expect(sessionView(core, sessionId).sessionActivity).toBe(true)
     })
@@ -5913,7 +6018,7 @@ describe('Activity', () => {
       runAppAction(core, 'newTab')
       const first = core.state().sessions[0].tabs[0]
 
-      core.notificationReceived(first.panes[0].id)
+      reportNotification(core, first.panes[0].id)
 
       expect(sessionView(core, sessionId).sessionActivity).toBe(true)
       expect(tabView(core, first.id).activity).toBe(true)
@@ -5927,7 +6032,7 @@ describe('Activity', () => {
       runAppAction(core, 'hideTab')
       const hidden = core.state().sessions[0].tabs.find((tab) => tab.hidden)!
 
-      core.notificationReceived(hidden.panes[0].id)
+      reportNotification(core, hidden.panes[0].id)
 
       expect(sessionView(core, sessionId).sessionActivity).toBe(true)
       expect(sessionView(core, sessionId).hiddenTabsWithActivity).toBe(1)
@@ -5938,11 +6043,11 @@ describe('Activity', () => {
       runAppAction(core, 'newSession')
       const other = core.state().currentSessionId!
 
-      core.notificationReceived(left)
+      reportNotification(core, left)
       expect(sessionView(core, other).sessionActivity).toBe(false)
       expect(sessionView(core, sessionId).sessionActivity).toBe(true)
 
-      core.activitySidebarPaneChosen(left)
+      chooseActivitySidebarPane(core, left)
       expect(sessionView(core, sessionId).sessionActivity).toBe(false)
     })
 
@@ -5950,7 +6055,7 @@ describe('Activity', () => {
       const { core, windowMessages, current, left } = startWithClosedSession()
       windowMessages.length = 0
 
-      core.notificationReceived(left)
+      reportNotification(core, left)
 
       expect(sentOfType(windowMessages, 'sessionView').map((sent) => sent.sessionId)).toEqual([current])
       expect(sessionView(core, current).activityChips).toEqual([])
@@ -5969,7 +6074,7 @@ describe('Activity', () => {
       // Names the Current Session and gives it the Tabs, its first Tab being the one it opened with.
       function fill (name: string, tabs: [title: string, programs: string[]][]) {
         const sessionId = core.state().currentSessionId!
-        core.renameSession(sessionId, name)
+        renameSession(core, sessionId, name)
         tabs.forEach(([title, programs], position) => {
           if (position > 0) runAppAction(core, 'newTab')
           const tab = core.state().sessions.find((session) => session.id === sessionId)!.tabs[position]
@@ -5979,7 +6084,7 @@ describe('Activity', () => {
             shellHost.changeRunningProgram(pane.id, programs[index])
             paneIds[programs[index]] = pane.id
           })
-          core.renameTab(tab.id, title)
+          renameTab(core, tab.id, title)
         })
         return sessionId
       }
@@ -5996,7 +6101,7 @@ describe('Activity', () => {
           const indent = '  '.repeat(row.level)
           return row.paneId === undefined ? `${indent}${row.label}` : `${indent}${row.label} → ${programOf(row.paneId)}`
         })
-      const raise = (...programs: string[]) => programs.forEach((program) => core.notificationReceived(paneIds[program]))
+      const raise = (...programs: string[]) => programs.forEach((program) => reportNotification(core, paneIds[program]))
       return { ...started, blind, infra, paneIds, sidebar, raise }
     }
 
@@ -6032,7 +6137,7 @@ describe('Activity', () => {
       core.keyPressed(infra, closeSessionKey)
       raise('plan')
 
-      core.activitySidebarPaneChosen(paneIds.plan)
+      chooseActivitySidebarPane(core, paneIds.plan)
 
       const session = core.state().sessions.find(({ id }) => id === infra)!
       expect(session.status).toBe('open')
@@ -6068,7 +6173,7 @@ describe('Activity', () => {
     it("labels an Unnamed Session as the Command Palette does, with its focused Pane's working directory", () => {
       const { core, left } = startWithThreePanes()
 
-      core.notificationReceived(left)
+      reportNotification(core, left)
 
       expect(activitySidebar(core)).toEqual([
         { label: 'Open Sessions', level: 0, group: true },
@@ -6099,7 +6204,7 @@ describe('Activity', () => {
         '  tests → vitest (hidden)',
       ])
 
-      core.activitySidebarPaneChosen(core.state().sessions[1].tabs[1].panes[0].id)
+      chooseActivitySidebarPane(core, core.state().sessions[1].tabs[1].panes[0].id)
       expect(marked()).toEqual([
         '[Open Sessions]',
         'infra',
@@ -6153,7 +6258,7 @@ describe('Activity', () => {
       raise('plan', 'vitest')
       effects.length = 0
 
-      core.activitySidebarPaneChosen(paneIds.plan)
+      chooseActivitySidebarPane(core, paneIds.plan)
 
       const session = core.state().sessions.find(({ id }) => id === infra)!
       expect(core.state().currentSessionId).toBe(infra)
@@ -6188,14 +6293,14 @@ describe('Activity', () => {
 
     it("keeps a Pane's place when it asks again while it has Activity, and moves it up once it regains it", () => {
       const { core, sidebar, raise, paneIds } = startWithTwoBusySessions()
-      core.programStatusReported(paneIds.vitest, { id: 'a', state: 'done' })
+      reportProgramStatus(core, paneIds.vitest, { id: 'a', state: 'done' })
       raise('tail')
 
-      core.programStatusReported(paneIds.vitest, { id: 'b', state: 'blocked' })
+      reportProgramStatus(core, paneIds.vitest, { id: 'b', state: 'blocked' })
       expect(sidebar()).toEqual(['[Open Sessions]', 'infra', '  logs → tail', 'blind', '  tests → vitest'])
 
-      core.programStatusReported(paneIds.vitest, { id: '', state: 'clear' })
-      core.programStatusReported(paneIds.vitest, { id: '', state: 'done' })
+      reportProgramStatus(core, paneIds.vitest, { id: '', state: 'clear' })
+      reportProgramStatus(core, paneIds.vitest, { id: '', state: 'done' })
       expect(sidebar()).toEqual(['[Open Sessions]', 'blind', '  tests → vitest', 'infra', '  logs → tail'])
     })
   })
@@ -6204,7 +6309,7 @@ describe('Activity', () => {
     const { core, sessionId, tabId, left, topRight } = startWithThreePanes()
     core.settingsChanged(listingFlat)
     runAppAction(core, 'newSession')
-    core.notificationReceived(left)
+    reportNotification(core, left)
     const withActivity = (results: PaletteResult[]) =>
       results.flatMap((result) => {
         if (result.type === 'session') return result.activity ? [result.sessionId] : []
@@ -6228,7 +6333,7 @@ describe('Activity', () => {
     it('is raised by a record blocked, done or in error, but not working or idle', () => {
       const raisedBy = (state: ProgramState) => {
         const { core, tabId, left } = startWithThreePanes()
-        core.programStatusReported(left, { id: '', state })
+        reportProgramStatus(core, left, { id: '', state })
         return tabView(core, tabId).activity
       }
 
@@ -6242,36 +6347,36 @@ describe('Activity', () => {
 
     it('clears record by record, as each later reports working, idle or clear', () => {
       const { core, tabId, left } = startWithThreePanes()
-      core.programStatusReported(left, { id: 'a', state: 'blocked' })
-      core.programStatusReported(left, { id: 'b', state: 'done' })
-      core.programStatusReported(left, { id: 'c', state: 'error' })
+      reportProgramStatus(core, left, { id: 'a', state: 'blocked' })
+      reportProgramStatus(core, left, { id: 'b', state: 'done' })
+      reportProgramStatus(core, left, { id: 'c', state: 'error' })
 
-      core.programStatusReported(left, { id: 'a', state: 'working' })
-      core.programStatusReported(left, { id: 'b', state: 'idle' })
+      reportProgramStatus(core, left, { id: 'a', state: 'working' })
+      reportProgramStatus(core, left, { id: 'b', state: 'idle' })
       expect(tabView(core, tabId).activity).toBe(true)
 
-      core.programStatusReported(left, { id: 'c', state: 'clear' })
+      reportProgramStatus(core, left, { id: 'c', state: 'clear' })
       expect(tabView(core, tabId).activity).toBe(false)
     })
 
     it('clears a record with the records under it, or every record without an id', () => {
       const { core, tabId, left, topRight } = startWithThreePanes()
-      core.programStatusReported(left, { id: 'agents', state: 'done' })
-      core.programStatusReported(left, { id: 'agents/a1', state: 'blocked' })
-      core.programStatusReported(topRight, { id: '', state: 'done' })
-      core.programStatusReported(topRight, { id: 'b', state: 'blocked' })
+      reportProgramStatus(core, left, { id: 'agents', state: 'done' })
+      reportProgramStatus(core, left, { id: 'agents/a1', state: 'blocked' })
+      reportProgramStatus(core, topRight, { id: '', state: 'done' })
+      reportProgramStatus(core, topRight, { id: 'b', state: 'blocked' })
 
-      core.programStatusReported(left, { id: 'agents', state: 'clear' })
-      core.programStatusReported(topRight, { id: '', state: 'clear' })
+      reportProgramStatus(core, left, { id: 'agents', state: 'clear' })
+      reportProgramStatus(core, topRight, { id: '', state: 'clear' })
 
       expect(tabView(core, tabId).activity).toBe(false)
     })
 
     it("leaves a notification's Activity for the Pane's focus to clear", () => {
       const { core, tabId, left } = startWithThreePanes()
-      core.notificationReceived(left)
+      reportNotification(core, left)
 
-      core.programStatusReported(left, { id: '', state: 'clear' })
+      reportProgramStatus(core, left, { id: '', state: 'clear' })
 
       expect(tabView(core, tabId).activity).toBe(true)
     })
@@ -6283,7 +6388,7 @@ describe('the Activity sound', () => {
     const { core, effects, left } = startWithThreePanes()
     core.hotkeyPressed()
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
   })
@@ -6291,12 +6396,12 @@ describe('the Activity sound', () => {
   it('plays by default while the app is hidden by losing focus, or by starting hidden at login', () => {
     const lostFocus = startWithThreePanes()
     lostFocus.core.focusLost()
-    lostFocus.core.notificationReceived(lostFocus.left)
+    reportNotification(lostFocus.core, lostFocus.left)
 
     const atLogin = startCore(undefined, '{ "loginLaunch": { "withNoOpenSessions": "new" } }', true)
     runAppAction(atLogin.core, 'splitPaneVertically')
     const [left] = atLogin.core.state().sessions[0].tabs[0].panes.map((pane) => pane.id)
-    atLogin.core.notificationReceived(left)
+    reportNotification(atLogin.core, left)
 
     expect(effectsOfType(lostFocus.effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
     expect(effectsOfType(atLogin.effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
@@ -6307,7 +6412,7 @@ describe('the Activity sound', () => {
     core.hotkeyPressed()
 
     core.settingsChanged('{ "activity": { "sound": "glass" } }')
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(core.settings().activity.sound).toBe('Glass')
     expect(effectsOfType(effects, 'settingsRejected')).toEqual([])
@@ -6317,7 +6422,7 @@ describe('the Activity sound', () => {
   it('plays by default while the app is shown too', () => {
     const { core, effects, tabId, left } = startWithThreePanes()
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(tabView(core, tabId).activity).toBe(true)
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
@@ -6327,7 +6432,7 @@ describe('the Activity sound', () => {
     const { core, effects, tabId, left } = startWithThreePanes()
     core.settingsChanged('{ "activity": { "ring": "whileHidden" } }')
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(tabView(core, tabId).activity).toBe(true)
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([])
@@ -6337,9 +6442,9 @@ describe('the Activity sound', () => {
     const { core, effects, left, topRight } = startWithThreePanes()
     core.settingsChanged('{ "activity": { "sound": "Glass", "ring": "always" } }')
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
     core.hotkeyPressed()
-    core.notificationReceived(topRight)
+    reportNotification(core, topRight)
 
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([
       { type: 'playActivitySound', sound: 'Glass' },
@@ -6352,7 +6457,7 @@ describe('the Activity sound', () => {
     core.settingsChanged('{ "activity": { "ring": "never" } }')
     core.hotkeyPressed()
 
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(tabView(core, tabId).activity).toBe(true)
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([])
@@ -6362,16 +6467,16 @@ describe('the Activity sound', () => {
     const { core, effects, left, topRight, bottomRight } = startWithThreePanes()
     core.hotkeyPressed()
 
-    core.notificationReceived(left)
-    core.notificationReceived(left)
-    core.notificationReceived(topRight)
+    reportNotification(core, left)
+    reportNotification(core, left)
+    reportNotification(core, topRight)
     expect(effectsOfType(effects, 'playActivitySound')).toHaveLength(2)
 
     core.hotkeyPressed()
-    core.focusPane(left)
-    core.focusPane(bottomRight)
+    focusPane(core, left)
+    focusPane(core, bottomRight)
     core.hotkeyPressed()
-    core.notificationReceived(left)
+    reportNotification(core, left)
     expect(effectsOfType(effects, 'playActivitySound')).toHaveLength(3)
   })
 
@@ -6379,10 +6484,10 @@ describe('the Activity sound', () => {
     const { core, effects, left } = startWithThreePanes()
     core.hotkeyPressed()
 
-    core.programStatusReported(left, { id: 'a', state: 'working' })
-    core.programStatusReported(left, { id: 'a', state: 'blocked' })
-    core.programStatusReported(left, { id: 'b', state: 'done' })
-    core.notificationReceived(left)
+    reportProgramStatus(core, left, { id: 'a', state: 'working' })
+    reportProgramStatus(core, left, { id: 'a', state: 'blocked' })
+    reportProgramStatus(core, left, { id: 'b', state: 'done' })
+    reportNotification(core, left)
 
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
   })
@@ -6391,9 +6496,9 @@ describe('the Activity sound', () => {
     const { core, effects, bottomRight } = startWithThreePanes()
     core.settingsChanged('{ "activity": { "ring": "always" } }')
 
-    core.notificationReceived(bottomRight)
+    reportNotification(core, bottomRight)
     core.hotkeyPressed()
-    core.notificationReceived(bottomRight)
+    reportNotification(core, bottomRight)
 
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([])
   })
@@ -6403,7 +6508,7 @@ describe('the Activity sound', () => {
     core.hotkeyPressed()
 
     core.settingsChanged('{ "activity": { "sound": "Gong" } }')
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     expect(effectsOfType(effects, 'settingsRejected')).toEqual([{ type: 'settingsRejected', settings: ['activity.sound'] }])
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
@@ -6440,9 +6545,9 @@ describe('the Activity sound', () => {
       'activitySound Tink',
     ])
     expect(summarize(core.activitySoundResults('sub'))).toEqual(['activitySound Submarine'])
-    core.previewActivitySound('Tink')
-    core.previewActivitySound('Frog')
-    core.paletteDismissed()
+    previewActivitySound(core, 'Tink')
+    previewActivitySound(core, 'Frog')
+    dismissPalette(core)
 
     expect(core.settings().activity.sound).toBe('Glass')
     expect(effects).toEqual([
@@ -6454,7 +6559,7 @@ describe('the Activity sound', () => {
   it('marks the sound activity.sound puts in effect, not the one previewed', () => {
     const { core } = startCore(undefined, '{ "activity": { "sound": "Glass" } }')
 
-    core.previewActivitySound('Tink')
+    previewActivitySound(core, 'Tink')
 
     expect(inEffect(core.activitySoundResults(''))).toEqual(['activitySound Glass'])
   })
@@ -6464,9 +6569,9 @@ describe('the Activity sound', () => {
     core.settingsChanged('{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
     effects.length = 0
 
-    core.choosePaletteResult(core.activitySoundResults('tink')[0])
+    choosePaletteResult(core, core.activitySoundResults('tink')[0])
     core.hotkeyPressed()
-    core.notificationReceived(left)
+    reportNotification(core, left)
 
     const written =
       '{\n  // Mine.\n  "session": { "cycleOrder": "created" },\n  "activity": {\n    "sound": "Tink"\n  }\n}\n'
@@ -6482,7 +6587,7 @@ describe('the Activity sound', () => {
     core.settingsUnreadable()
     effects.length = 0
 
-    core.choosePaletteResult(core.activitySoundResults('tink')[0])
+    choosePaletteResult(core, core.activitySoundResults('tink')[0])
 
     expect(core.settings().activity.sound).toBe('Tink')
     expect(effects).toEqual([{ type: 'settingsUnreadable' }])
@@ -6590,7 +6695,7 @@ describe('the settings list', () => {
     it("choosing a value sets it in the settings file, keeping the file's comments and other settings", () => {
       const { core, effects } = startCore(undefined, '{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
 
-      core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'visible')[0])
+      choosePaletteResult(core, core.settingValueResults('pane.scrollBar', 'visible')[0])
 
       expect(effects).toEqual([
         {
@@ -6605,7 +6710,7 @@ describe('the settings list', () => {
     it('choosing a value for a setting the settings file gets wrong replaces it, unmarking the setting', () => {
       const { core } = startCore(undefined, '{ "pane": { "scrollBar": "sometimes" } }')
 
-      core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'visible')[0])
+      choosePaletteResult(core, core.settingValueResults('pane.scrollBar', 'visible')[0])
 
       expect(core.settingResults('pane.scrollBar')).toMatchObject([{ value: 'visible', invalid: false }])
     })
@@ -6613,7 +6718,7 @@ describe('the settings list', () => {
     it('choosing a value with no settings file writes a new one with the setting', () => {
       const { core, effects } = startCore()
 
-      core.choosePaletteResult(core.settingValueResults('commandPalette.kindMarkers', 'true')[0])
+      choosePaletteResult(core, core.settingValueResults('commandPalette.kindMarkers', 'true')[0])
 
       expect(effects).toEqual([{ type: 'writeSettings', text: expect.stringContaining('"kindMarkers": true') }])
       expect(core.settings().commandPalette.kindMarkers).toBe(true)
@@ -6624,7 +6729,7 @@ describe('the settings list', () => {
       const { core, effects } = startCore(undefined, onDisk)
       effects.length = 0
 
-      core.choosePaletteResult(core.settingValueResults('pane.scrollBar', 'none')[0])
+      choosePaletteResult(core, core.settingValueResults('pane.scrollBar', 'none')[0])
       core.settingsNotSaved(onDisk)
 
       expect(core.settings().pane.scrollBar).toBe('visible')
@@ -6662,7 +6767,7 @@ describe('the settings list', () => {
       const { core, effects } = startCore()
 
       const results = core.settingValueResults('background.transparency', '40')
-      core.choosePaletteResult(results[0])
+      choosePaletteResult(core, results[0])
 
       expect(summarize(results)).toEqual(['settingValue 40'])
       expect(effects).toEqual([{ type: 'writeSettings', text: expect.stringContaining('"transparency": 40') }])
@@ -6689,7 +6794,7 @@ describe('the settings list', () => {
       ])
       expect(summarize(core.settingValueResults('pane.scrollbackLines', '500'))).toEqual(['settingValue 500'])
       const [unlimited] = core.settingValueResults('pane.scrollbackLines', 'unl')
-      core.choosePaletteResult(unlimited)
+      choosePaletteResult(core, unlimited)
 
       expect(summarize([unlimited])).toEqual(['settingValue unlimited'])
       expect(rows(core.settingResults('pane.scrollbackLines'))).toEqual(['pane.scrollbackLines: unlimited'])
@@ -6713,7 +6818,7 @@ describe('the settings list', () => {
       expect(summarize(core.settingValueResults('shell.program', '  '))).toEqual([
         "settingNotice shell.program can't be empty; remove it with Open Settings (JSON)",
       ])
-      core.choosePaletteResult(core.settingValueResults('shell.program', '/opt/homebrew/bin/fish')[0])
+      choosePaletteResult(core, core.settingValueResults('shell.program', '/opt/homebrew/bin/fish')[0])
 
       expect(core.settings().shell.program).toBe('/opt/homebrew/bin/fish')
     })
@@ -6790,7 +6895,7 @@ describe('Workflows', () => {
 
   // The Workflow's result, as the Command Palette lists it, chosen.
   function startWorkflow (core: ReturnType<typeof startCore>['core'], name: string) {
-    core.choosePaletteResult({ type: 'workflow', name, label: name })
+    choosePaletteResult(core, { type: 'workflow', name, label: name })
   }
 
   // A core with the Workflows loaded, and the Current Session's first Pane.
@@ -6892,17 +6997,17 @@ describe('Workflows', () => {
       expect(toldWindows(windowMessages)).toEqual([
         {
           sessionId,
-          message: { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false },
+          message: { type: 'askWorkflowValue', workflow: 'PR review', placeholder: 'id', optional: false },
         },
       ])
       expect(core.state().sessions[0].tabs).toHaveLength(1)
-      core.workflowValueAnswered('123')
+      answerWorkflowValue(core, '123')
       expect(toldWindows(windowMessages).at(-1)).toEqual({
         sessionId,
-        message: { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'extra', optional: true },
+        message: { type: 'askWorkflowValue', workflow: 'PR review', placeholder: 'extra', optional: true },
       })
       expect(core.state().sessions[0].tabs).toHaveLength(1)
-      core.workflowValueAnswered('focus on tests')
+      answerWorkflowValue(core, 'focus on tests')
 
       expect(toldWindows(windowMessages)).toHaveLength(2)
       expect(effects).toEqual([])
@@ -6913,8 +7018,8 @@ describe('Workflows', () => {
       const started = startWithWorkflows(undefined, review)
 
       startWorkflow(started.core, 'PR review')
-      started.core.workflowValueAnswered('123')
-      started.core.workflowValueAnswered('')
+      answerWorkflowValue(started.core, '123')
+      answerWorkflowValue(started.core, '')
 
       expect(typeEverything(started)).toEqual(['claude -n review-pr-123 {id}\r', '/review pr 123\r'])
     })
@@ -6923,11 +7028,11 @@ describe('Workflows', () => {
       const { core, windowMessages, sessionId } = startWithWorkflows(undefined, review)
 
       startWorkflow(core, 'PR review')
-      core.workflowValueAnswered('')
+      answerWorkflowValue(core, '')
 
       const asked = {
         sessionId,
-        message: { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false },
+        message: { type: 'askWorkflowValue', workflow: 'PR review', placeholder: 'id', optional: false },
       }
       expect(toldWindows(windowMessages)).toEqual([asked, asked])
       expect(core.state().sessions[0].tabs).toHaveLength(1)
@@ -6937,9 +7042,9 @@ describe('Workflows', () => {
       const started = startWithWorkflows(undefined, review)
 
       startWorkflow(started.core, 'PR review')
-      started.core.workflowValueAnswered('123')
-      started.core.paletteDismissed()
-      started.core.workflowValueAnswered('')
+      answerWorkflowValue(started.core, '123')
+      dismissPalette(started.core)
+      answerWorkflowValue(started.core, '')
 
       expect(started.core.state().sessions[0].tabs).toHaveLength(1)
       expect(typeEverything(started)).toEqual([])
@@ -7043,7 +7148,7 @@ describe('Workflows', () => {
       )
 
       startWorkflow(core, 'Review')
-      core.workflowValueAnswered('123')
+      answerWorkflowValue(core, '123')
 
       expect(core.state().sessions[0].tabs[1].title).toBe('review 123')
       expect(sentOfType(windowMessages, 'askTabTitle')).toEqual([])
@@ -7060,8 +7165,8 @@ describe('Workflows', () => {
       )
 
       startWorkflow(core, 'PR review')
-      core.workflowValueAnswered('123')
-      core.workflowValueAnswered('')
+      answerWorkflowValue(core, '123')
+      answerWorkflowValue(core, '')
       const pane = newestPane(core)
       shellHost.print(pane)
       clock.advance(500)
@@ -7083,7 +7188,7 @@ describe('Workflows', () => {
 
       startWorkflow(core, 'Review')
       const [first, waitedOn] = core.state().sessions[0].tabs[1].panes.map((pane) => pane.id)
-      core.focusPane(first)
+      focusPane(core, first)
       shellHost.changeRunningProgram(waitedOn, 'claude')
       shellHost.setTitle(waitedOn, 'review-pr-123')
 
@@ -7179,7 +7284,7 @@ describe('Workflows', () => {
       startWorkflow(core, 'Name')
       expect(core.state().sessions[0].name).toBe('blind')
       startWorkflow(core, 'Rename')
-      core.workflowValueAnswered('review')
+      answerWorkflowValue(core, 'review')
 
       expect(core.state().sessions[0].name).toBe('blind review')
       expect(sentOfType(windowMessages, 'askSessionName')).toEqual([])
@@ -7273,14 +7378,14 @@ describe('Workflows', () => {
 
       chooseAction(core, 'New Workflow')
 
-      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'askWorkflowName', sessionId } }])
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'askWorkflowName' } }])
       expect(effects).toEqual([])
     })
 
     it('creates the file named after the name in snake_case, with the name as typed, to be opened', () => {
       const { core, effects, sessionId } = startWithWorkflows(undefined)
 
-      core.newWorkflowNamed(sessionId, 'PR review')
+      nameNewWorkflow(core, sessionId, 'PR review')
 
       expect(effects).toEqual([
         { type: 'createWorkflowFile', fileName: 'pr_review.jsonc', text: newWorkflowText('PR review') },
@@ -7290,7 +7395,7 @@ describe('Workflows', () => {
     it('refuses a name that makes no file name, saying why', () => {
       const { core, effects, windowMessages, sessionId } = startWithWorkflows(undefined)
 
-      core.newWorkflowNamed(sessionId, '!!!')
+      nameNewWorkflow(core, sessionId, '!!!')
 
       expect(toldWindows(windowMessages)).toEqual([
         { sessionId, message: { type: 'showBanner', text: '!!! has no letter or digit to name its file after' } },
@@ -7304,7 +7409,7 @@ describe('Workflows', () => {
         text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }),
       })
 
-      core.newWorkflowNamed(sessionId, 'pr review')
+      nameNewWorkflow(core, sessionId, 'pr review')
 
       expect(toldWindows(windowMessages)).toEqual([
         { sessionId, message: { type: 'showBanner', text: 'A Workflow named pr review exists already' } },
@@ -7319,7 +7424,7 @@ describe('Workflows', () => {
         { fileName: 'more_reviews.jsonc', text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }) }
       )
 
-      core.newWorkflowNamed(sessionId, 'pr review')
+      nameNewWorkflow(core, sessionId, 'pr review')
 
       expect(toldWindows(windowMessages)).toEqual([
         { sessionId, message: { type: 'showBanner', text: 'A Workflow named pr review exists already' } },
@@ -7333,7 +7438,7 @@ describe('Workflows', () => {
         text: '{',
       })
 
-      core.newWorkflowNamed(sessionId, 'PR review')
+      nameNewWorkflow(core, sessionId, 'PR review')
 
       expect(toldWindows(windowMessages)).toEqual([
         { sessionId, message: { type: 'showBanner', text: 'pr_review.jsonc exists already in the workflows folder' } },
@@ -7423,7 +7528,7 @@ describe('Workflows', () => {
       core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
       effects.length = 0
 
-      core.workflowImportSaved()
+      saveWorkflowImport(core)
 
       expect(effects).toEqual([{ type: 'writeWorkflowFile', fileName: 'pr_review.jsonc', text: prReview }])
     })
@@ -7433,8 +7538,8 @@ describe('Workflows', () => {
       core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
       effects.length = 0
 
-      core.paletteDismissed()
-      core.workflowImportSaved()
+      dismissPalette(core)
+      saveWorkflowImport(core)
 
       expect(effects).toEqual([])
     })
@@ -7445,7 +7550,7 @@ describe('Workflows', () => {
       core.workflowImportPicked(sessionId, { fileName: 'notes.txt', text: 'Buy milk.' })
       effects.length = 0
 
-      core.workflowImportSaved()
+      saveWorkflowImport(core)
 
       expect(effects).toEqual([])
     })
@@ -7456,12 +7561,12 @@ describe('Workflows', () => {
 function chooseAction (core: ReturnType<typeof startCore>['core'], label: string) {
   const action = core.paletteResults('').find((result) => result.type === 'action' && result.label === label)
   if (!action) throw new Error(`No app action is labelled ${label}`)
-  core.choosePaletteResult(action)
+  choosePaletteResult(core, action)
 }
 
 // Chooses the Theme by its name, as the Command Palette does once it lists the Themes.
 function chooseTheme (core: ReturnType<typeof startCore>['core'], name: string) {
-  core.choosePaletteResult({ type: 'theme', name, label: name, inEffect: false })
+  choosePaletteResult(core, { type: 'theme', name, label: name, inEffect: false })
 }
 
 // Each result as its type and label, e.g. `tab vim`.

@@ -1,8 +1,6 @@
-import type { ProgramStatusReport } from '../core/attention'
-import type { ActivitySound, MenuBarIcon } from '../core/config'
 import type { PaletteResult } from '../core/core'
 import type { PaneId } from '../core/state'
-import type { CoreWindowMessage, PalettePrompt } from '../core/window-messages'
+import type { CoreWindowMessage, CoreWindowRequest } from '../core/window-messages'
 import type { QuitPrompt } from './quit-prompt'
 
 export interface TerminalSize {
@@ -26,95 +24,73 @@ export type MainWindowMessage =
 // What a Session's window is told on its one channel.
 export type WindowMessage = CoreWindowMessage | MainWindowMessage
 
+// What a Session's window asks of the main process on its own, beside what it asks of the core.
+export type MainWindowRequest =
+  // What was typed into the Pane's terminal, for its Shell.
+  | { type: 'writeToPane'; paneId: PaneId; data: string }
+  | { type: 'resizePane'; paneId: PaneId; size: TerminalSize }
+  // The Pane's program, or its Shell, set a title with OSC 0 or 2.
+  | { type: 'reportTitle'; paneId: PaneId; title: string }
+  // Puts the text on the clipboard.
+  | { type: 'copyText'; text: string }
+  // Opens a URL in the default browser, or a path with its default app.
+  | { type: 'openLink'; paneId: PaneId; text: string }
+  // Every Pane's scrollback has been reported, as `flushScrollback` asked.
+  | { type: 'scrollbackFlushed' }
+  // The answer to `askQuit`.
+  | { type: 'answerQuit'; confirmed: boolean }
+
+// What a Session's window asks on its one channel, always for its own Session.
+export type WindowRequest = CoreWindowRequest | MainWindowRequest
+
+// Every type of request the main process takes itself; one missing fails the typecheck.
+const mainWindowRequestTypes: Record<MainWindowRequest['type'], true> = {
+  writeToPane: true,
+  resizePane: true,
+  reportTitle: true,
+  copyText: true,
+  openLink: true,
+  scrollbackFlushed: true,
+  answerQuit: true,
+}
+
+// Whether the main process takes the request itself, rather than handing it to the core.
+export function isMainWindowRequest (request: WindowRequest): request is MainWindowRequest {
+  return Object.hasOwn(mainWindowRequestTypes, request.type)
+}
+
 export const channels = {
   windowMessage: 'window:message',
-  cmdReleased: 'sessionSwitcher:cmdReleased',
-  focusPane: 'pane:focus',
+  windowRequest: 'window:request',
   attachPane: 'pane:attach',
-  writeToPane: 'pane:write',
-  resizePane: 'pane:resize',
-  reportScrollback: 'pane:scrollback',
-  reportNotification: 'pane:notification',
-  reportProgramStatus: 'pane:status',
-  reportTitle: 'pane:title',
-  scrollbackFlushed: 'scrollback:flushed',
-  dismissPalette: 'palette:dismiss',
   searchPalette: 'palette:search',
-  choosePaletteResult: 'palette:choose',
-  answerPalettePrompt: 'palette:answer',
-  movePalette: 'palette:move',
-  chooseActivitySidebarPane: 'activitySidebar:choose',
   searchThemes: 'theme:search',
-  previewTheme: 'theme:preview',
   searchMenuBarIcons: 'menuBarIcon:search',
-  previewMenuBarIcon: 'menuBarIcon:preview',
   searchActivitySounds: 'activitySound:search',
-  previewActivitySound: 'activitySound:preview',
   searchBuild: 'build:search',
   searchWorkflows: 'workflow:search',
   searchSettings: 'setting:search',
   searchSettingValues: 'settingValue:search',
-  saveThemeImport: 'themeImport:save',
-  saveWorkflowImport: 'workflowImport:save',
-  copyText: 'clipboard:write',
   openableLinks: 'link:openable',
-  openLink: 'link:open',
-  answerQuit: 'quit:answer',
 } as const
 
 // What the preload script exposes to the renderer as `window.blind`.
 export interface BlindApi {
   // Called with each message for this window.
   listen(listener: (message: WindowMessage) => void): void;
-  // The mouse moved without Cmd held while the Session Switcher showed, so Cmd was let go unseen.
-  cmdReleased(): void;
-  focusPane(paneId: PaneId): void;
+  // Every request from this window that waits for no answer.
+  send(request: WindowRequest): void;
   attachPane(paneId: PaneId, size: TerminalSize): Promise<void>;
-  writeToPane(paneId: PaneId, data: string): void;
-  resizePane(paneId: PaneId, size: TerminalSize): void;
-  // Sends a Pane's serialized terminal, for Restore.
-  reportScrollback(paneId: PaneId, scrollback: string): void;
-  // A program in the Pane sent a desktop notification.
-  reportNotification(paneId: PaneId): void;
-  // A program in the Pane reported one of its status records.
-  reportProgramStatus(paneId: PaneId, report: ProgramStatusReport): void;
-  // The Pane's program, or its Shell, set a title with OSC 0 or 2.
-  reportTitle(paneId: PaneId, title: string): void;
-  // Every Pane's scrollback has been reported, as `flushScrollback` asked.
-  scrollbackFlushed(): void;
-  // The Command Palette closed without a choice.
-  dismissPalette(): void;
   searchPalette(query: string): Promise<PaletteResult[]>;
-  choosePaletteResult(result: PaletteResult): void;
-  answerPalettePrompt(prompt: PalettePrompt, answer: string): void;
-  // The user dragged the Command Palette to the position.
-  movePalette(position: number): void;
-  // A row of the Activity Sidebar was chosen, standing for the Pane.
-  chooseActivitySidebarPane(paneId: PaneId): void;
   searchThemes(query: string): Promise<PaletteResult[]>;
-  // The Theme the Command Palette's selection moved to.
-  previewTheme(name: string): void;
   searchMenuBarIcons(query: string): Promise<PaletteResult[]>;
-  // The menu bar icon the Command Palette's selection moved to.
-  previewMenuBarIcon(icon: MenuBarIcon): void;
   searchActivitySounds(query: string): Promise<PaletteResult[]>;
-  // The Activity sound the Command Palette's selection moved to.
-  previewActivitySound(sound: ActivitySound): void;
   searchBuild(query: string): Promise<PaletteResult[]>;
   searchWorkflows(query: string): Promise<PaletteResult[]>;
   searchSettings(query: string): Promise<PaletteResult[]>;
   // The values the Command Palette lists for the setting, as it's named in the settings list.
   searchSettingValues(setting: string, query: string): Promise<PaletteResult[]>;
-  // Saves the Theme file the Command Palette showed.
-  saveThemeImport(): void;
-  // Saves the Workflow file the Command Palette showed.
-  saveWorkflowImport(): void;
-  // Puts the text on the clipboard.
-  copyText(text: string): void;
   // Answers, for each link found in the Pane's terminal, whether Cmd+clicking it opens something: a URL, or a path to a
   // file or folder that exists.
   openableLinks(paneId: PaneId, texts: string[]): Promise<boolean[]>;
-  // Opens a URL in the default browser, or a path with its default app.
-  openLink(paneId: PaneId, text: string): void;
-  answerQuit(confirmed: boolean): void;
 }

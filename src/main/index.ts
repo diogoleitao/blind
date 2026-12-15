@@ -16,16 +16,22 @@ import {
   shell,
   type WebContents,
 } from 'electron'
-import type { ProgramStatusReport } from '../core/attention'
 import { blurDismissal, blurIssueUrl, shouldWarnBlurUnavailable } from '../core/blur-warning'
-import { type ActivitySound, type MenuBarIcon, minimumBlurRadius } from '../core/config'
-import { createCore, type Effect, type PaletteResult } from '../core/core'
+import { minimumBlurRadius } from '../core/config'
+import { createCore, type Effect } from '../core/core'
 import { isSessionCycleKey } from '../core/key-bindings'
-import type { PaneId, SessionId } from '../core/state'
+import { type PaneId, type SessionId, sessionWithPane } from '../core/state'
 import type { ThemeSource } from '../core/theme-import'
 import { build } from '../shared/build'
-import type { PalettePrompt } from '../core/window-messages'
-import { channels, type TerminalSize, type WindowMessage } from '../shared/ipc'
+import type { CoreWindowRequest } from '../core/window-messages'
+import {
+  channels,
+  isMainWindowRequest,
+  type MainWindowRequest,
+  type TerminalSize,
+  type WindowMessage,
+  type WindowRequest,
+} from '../shared/ipc'
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
 import { createActivitySoundPlayer } from './activity-sound'
 import { applicationMenuTemplate } from './application-menu'
@@ -120,9 +126,9 @@ app.whenReady().then(async () => {
     onQuit: () => core.settings().shell.onQuit,
     restoredOutput: (paneId) => restoredOutput(paneId),
     windowlessReports: {
-      notification: (paneId) => core.notificationReceived(paneId),
-      programStatus: (paneId, report) => core.programStatusReported(paneId, report),
-      scrollback: (paneId, scrollback) => core.scrollbackChanged(paneId, scrollback),
+      notification: (paneId) => windowlessReported({ type: 'reportNotification', paneId }),
+      programStatus: (paneId, report) => windowlessReported({ type: 'reportProgramStatus', paneId, report }),
+      scrollback: (paneId, scrollback) => windowlessReported({ type: 'reportScrollback', paneId, scrollback }),
     },
   })
   const palettePositionFile = createPalettePositionFile(dataDirectory)
@@ -230,6 +236,20 @@ app.whenReady().then(async () => {
     const visible = [...windows.values()].filter((window) => window.isVisible())
     if (visible.length === 0) app.hide()
     visible.forEach(hideWindow)
+  }
+
+  // A windowless Pane's headless terminal reports for the Pane's Session, as its window would; a Pane no Session has any
+  // more reports nothing.
+  function windowlessReported (request: CoreWindowRequest & { paneId: PaneId }) {
+    const session = sessionWithPane(core.state(), request.paneId)
+    if (session) core.windowRequested(session.id, request)
+  }
+
+  // The Session whose window has the page, if the window is still the Session's.
+  function sessionOfPage (page: WebContents) {
+    for (const [sessionId, window] of windows) {
+      if (!window.isDestroyed() && window.webContents === page) return sessionId
+    }
   }
 
   // The Panes each window's terminals are attached to, windowless once the window closes or its page is gone.
@@ -664,33 +684,56 @@ app.whenReady().then(async () => {
     if (window && !window.isDestroyed()) tell(window.webContents, message)
   })
 
-  ipcMain.on(channels.focusPane, (_event, paneId: PaneId) => core.focusPane(paneId))
+  // The main process takes its own requests from any window, e.g. a scrollback flush answered by a window closing
+  // meanwhile. The rest speak for the Session whose window sent them; one from a window that is no longer its Session's
+  // is dropped. A windowless Pane's scrollback comes from its headless terminal, not from a closing window's terminal
+  // reporting late.
+  ipcMain.on(channels.windowRequest, (event, request: WindowRequest) => {
+    if (isMainWindowRequest(request)) return mainWindowRequested(event.sender, request)
+    const sessionId = sessionOfPage(event.sender)
+    if (sessionId === undefined) return
+    if (request.type === 'reportScrollback' && shellHost.isWindowless(request.paneId)) return
+    core.windowRequested(sessionId, request)
+  })
+
+  function mainWindowRequested (page: WebContents, request: MainWindowRequest) {
+    switch (request.type) {
+      case 'writeToPane':
+        return shellHost.write(request.paneId, request.data)
+      case 'resizePane':
+        return shellHost.resize(request.paneId, request.size)
+      case 'reportTitle':
+        return shellHost.reportTitle(request.paneId, request.title)
+      case 'copyText':
+        return clipboard.writeText(request.text)
+      case 'openLink':
+        return openLink(request.paneId, request.text)
+      case 'scrollbackFlushed':
+        return scrollbackFlushes.get(page)?.()
+      case 'answerQuit':
+        if (quitQuestion?.page === page) quitQuestion.answer(request.confirmed)
+        return
+      default:
+        return request satisfies never
+    }
+  }
+
+  function openLink (paneId: PaneId, text: string) {
+    const target = core.linkTarget(paneId, text)
+    if (target?.type === 'url') shell.openExternal(target.url)
+    if (target?.type === 'path') shell.openPath(target.path)
+  }
+
   ipcMain.handle(channels.searchThemes, (_event, query: string) => core.themeResults(query))
-  ipcMain.on(channels.previewTheme, (_event, name: string) => core.previewTheme(name))
   ipcMain.handle(channels.searchMenuBarIcons, (_event, query: string) => core.menuBarIconResults(query))
-  ipcMain.on(channels.previewMenuBarIcon, (_event, icon: MenuBarIcon) => core.previewMenuBarIcon(icon))
   ipcMain.handle(channels.searchActivitySounds, (_event, query: string) => core.activitySoundResults(query))
-  ipcMain.on(channels.previewActivitySound, (_event, sound: ActivitySound) => core.previewActivitySound(sound))
   ipcMain.handle(channels.searchBuild, (_event, query: string) => core.buildResults(query))
-  ipcMain.on(channels.saveThemeImport, () => core.themeImportSaved())
-  ipcMain.on(channels.saveWorkflowImport, () => core.workflowImportSaved())
   ipcMain.handle(channels.searchPalette, (_event, query: string) => core.paletteResults(query))
-  ipcMain.on(channels.choosePaletteResult, (_event, result: PaletteResult) => core.choosePaletteResult(result))
-  ipcMain.on(channels.dismissPalette, () => core.paletteDismissed())
-  ipcMain.on(channels.cmdReleased, () => core.cmdReleased())
-  ipcMain.on(channels.chooseActivitySidebarPane, (_event, paneId: PaneId) => core.activitySidebarPaneChosen(paneId))
   ipcMain.handle(channels.searchWorkflows, (_event, query: string) => core.workflowResults(query))
   ipcMain.handle(channels.searchSettings, (_event, query: string) => core.settingResults(query))
   ipcMain.handle(channels.searchSettingValues, (_event, setting: string, query: string) =>
     core.settingValueResults(setting, query)
   )
-  ipcMain.on(channels.answerPalettePrompt, (_event, prompt: PalettePrompt, answer: string) => {
-    if (prompt.type === 'askSessionName') core.renameSession(prompt.sessionId, answer)
-    else if (prompt.type === 'askTabTitle') core.renameTab(prompt.tabId, answer)
-    else if (prompt.type === 'askWorkflowName') core.newWorkflowNamed(prompt.sessionId, answer)
-    else core.workflowValueAnswered(answer)
-  })
-  ipcMain.on(channels.movePalette, (_event, position: number) => core.paletteMoved(position))
 
   // A Pane whose Shell ran on while its Session was closed gets its headless terminal's replay instead of the restored
   // output, at the window's size.
@@ -705,33 +748,12 @@ app.whenReady().then(async () => {
     attachedTo(page).set(paneId, onData)
     await shellHost.attach(paneId, onData)
   })
-  ipcMain.on(channels.writeToPane, (_event, paneId: PaneId, data: string) => shellHost.write(paneId, data))
-  ipcMain.on(channels.resizePane, (_event, paneId: PaneId, size: TerminalSize) => shellHost.resize(paneId, size))
-  // A windowless Pane's scrollback comes from its headless terminal, not from a closing window's terminal reporting late.
-  ipcMain.on(channels.reportScrollback, (_event, paneId: PaneId, scrollback: string) => {
-    if (!shellHost.isWindowless(paneId)) core.scrollbackChanged(paneId, scrollback)
-  })
-  ipcMain.on(channels.reportNotification, (_event, paneId: PaneId) => core.notificationReceived(paneId))
-  ipcMain.on(channels.reportProgramStatus, (_event, paneId: PaneId, report: ProgramStatusReport) =>
-    core.programStatusReported(paneId, report)
-  )
-  ipcMain.on(channels.reportTitle, (_event, paneId: PaneId, title: string) => shellHost.reportTitle(paneId, title))
-  ipcMain.on(channels.scrollbackFlushed, (event) => scrollbackFlushes.get(event.sender)?.())
-  ipcMain.on(channels.copyText, (_event, text: string) => clipboard.writeText(text))
-  ipcMain.on(channels.answerQuit, (event, confirmed: boolean) => {
-    if (quitQuestion?.page === event.sender) quitQuestion.answer(confirmed)
-  })
   ipcMain.handle(channels.openableLinks, (_event, paneId: PaneId, texts: string[]) =>
     texts.map((text) => {
       const target = core.linkTarget(paneId, text)
       return target?.type === 'url' || (target?.type === 'path' && existsSync(target.path))
     })
   )
-  ipcMain.on(channels.openLink, (_event, paneId: PaneId, text: string) => {
-    const target = core.linkTarget(paneId, text)
-    if (target?.type === 'url') shell.openExternal(target.url)
-    if (target?.type === 'path') shell.openPath(target.path)
-  })
 
   // A transparent panel filling the visible area, floating above other apps, fullscreen ones included, on every Space.
   // It shows without macOS's zoom animation, so cycling swaps windows in a single frame; the Hotkey fades it instead.
@@ -784,7 +806,9 @@ app.whenReady().then(async () => {
     // tells the Session Switcher Cmd was let go. Preventing a key-down makes Chromium drop every key-up until the next
     // key-down, Cmd's included, so the Session Switcher's own key goes on to the page, which swallows it.
     window.webContents.on('before-input-event', (event, input) => {
-      if (input.type === 'keyUp' && (input.key === 'Meta' || !input.meta)) core.cmdReleased()
+      if (input.type === 'keyUp' && (input.key === 'Meta' || !input.meta)) {
+        core.windowRequested(sessionId, { type: 'cmdReleased' })
+      }
       if (input.type !== 'keyDown') return
       const type = keyboard.type()
       const keyPress = { ...input, ...(type === undefined ? {} : { keyboard: type }) }
