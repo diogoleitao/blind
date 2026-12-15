@@ -699,7 +699,10 @@ app.whenReady().then(async () => {
     event.preventDefault()
     if (url === 'blind://restart') core.restartRequested()
   })
+  // Blind launched again while it runs: a second copy quits and tells this one, and opening this same app again, from
+  // Finder, Spotlight, Launchpad or `open`, reaches it as a reopen. Before the core has started, either does nothing.
   app.on('second-instance', () => core.launchedAgain())
+  app.on('activate', () => core.launchedAgain())
   // Closing the last Open Session's window leaves the app running, so the Hotkey can open a new Session.
   app.on('window-all-closed', () => {})
   app.on('did-resign-active', () => core.focusLost())

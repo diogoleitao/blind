@@ -10,7 +10,9 @@ The Hotkey can't be changed; see [Limitations](limitations.md).
 
 blind is not in the Dock or `Cmd+Tab`. It starts on its own when you log in to macOS, a Login Launch, and stays hidden until the Hotkey shows it.
 
-Only one copy of blind runs at a time. A second copy opened while one runs, such as a build outside `/Applications`, quits at once, and the running one shows itself as the Hotkey would. If it's already shown, it stays shown.
+Opening blind while it runs, from Finder, Spotlight, Launchpad or `open -a Blind`, shows it as the Hotkey would. If it's already shown, it stays shown.
+
+Only one copy of blind runs at a time. A second copy opened while one runs, such as a copy outside `/Applications`, quits at once, and the running one shows itself the same way.
 
 ## Settings
 
