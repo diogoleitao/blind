@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { defaultKeyBindings } from './app-actions'
+import { type AppAction, defaultKeyBindings } from './app-actions'
 import type { ProgramState } from './attention'
 import { defaultSettings } from './config'
-import { createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
+import { type Core, createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
 import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
-import type { KeyPress } from './key-bindings'
+import { type KeyPress, parseShortcut } from './key-bindings'
 import type { Build, SavedScrollback, ShellFromBefore, StateStore } from './ports'
-import { idsIn, panesIn, type Session } from './state'
+import { idsIn, panesIn, type Session, type SessionId } from './state'
 import { defaultTheme } from './themes'
 import { newWorkflowText } from './workflows'
 
@@ -50,12 +50,38 @@ function startWithKeyboardShortcuts (keyboardShortcuts: string) {
   return started
 }
 
+// Runs the App Action as the user does: chosen in the Command Palette, which runs it on the Current Session, or, for one
+// the palette doesn't offer, by pressing its default shortcut in the Current Session's window. Given a Session, presses
+// the App Action's default shortcut in that Session's window instead.
+function runAppAction (core: Core, action: AppAction, sessionId?: SessionId) {
+  if (sessionId === undefined) {
+    const offered = core.paletteResults('').find((result) => result.type === 'action' && result.action === action)
+    if (offered) return core.choosePaletteResult(offered)
+  }
+  const shortcut = (defaultKeyBindings as Partial<Record<AppAction, string | null>>)[action]
+  if (!shortcut) throw new Error(`${action} has no default shortcut`)
+  // A shortcut matches a press by the key it produces, so the physical key's code can stay empty.
+  core.keyPressed(sessionId ?? core.state().currentSessionId!, { ...parseShortcut(shortcut)!, code: '' })
+}
+
+// Makes the Session the Current Session by choosing it in the Command Palette.
+function chooseSession (core: Core, sessionId: SessionId) {
+  const result = core.paletteResults('ss ').find((candidate) => candidate.type === 'session' && candidate.sessionId === sessionId)
+  if (!result) throw new Error(`The Command Palette offers no Session ${sessionId}`)
+  core.choosePaletteResult(result)
+}
+
+// Close Session has no shortcut by default. A test that closes a Session other than the Current one, leaving the
+// Current Session as it is, binds it with this keyboard shortcuts file and presses the key in that Session's window.
+const closeSessionBound = '{ "closeSession": "Cmd+Shift+W" }'
+const closeSessionKey = press('W', 'KeyW', 'meta', 'shift')
+
 // A Pane on the left, and on the right one on top of another, which is focused.
 function startWithThreePanes () {
   const started = startCore()
   const sessionId = started.core.state().sessions[0].id
-  started.core.splitPane(sessionId, 'vertical')
-  started.core.splitPane(sessionId, 'horizontal')
+  runAppAction(started.core, 'splitPaneVertically')
+  runAppAction(started.core, 'splitPaneHorizontally')
   const tab = started.core.state().sessions[0].tabs[0]
   const [left, topRight, bottomRight] = tab.panes.map((pane) => pane.id)
   return { ...started, sessionId, tabId: tab.id, left, topRight, bottomRight }
@@ -149,7 +175,7 @@ describe('the launch at login', () => {
     it('with only Closed Sessions saved and set to open a new one, opens it alongside them', () => {
       const before = startCore(undefined, keepingWithoutNameOrRoot)
       const closed = before.core.state().sessions[0].id
-      before.core.closeSession(closed)
+      runAppAction(before.core, 'closeSession')
 
       const { core } = startAtLogin(before.stateStore, '{ "loginLaunch": { "withNoOpenSessions": "new" } }')
 
@@ -191,7 +217,7 @@ describe('a new Session', () => {
     shellHost.changeWorkingDirectory(core.state().sessions[0].tabs[0].panes[0].id, '/Users/me/code/api')
     clock.advance(500)
 
-    core.newSession()
+    runAppAction(core, 'newSession')
 
     const session = core.state().sessions[1]
     expect(session.status).toBe('open')
@@ -207,7 +233,7 @@ describe('a new Session', () => {
 describe("an Unnamed Session's label", () => {
   it("numbers Sessions from 1 and shows the focused Pane's working directory, updating live", () => {
     const { core, shellHost } = startCore()
-    core.newSession()
+    runAppAction(core, 'newSession')
     const [first, second] = core.state().sessions
     expect(core.sessionLabel(first.id)).toBe('Session 1 (~)')
     expect(core.sessionLabel(second.id)).toBe('Session 2 (~)')
@@ -222,7 +248,7 @@ describe("an Unnamed Session's label", () => {
   it('follows the focus between Tabs and Panes', () => {
     const { core, shellHost } = startCore()
     const sessionId = core.state().sessions[0].id
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
     const [left, right] = core.state().sessions[0].tabs[0].panes
     shellHost.changeWorkingDirectory(left.id, '/Users/me/code/api')
     shellHost.changeWorkingDirectory(right.id, '/Users/me/code/web')
@@ -231,19 +257,19 @@ describe("an Unnamed Session's label", () => {
     core.focusPane(left.id)
     expect(core.sessionLabel(sessionId)).toBe('Session 1 (~/code/api)')
 
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
     shellHost.changeWorkingDirectory(core.state().sessions[0].tabs[1].panes[0].id, '/tmp')
     expect(core.sessionLabel(sessionId)).toBe('Session 1 (/tmp)')
   })
 
   it('takes the smallest number no other Unnamed Session holds, reusing one freed by naming', () => {
     const { core } = startCore()
-    core.newSession()
-    core.newSession()
+    runAppAction(core, 'newSession')
+    runAppAction(core, 'newSession')
     const [first, second, third] = core.state().sessions
 
     core.renameSession(first.id, 'api')
-    core.newSession()
+    runAppAction(core, 'newSession')
 
     const fourth = core.state().sessions[3]
     expect(core.sessionLabel(first.id)).toBe('api')
@@ -257,7 +283,7 @@ describe("an Unnamed Session's label", () => {
     const first = core.state().sessions[0]
     shellHost.exit(first.tabs[0].panes[0].id)
 
-    core.newSession()
+    runAppAction(core, 'newSession')
 
     expect(core.sessionLabel(first.id)).toBe('Session 1 (~)')
     expect(core.sessionLabel(core.state().sessions[1].id)).toBe('Session 2 (~)')
@@ -276,7 +302,7 @@ describe("an Unnamed Session's label", () => {
 describe("the Tab bar's Session label", () => {
   it("shows an Unnamed Session's numbered placeholder label without its working directory", () => {
     const { core, shellHost } = startCore()
-    core.newSession()
+    runAppAction(core, 'newSession')
     const [first, second] = core.state().sessions
 
     shellHost.changeWorkingDirectory(second.tabs[0].panes[0].id, '/Users/me/code/api')
@@ -287,12 +313,12 @@ describe("the Tab bar's Session label", () => {
 
   it("shows a Session's name once it's renamed or named by setting its Root directory", () => {
     const { core, shellHost } = startCore()
-    core.newSession()
+    runAppAction(core, 'newSession')
     const [first, second] = core.state().sessions
 
     core.renameSession(first.id, 'api')
     shellHost.changeWorkingDirectory(second.tabs[0].panes[0].id, '/Users/me/code/web')
-    core.setSessionRoot(second.id)
+    runAppAction(core, 'setSessionRoot')
 
     expect(core.shortSessionLabel(first.id)).toBe('api')
     expect(core.shortSessionLabel(second.id)).toBe('web')
@@ -325,10 +351,10 @@ describe('cycling the Current Session', () => {
   function startWithFiveSessions () {
     const started = startCore()
     const { core } = started
-    core.newSession()
+    runAppAction(core, 'newSession')
     core.renameSession(core.state().sessions[0].id, 'zed')
     for (const name of [undefined, 'api', 'web']) {
-      core.newSession()
+      runAppAction(core, 'newSession')
       if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
     }
     started.effects.length = 0
@@ -344,15 +370,15 @@ describe('cycling the Current Session', () => {
   it('moves forwards and backwards through that order, wrapping around, swapping each Session in', () => {
     const { core, effects } = startWithFiveSessions()
 
-    core.focusNextSession()
+    runAppAction(core, 'nextSession')
     expect(currentLabel(core)).toBe('zed')
 
-    core.focusNextSession()
-    core.focusNextSession()
-    core.focusNextSession()
+    runAppAction(core, 'nextSession')
+    runAppAction(core, 'nextSession')
+    runAppAction(core, 'nextSession')
     expect(currentLabel(core)).toBe('api')
 
-    core.focusPreviousSession()
+    runAppAction(core, 'previousSession')
     expect(currentLabel(core)).toBe('Session 2 (~)')
     const swaps = effectsOfType(effects, 'showSession')
     expect(swaps.at(-1)).toEqual({ type: 'showSession', sessionId: core.state().currentSessionId })
@@ -384,11 +410,11 @@ describe('cycling the Current Session', () => {
     core.renameSession(core.state().sessions[0].id, 'a')
     for (const name of ['b', 'c', undefined]) {
       clock.advance(1_000)
-      core.newSession()
+      runAppAction(core, 'newSession')
       if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
     }
-    core.focusPreviousSession()
-    core.newTab(core.state().currentSessionId!)
+    runAppAction(core, 'previousSession')
+    runAppAction(core, 'newTab')
     clock.advance(1_000)
     core.settingsChanged('{ "session": { "cycleOrder": "recent" } }')
     return started
@@ -398,7 +424,7 @@ describe('cycling the Current Session', () => {
     const { core, clock } = startWithRecentSessions()
     clock.advance(500)
 
-    core.focusNextSession()
+    runAppAction(core, 'nextSession')
 
     const current = core.state().sessions.find((session) => session.id === core.state().currentSessionId)!
     expect(current.name).toBe('b')
@@ -411,32 +437,42 @@ describe('cycling the Current Session', () => {
     expect(labelsInCycleOrder(core)).toEqual(['c', 'b', 'a', 'Session 1 (~)'])
   })
 
+  // Cmd and the key left of 1 swap in the next Session at each press while session.cycleMode is none, which is how a
+  // run of consecutive presses happens.
+  function startCyclingByKey () {
+    const started = startWithRecentSessions()
+    const { core } = started
+    core.settingsChanged('{ "session": { "cycleOrder": "recent", "cycleMode": "none" } }')
+    const pressCycleKeyOnce = () => core.keyPressed(core.state().currentSessionId!, press('`', 'Backquote', 'meta'))
+    return { ...started, pressCycleKeyOnce }
+  }
+
   it('keeps the order from the first press through consecutive presses, re-sorting after any other command', () => {
-    const { core, clock } = startWithRecentSessions()
+    const { core, clock, pressCycleKeyOnce } = startCyclingByKey()
 
     for (const expected of ['b', 'a', 'Session 1 (~)', 'c']) {
       clock.advance(1_000)
-      core.focusNextSession()
+      pressCycleKeyOnce()
       expect(currentLabel(core)).toBe(expected)
     }
 
-    core.newTab(core.state().currentSessionId!)
+    runAppAction(core, 'newTab')
     expect(labelsInCycleOrder(core)).toEqual(['c', 'a', 'b', 'Session 1 (~)'])
-    core.focusNextSession()
+    pressCycleKeyOnce()
     expect(currentLabel(core)).toBe('a')
   })
 
   it('re-sorts after any App Action a key runs, even one that only copies', () => {
-    const { core, clock } = startWithRecentSessions()
+    const { core, clock, pressCycleKeyOnce } = startCyclingByKey()
 
     for (const expected of ['b', 'a', 'Session 1 (~)', 'c']) {
       clock.advance(1_000)
-      core.focusNextSession()
+      pressCycleKeyOnce()
       expect(currentLabel(core)).toBe(expected)
     }
 
     core.keyPressed(core.state().currentSessionId!, press('c', 'KeyC', 'meta'))
-    core.focusNextSession()
+    pressCycleKeyOnce()
     expect(currentLabel(core)).toBe('a')
   })
 
@@ -445,7 +481,7 @@ describe('cycling the Current Session', () => {
     const zed = core.state().sessions[0]
     shellHost.exit(zed.tabs[0].panes[0].id)
 
-    core.focusNextSession()
+    runAppAction(core, 'nextSession')
 
     expect(currentLabel(core)).toBe('Session 1 (~)')
   })
@@ -453,8 +489,8 @@ describe('cycling the Current Session', () => {
   it('requests nothing with a single Open Session', () => {
     const { core, effects } = startCore()
 
-    core.focusNextSession()
-    core.focusPreviousSession()
+    runAppAction(core, 'nextSession')
+    runAppAction(core, 'previousSession')
 
     expect(effects).toEqual([])
   })
@@ -633,9 +669,11 @@ describe('cycling the Current Session', () => {
 
     it('leaves out Closed Sessions', () => {
       const { core, clock, effects } = startWithFiveSessions()
-      const [zed, sessionTwo] = core.state().sessions.map((session) => session.id)
-      core.closeSession(zed)
-      core.closeSession(sessionTwo)
+      const [zed] = core.state().sessions.map((session) => session.id)
+      chooseSession(core, zed)
+      runAppAction(core, 'closeSession')
+      // Closing zed made Session 2 the Current Session.
+      runAppAction(core, 'closeSession')
       effects.length = 0
 
       pressCycleKey(core)
@@ -648,7 +686,7 @@ describe('cycling the Current Session', () => {
     it('switches at once to the Session a digit numbers, with Cmd held or not, instead of focusing that Tab', () => {
       const { core } = startWithFiveSessions()
       const web = core.state().currentSessionId!
-      core.newTab(web)
+      runAppAction(core, 'newTab')
       const focusedTab = () => core.state().sessions.find((session) => session.id === web)!.focusedTabId
 
       const tabBefore = focusedTab()
@@ -809,16 +847,17 @@ describe('cycling the Current Session', () => {
     it('never asks for the Session Banner for any other way of changing the Current Session, or for the Hotkey', () => {
       const { core, shellHost, effects } = startWithFiveSessions()
       core.settingsChanged('{ "session": { "cycleMode": "banner", "withoutNameOrRootOnClose": "keep" } }')
+      core.keyboardShortcutsChanged(closeSessionBound)
       const [, sessionTwo, , api] = core.state().sessions
       const swaps = () => effectsOfType(effects, 'showSession').length
 
       core.choosePaletteResult(core.paletteResults('ss ').find((result) => result.label === 'zed')!)
       core.menuBarSessionChosen(api.id)
-      core.closeSession(sessionTwo.id)
+      core.keyPressed(sessionTwo.id, closeSessionKey)
       core.reopenSession(sessionTwo.id)
       expect(swaps()).toBe(3)
 
-      core.newSession()
+      runAppAction(core, 'newSession')
       shellHost.exit(core.state().sessions.at(-1)!.tabs[0].panes[0].id)
       core.hotkeyPressed()
       core.hotkeyPressed()
@@ -833,7 +872,7 @@ describe('cycling the Current Session', () => {
       core.settingsChanged('{ "session": { "cycleMode": "banner" } }')
       core.hotkeyPressed()
 
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
 
       expect(banners(effects)).toEqual([])
     })
@@ -845,13 +884,13 @@ describe("a Session's last Tab closing", () => {
     const { core, shellHost, clock, effects } = startCore()
     for (let created = 0; created < 2; created++) {
       clock.advance(1_000)
-      core.newSession()
+      runAppAction(core, 'newSession')
     }
     const [first, second] = core.state().sessions
     clock.advance(1_000)
-    core.focusPreviousSession()
+    runAppAction(core, 'previousSession')
     clock.advance(1_000)
-    core.focusPreviousSession()
+    runAppAction(core, 'previousSession')
     effects.length = 0
 
     shellHost.exit(first.tabs[0].panes[0].id)
@@ -865,7 +904,7 @@ describe("a Session's last Tab closing", () => {
 
   it('while the app is hidden, changes the Current Session without showing it', () => {
     const { core, shellHost, effects } = startCore()
-    core.newSession()
+    runAppAction(core, 'newSession')
     const [first, second] = core.state().sessions
     core.hotkeyPressed()
     effects.length = 0
@@ -879,7 +918,7 @@ describe("a Session's last Tab closing", () => {
   it("of a Session that isn't the Current Session, keeps the Current Session", () => {
     const { core, shellHost, effects } = startCore()
     const first = core.state().sessions[0]
-    core.newSession()
+    runAppAction(core, 'newSession')
     const second = core.state().sessions[1]
     effects.length = 0
 
@@ -935,9 +974,9 @@ describe('the Hotkey', () => {
     const { core, clock, effects } = startCore()
     const first = core.state().sessions[0]
     clock.advance(1_000)
-    core.newSession()
+    runAppAction(core, 'newSession')
     clock.advance(1_000)
-    core.focusPreviousSession()
+    runAppAction(core, 'previousSession')
     core.hotkeyPressed()
 
     core.hotkeyPressed()
@@ -1055,28 +1094,6 @@ describe('keyboard shortcuts', () => {
     expect(core.state().currentSessionId).not.toBe(sessionId)
     // A new Session and the two Session Switcher presses, each let go of at once, each swap a Session in.
     expect(effectsOfType(effects, 'showSession')).toHaveLength(3)
-  })
-
-  it('move to the shown Tab to the right with Cmd+Right and to the left with Cmd+Left, wrapping around at the ends and passing over Hidden Tabs', () => {
-    const { core } = startCore()
-    const sessionId = core.state().sessions[0].id
-    const session = () => core.state().sessions[0]
-    core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))
-    core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))
-    const [a, b, c] = session().tabs.map((tab) => tab.id)
-
-    expect(core.keyPressed(sessionId, press('ArrowRight', 'ArrowRight', 'meta'))).toBe(true)
-    expect(session().focusedTabId).toBe(a)
-    expect(core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'meta'))).toBe(true)
-    expect(session().focusedTabId).toBe(c)
-    core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'meta'))
-    expect(session().focusedTabId).toBe(b)
-
-    core.hideTab(sessionId)
-    core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'meta'))
-    expect(session().focusedTabId).toBe(a)
-    core.keyPressed(sessionId, press('ArrowRight', 'ArrowRight', 'meta'))
-    expect(session().focusedTabId).toBe(c)
   })
 
   it('leave Cmd+Shift+] and Cmd+Shift+[ unbound by default', () => {
@@ -1220,7 +1237,7 @@ describe('keyboard shortcuts', () => {
     const { core } = startWithKeyboardShortcuts('{ "closeSession": "Cmd+W" }')
     core.settingsChanged(keepingWithoutNameOrRoot)
     const sessionId = core.state().sessions[0].id
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     core.keyPressed(sessionId, press('w', 'KeyW', 'meta'))
 
@@ -1405,7 +1422,7 @@ describe('a new Tab', () => {
     const session = core.state().sessions[0]
     shellHost.changeWorkingDirectory(session.tabs[0].panes[0].id, '/Users/me/code/api')
 
-    core.newTab(session.id)
+    runAppAction(core, 'newTab')
 
     const { tabs, focusedTabId } = core.state().sessions[0]
     expect(tabs).toHaveLength(2)
@@ -1422,7 +1439,7 @@ describe('splitting a Pane', () => {
     const firstPaneId = session.tabs[0].panes[0].id
     shellHost.changeWorkingDirectory(firstPaneId, '/Users/me/code/api')
 
-    core.splitPane(session.id, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     const tab = core.state().sessions[0].tabs[0]
     expect(tab.panes.map((pane) => pane.workingDirectory)).toEqual(['/Users/me/code/api', '/Users/me/code/api'])
@@ -1432,11 +1449,10 @@ describe('splitting a Pane', () => {
 
   it('halves the Pane side by side when vertical and stacked when horizontal, nesting without limit', () => {
     const { core } = startCore()
-    const sessionId = core.state().sessions[0].id
 
-    core.splitPane(sessionId, 'vertical')
-    core.splitPane(sessionId, 'horizontal')
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
+    runAppAction(core, 'splitPaneHorizontally')
+    runAppAction(core, 'splitPaneVertically')
 
     const tab = core.state().sessions[0].tabs[0]
     const [left, topRight, bottomRightLeft, bottomRightRight] = tab.panes.map((pane) => pane.id)
@@ -1455,47 +1471,47 @@ describe('moving focus between Panes', () => {
   }
 
   it('goes to the previous and next Pane in layout order, wrapping around', () => {
-    const { core, sessionId, left, topRight, bottomRight } = startWithThreePanes()
+    const { core, left, topRight, bottomRight } = startWithThreePanes()
 
-    core.focusPreviousPane(sessionId)
+    runAppAction(core, 'previousPane')
     expect(focusedPaneId(core)).toBe(topRight)
 
-    core.focusPreviousPane(sessionId)
-    core.focusPreviousPane(sessionId)
+    runAppAction(core, 'previousPane')
+    runAppAction(core, 'previousPane')
     expect(focusedPaneId(core)).toBe(bottomRight)
 
-    core.focusNextPane(sessionId)
+    runAppAction(core, 'nextPane')
     expect(focusedPaneId(core)).toBe(left)
   })
 
   it('goes to the neighbouring Pane in a direction', () => {
-    const { core, sessionId, left, topRight, bottomRight } = startWithThreePanes()
+    const { core, left, topRight, bottomRight } = startWithThreePanes()
 
-    core.focusPaneInDirection(sessionId, 'up')
+    runAppAction(core, 'focusPaneUp')
     expect(focusedPaneId(core)).toBe(topRight)
 
-    core.focusPaneInDirection(sessionId, 'down')
+    runAppAction(core, 'focusPaneDown')
     expect(focusedPaneId(core)).toBe(bottomRight)
 
-    core.focusPaneInDirection(sessionId, 'left')
+    runAppAction(core, 'focusPaneLeft')
     expect(focusedPaneId(core)).toBe(left)
   })
 
   it('goes to the earliest Pane in layout order when several touch the same length of edge', () => {
-    const { core, sessionId, left, topRight } = startWithThreePanes()
+    const { core, left, topRight } = startWithThreePanes()
     core.focusPane(left)
 
-    core.focusPaneInDirection(sessionId, 'right')
+    runAppAction(core, 'focusPaneRight')
 
     expect(focusedPaneId(core)).toBe(topRight)
   })
 
   it("stays put when there's no Pane in that direction", () => {
-    const { core, sessionId, topRight } = startWithThreePanes()
+    const { core, topRight } = startWithThreePanes()
     core.focusPane(topRight)
 
-    core.focusPaneInDirection(sessionId, 'up')
-    core.focusPaneInDirection(sessionId, 'right')
+    runAppAction(core, 'focusPaneUp')
+    runAppAction(core, 'focusPaneRight')
 
     expect(focusedPaneId(core)).toBe(topRight)
   })
@@ -1511,9 +1527,9 @@ describe('moving focus between Panes', () => {
 
 describe('closing a Pane', () => {
   it('stops its Shell and lets its sibling fill the space, focusing the sibling', () => {
-    const { core, shellHost, sessionId, tabId, left, topRight, bottomRight } = startWithThreePanes()
+    const { core, shellHost, tabId, left, topRight, bottomRight } = startWithThreePanes()
 
-    core.closePane(sessionId)
+    runAppAction(core, 'closePane')
 
     expect(shellHost.stopped).toEqual([bottomRight])
     expect(core.paneRects(tabId)).toEqual([
@@ -1536,21 +1552,20 @@ describe('closing a Pane', () => {
   })
 
   it('focuses the Pane nearest to it in the split that fills its space', () => {
-    const { core, sessionId, left, topRight } = startWithThreePanes()
+    const { core, left, topRight } = startWithThreePanes()
     core.focusPane(left)
 
-    core.closePane(sessionId)
+    runAppAction(core, 'closePane')
 
     expect(core.state().sessions[0].tabs[0].focusedPaneId).toBe(topRight)
   })
 
   it('as the last Pane of a Tab, closes the Tab and leaves the Session open', () => {
     const { core, effects } = startCore()
-    const sessionId = core.state().sessions[0].id
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
     const [first] = core.state().sessions[0].tabs
 
-    core.closePane(sessionId)
+    runAppAction(core, 'closePane')
 
     const session = core.state().sessions[0]
     expect(session.status).toBe('open')
@@ -1563,15 +1578,15 @@ describe('closing a Pane', () => {
     const { core, effects } = startCore(undefined, keepingWithoutNameOrRoot)
     const sessionId = core.state().sessions[0].id
 
-    core.closePane(sessionId)
+    runAppAction(core, 'closePane')
 
     expect(core.state().sessions[0].status).toBe('closed')
     expect(effects[0]).toEqual({ type: 'closeWindow', sessionId })
   })
 
   it("ignores the stopped Shell's exit that follows", () => {
-    const { core, shellHost, sessionId, bottomRight } = startWithThreePanes()
-    core.closePane(sessionId)
+    const { core, shellHost, bottomRight } = startWithThreePanes()
+    runAppAction(core, 'closePane')
     const announced: unknown[] = []
     core.onStateChange((state) => announced.push(state))
 
@@ -1582,12 +1597,12 @@ describe('closing a Pane', () => {
 
   describe('running a program', () => {
     it('asks for confirmation naming the program, leaving the Pane and its Shell as they were', () => {
-      const { core, shellHost, effects, sessionId, bottomRight } = startWithThreePanes()
+      const { core, shellHost, effects, bottomRight } = startWithThreePanes()
       shellHost.changeRunningProgram(bottomRight, 'vim')
       const before = core.state()
       effects.length = 0
 
-      core.closePane(sessionId)
+      runAppAction(core, 'closePane')
 
       expect(effects).toEqual([{ type: 'confirmClosePane', paneId: bottomRight, program: 'vim' }])
       expect(core.state()).toBe(before)
@@ -1595,21 +1610,21 @@ describe('closing a Pane', () => {
     })
 
     it('closes without asking once the program stops and its Shell is back at its prompt', () => {
-      const { core, shellHost, effects, sessionId, bottomRight } = startWithThreePanes()
+      const { core, shellHost, effects, bottomRight } = startWithThreePanes()
       shellHost.changeRunningProgram(bottomRight, 'vim')
       shellHost.changeRunningProgram(bottomRight, undefined)
       effects.length = 0
 
-      core.closePane(sessionId)
+      runAppAction(core, 'closePane')
 
       expect(effects).toEqual([])
       expect(shellHost.stopped).toEqual([bottomRight])
     })
 
     it('once confirmed, closes the Pane and stops its Shell', () => {
-      const { core, shellHost, sessionId, tabId, left, topRight, bottomRight } = startWithThreePanes()
+      const { core, shellHost, tabId, left, topRight, bottomRight } = startWithThreePanes()
       shellHost.changeRunningProgram(bottomRight, 'vim')
-      core.closePane(sessionId)
+      runAppAction(core, 'closePane')
 
       core.closePaneConfirmed(bottomRight)
 
@@ -1622,14 +1637,13 @@ describe('closing a Pane', () => {
 
     it('as the last Pane of a Tab, asks the same way, and once confirmed closes the Tab', () => {
       const { core, shellHost, effects } = startCore()
-      const sessionId = core.state().sessions[0].id
-      core.newTab(sessionId)
+      runAppAction(core, 'newTab')
       const [first, last] = core.state().sessions[0].tabs
       const pane = last.panes[0].id
       shellHost.changeRunningProgram(pane, 'claude')
       effects.length = 0
 
-      core.closePane(sessionId)
+      runAppAction(core, 'closePane')
       expect(effects).toEqual([{ type: 'confirmClosePane', paneId: pane, program: 'claude' }])
       expect(core.state().sessions[0].tabs.map((tab) => tab.id)).toEqual([first.id, last.id])
 
@@ -1639,9 +1653,9 @@ describe('closing a Pane', () => {
     })
 
     it('once confirmed after its Shell exited and took the Pane with it, does nothing more', () => {
-      const { core, shellHost, sessionId, bottomRight } = startWithThreePanes()
+      const { core, shellHost, bottomRight } = startWithThreePanes()
       shellHost.changeRunningProgram(bottomRight, 'vim')
-      core.closePane(sessionId)
+      runAppAction(core, 'closePane')
       shellHost.exit(bottomRight)
       const before = core.state()
 
@@ -1657,57 +1671,66 @@ describe('switching Tabs', () => {
   function startWithThreeTabs () {
     const started = startCore()
     const sessionId = started.core.state().sessions[0].id
-    started.core.newTab(sessionId)
-    started.core.newTab(sessionId)
+    runAppAction(started.core, 'newTab')
+    runAppAction(started.core, 'newTab')
     const tabIds = started.core.state().sessions[0].tabs.map((tab) => tab.id)
     return { ...started, sessionId, tabIds }
   }
 
   it('focuses the Tab at a position', () => {
-    const { core, sessionId, tabIds } = startWithThreeTabs()
+    const { core, tabIds } = startWithThreeTabs()
 
-    core.focusTab(sessionId, 0)
+    runAppAction(core, 'focusTab1')
 
     expect(core.state().sessions[0].focusedTabId).toBe(tabIds[0])
   })
 
   it("keeps the focused Tab when there's no Tab at that position", () => {
-    const { core, sessionId, tabIds } = startWithThreeTabs()
+    const { core, tabIds } = startWithThreeTabs()
 
-    core.focusTab(sessionId, 3)
+    runAppAction(core, 'focusTab4')
 
     expect(core.state().sessions[0].focusedTabId).toBe(tabIds[2])
   })
 
   it('moves to the previous and next Tab', () => {
-    const { core, sessionId, tabIds } = startWithThreeTabs()
-    core.focusTab(sessionId, 1)
+    const { core, tabIds } = startWithThreeTabs()
+    runAppAction(core, 'focusTab2')
 
-    core.focusPreviousTab(sessionId)
+    runAppAction(core, 'previousTab')
     expect(core.state().sessions[0].focusedTabId).toBe(tabIds[0])
 
-    core.focusNextTab(sessionId)
-    core.focusNextTab(sessionId)
+    runAppAction(core, 'nextTab')
+    runAppAction(core, 'nextTab')
     expect(core.state().sessions[0].focusedTabId).toBe(tabIds[2])
   })
 
-  it('wraps around from the last Tab to the first and back', () => {
+  it('moves to the shown Tab to the right with Cmd+Right and to the left with Cmd+Left, wrapping around from the last Tab to the first and back and passing over Hidden Tabs', () => {
     const { core, sessionId, tabIds } = startWithThreeTabs()
+    const [a, b, c] = tabIds
+    const session = () => core.state().sessions[0]
 
-    core.focusNextTab(sessionId)
-    expect(core.state().sessions[0].focusedTabId).toBe(tabIds[0])
+    expect(core.keyPressed(sessionId, press('ArrowRight', 'ArrowRight', 'meta'))).toBe(true)
+    expect(session().focusedTabId).toBe(a)
+    expect(core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'meta'))).toBe(true)
+    expect(session().focusedTabId).toBe(c)
+    core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'meta'))
+    expect(session().focusedTabId).toBe(b)
 
-    core.focusPreviousTab(sessionId)
-    expect(core.state().sessions[0].focusedTabId).toBe(tabIds[2])
+    runAppAction(core, 'hideTab')
+    core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'meta'))
+    expect(session().focusedTabId).toBe(a)
+    core.keyPressed(sessionId, press('ArrowRight', 'ArrowRight', 'meta'))
+    expect(session().focusedTabId).toBe(c)
   })
 
   it("starts a new Tab in the focused Tab's Pane's working directory", () => {
-    const { core, shellHost, sessionId } = startWithThreeTabs()
+    const { core, shellHost } = startWithThreeTabs()
     const firstPaneId = core.state().sessions[0].tabs[0].panes[0].id
     shellHost.changeWorkingDirectory(firstPaneId, '/Users/me/code/web')
 
-    core.focusTab(sessionId, 0)
-    core.newTab(sessionId)
+    runAppAction(core, 'focusTab1')
+    runAppAction(core, 'newTab')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/web')
   })
@@ -1718,8 +1741,8 @@ describe('hiding a Tab', () => {
   function startWithThreeTabs (config?: string) {
     const started = startCore(undefined, config)
     const sessionId = started.core.state().sessions[0].id
-    started.core.newTab(sessionId)
-    started.core.newTab(sessionId)
+    runAppAction(started.core, 'newTab')
+    runAppAction(started.core, 'newTab')
     const [a, b, c] = started.core.state().sessions[0].tabs.map((tab) => tab.id)
     const session = () => started.core.state().sessions[0]
     const hiddenTabs = () => session().tabs.filter((tab) => tab.hidden).map((tab) => tab.id)
@@ -1728,7 +1751,7 @@ describe('hiding a Tab', () => {
 
   it('hides the Current Tab with Cmd+H, focusing the shown Tab to its right', () => {
     const { core, sessionId, a, b, session, hiddenTabs } = startWithThreeTabs()
-    core.focusTab(sessionId, 0)
+    runAppAction(core, 'focusTab1')
 
     expect(core.keyPressed(sessionId, press('h', 'KeyH', 'meta'))).toBe(true)
 
@@ -1737,33 +1760,33 @@ describe('hiding a Tab', () => {
   })
 
   it("keeps the Hidden Tab's Shells running", () => {
-    const { core, shellHost, sessionId, c, session } = startWithThreeTabs()
-    core.splitPane(sessionId, 'vertical')
+    const { core, shellHost, c, session } = startWithThreeTabs()
+    runAppAction(core, 'splitPaneVertically')
     const paneIds = session().tabs.find((tab) => tab.id === c)!.panes.map((pane) => pane.id)
 
-    core.hideTab(sessionId)
+    runAppAction(core, 'hideTab')
 
     expect(shellHost.stopped).toEqual([])
     expect(panesIn(core.state()).map((pane) => pane.id)).toEqual(expect.arrayContaining(paneIds))
   })
 
   it('focuses the last shown Tab after hiding the rightmost one, passing over Hidden Tabs', () => {
-    const { core, sessionId, a, b, c, session, hiddenTabs } = startWithThreeTabs()
-    core.focusTab(sessionId, 1)
-    core.hideTab(sessionId)
+    const { core, a, b, c, session, hiddenTabs } = startWithThreeTabs()
+    runAppAction(core, 'focusTab2')
+    runAppAction(core, 'hideTab')
 
-    core.hideTab(sessionId)
+    runAppAction(core, 'hideTab')
 
     expect(hiddenTabs()).toEqual([b, c])
     expect(session().focusedTabId).toBe(a)
   })
 
   it("leaves the Session's only shown Tab shown", () => {
-    const { core, sessionId, a, b, c, session, hiddenTabs } = startWithThreeTabs()
-    core.hideTab(sessionId)
-    core.hideTab(sessionId)
+    const { core, a, b, c, session, hiddenTabs } = startWithThreeTabs()
+    runAppAction(core, 'hideTab')
+    runAppAction(core, 'hideTab')
 
-    core.hideTab(sessionId)
+    runAppAction(core, 'hideTab')
 
     expect(hiddenTabs()).toEqual([b, c])
     expect(session().focusedTabId).toBe(a)
@@ -1782,49 +1805,49 @@ describe('hiding a Tab', () => {
 
   it('leaves Hidden Tabs out of the positions Cmd+1 to Cmd+9 focus', () => {
     const { core, sessionId, a, c, session } = startWithThreeTabs()
-    core.focusTab(sessionId, 1)
-    core.hideTab(sessionId)
+    runAppAction(core, 'focusTab2')
+    runAppAction(core, 'hideTab')
 
     core.keyPressed(sessionId, press('2', 'Digit2', 'meta'))
     expect(session().focusedTabId).toBe(c)
 
-    core.focusTab(sessionId, 0)
-    core.focusTab(sessionId, 2)
+    runAppAction(core, 'focusTab1')
+    runAppAction(core, 'focusTab3')
     expect(session().focusedTabId).toBe(a)
   })
 
   it('passes over Hidden Tabs moving to the previous and next Tab', () => {
-    const { core, sessionId, a, c, session } = startWithThreeTabs()
-    core.focusTab(sessionId, 1)
-    core.hideTab(sessionId)
+    const { core, a, c, session } = startWithThreeTabs()
+    runAppAction(core, 'focusTab2')
+    runAppAction(core, 'hideTab')
 
-    core.focusPreviousTab(sessionId)
+    runAppAction(core, 'previousTab')
     expect(session().focusedTabId).toBe(a)
 
-    core.focusNextTab(sessionId)
+    runAppAction(core, 'nextTab')
     expect(session().focusedTabId).toBe(c)
 
-    core.focusNextTab(sessionId)
+    runAppAction(core, 'nextTab')
     expect(session().focusedTabId).toBe(a)
   })
 
   it('passes over Hidden Tabs when the Current Tab closes', () => {
-    const { core, sessionId, a, session } = startWithThreeTabs()
-    core.focusTab(sessionId, 1)
-    core.hideTab(sessionId)
+    const { core, a, session } = startWithThreeTabs()
+    runAppAction(core, 'focusTab2')
+    runAppAction(core, 'hideTab')
 
-    core.closePane(sessionId)
+    runAppAction(core, 'closePane')
 
     expect(session().focusedTabId).toBe(a)
   })
 
   it('shows a Hidden Tab again when the last shown Tab closes, as the Current Tab', () => {
-    const { core, sessionId, b, session, hiddenTabs } = startWithThreeTabs()
-    core.focusTab(sessionId, 1)
-    core.hideTab(sessionId)
-    core.closePane(sessionId)
+    const { core, b, session, hiddenTabs } = startWithThreeTabs()
+    runAppAction(core, 'focusTab2')
+    runAppAction(core, 'hideTab')
+    runAppAction(core, 'closePane')
 
-    core.closePane(sessionId)
+    runAppAction(core, 'closePane')
 
     expect(session().status).toBe('open')
     expect(session().focusedTabId).toBe(b)
@@ -1835,8 +1858,8 @@ describe('hiding a Tab', () => {
     // Tab A hidden, with B focused.
     function startWithHiddenTab (config?: string) {
       const started = startWithThreeTabs(config)
-      started.core.focusTab(started.sessionId, 0)
-      started.core.hideTab(started.sessionId)
+      runAppAction(started.core, 'focusTab1')
+      runAppAction(started.core, 'hideTab')
       const tabOrder = () => started.session().tabs.map((tab) => tab.id)
       return { ...started, tabOrder }
     }
@@ -1914,10 +1937,10 @@ describe('hiding a Tab', () => {
     })
 
     it('marks the Hidden Tab in the nested view, with its Panes under it', () => {
-      const { core, sessionId, a } = startWithHiddenTab('{ "commandPalette": { "nesting": "nested" } }')
+      const { core, a } = startWithHiddenTab('{ "commandPalette": { "nesting": "nested" } }')
       core.choosePaletteResult(core.paletteResults('tt ').find((result) => result.type === 'tab' && result.tabId === a)!)
-      core.splitPane(sessionId, 'vertical')
-      core.hideTab(sessionId)
+      runAppAction(core, 'splitPaneVertically')
+      runAppAction(core, 'hideTab')
 
       const nested = core.paletteResults('').filter((result) => result.type === 'tab' || result.type === 'pane')
 
@@ -1932,7 +1955,7 @@ describe('hiding a Tab', () => {
 
     it("counts the Session's Hidden Tabs with Activity for the Tab bar, leaving out the others", () => {
       const { core, sessionId, a, b, session } = startWithHiddenTab()
-      core.hideTab(sessionId)
+      runAppAction(core, 'hideTab')
       const paneOf = (tabId: string) => session().tabs.find((tab) => tab.id === tabId)!.panes[0].id
       expect(core.hiddenTabsWithActivity(sessionId)).toBe(0)
 
@@ -1984,7 +2007,7 @@ describe('renaming a Tab', () => {
     const started = startCore()
     const { core, shellHost } = started
     const sessionId = core.state().sessions[0].id
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
     const tab = core.state().sessions[0].tabs[1]
     shellHost.changeRunningProgram(tab.panes[0].id, 'vim')
     return { ...started, sessionId, tabId: tab.id, paneId: tab.panes[0].id }
@@ -2153,7 +2176,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
   it("takes the focused Pane's title alone", () => {
     const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning('claude')
 
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
@@ -2177,13 +2200,12 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
 describe('state changes', () => {
   it('are announced for Tab commands and Shell events, with the new state', () => {
     const { core, shellHost } = startCore()
-    const sessionId = core.state().sessions[0].id
     const paneId = core.state().sessions[0].tabs[0].panes[0].id
     const announced: unknown[] = []
     core.onStateChange((state) => announced.push(state))
 
-    core.newTab(sessionId)
-    core.focusPreviousTab(sessionId)
+    runAppAction(core, 'newTab')
+    runAppAction(core, 'previousTab')
     shellHost.changeWorkingDirectory(paneId, '/Users/me/code')
     shellHost.changeRunningProgram(paneId, 'vim')
 
@@ -2216,11 +2238,10 @@ describe('a Shell exiting', () => {
 
   it('closing the focused Tab focuses the Tab that takes its place, or the new last Tab', () => {
     const { core, shellHost } = startCore()
-    const sessionId = core.state().sessions[0].id
-    core.newTab(sessionId)
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
+    runAppAction(core, 'newTab')
     const [first, second, third] = core.state().sessions[0].tabs
-    core.focusTab(sessionId, 1)
+    runAppAction(core, 'focusTab2')
 
     shellHost.exit(second.panes[0].id)
     expect(core.state().sessions[0].focusedTabId).toBe(third.id)
@@ -2231,8 +2252,7 @@ describe('a Shell exiting', () => {
 
   it('closing another Tab keeps the focused Tab', () => {
     const { core, shellHost } = startCore()
-    const sessionId = core.state().sessions[0].id
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
     const [first, second] = core.state().sessions[0].tabs
 
     shellHost.exit(first.panes[0].id)
@@ -2248,9 +2268,9 @@ describe('Restore', () => {
     const { core, shellHost } = started
     const api = core.state().sessions[0].id
     core.renameSession(api, 'api')
-    core.splitPane(api, 'vertical')
-    core.newTab(api)
-    core.newSession()
+    runAppAction(core, 'splitPaneVertically')
+    runAppAction(core, 'newTab')
+    runAppAction(core, 'newSession')
     const directories = ['/Users/me/code/api', '/Users/me/code/api/src', '/tmp', '/Users/me/code/web']
     panesIn(core.state()).forEach((pane, index) => shellHost.changeWorkingDirectory(pane.id, directories[index]))
     return started
@@ -2284,9 +2304,9 @@ describe('Restore', () => {
   it('makes the most recently used Open Session the Current Session', () => {
     const before = startCore()
     before.clock.advance(1_000)
-    before.core.newSession()
+    runAppAction(before.core, 'newSession')
     before.clock.advance(1_000)
-    before.core.focusNextSession()
+    runAppAction(before.core, 'nextSession')
 
     const after = startCore(before.stateStore)
 
@@ -2296,7 +2316,7 @@ describe('Restore', () => {
   it('keeps Closed Sessions closed, without starting Shells for them', () => {
     const before = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = before.core.state().sessions[0]
-    before.core.newSession()
+    runAppAction(before.core, 'newSession')
     before.shellHost.exit(closed.tabs[0].panes[0].id)
 
     const after = startCore(before.stateStore)
@@ -2325,9 +2345,9 @@ describe('Restore', () => {
     const after = startCore(before.stateStore)
     const sessionId = after.core.state().currentSessionId!
 
-    after.core.newSession()
-    after.core.newTab(sessionId)
-    after.core.splitPane(sessionId, 'vertical')
+    runAppAction(after.core, 'newSession')
+    runAppAction(after.core, 'newTab', sessionId)
+    runAppAction(after.core, 'splitPaneVertically', sessionId)
 
     const ids = idsIn(after.core.state())
     expect(new Set(ids).size).toBe(ids.length)
@@ -2362,7 +2382,7 @@ describe('Restore', () => {
     const before = startWithThreePanes()
     before.core.scrollbackChanged(before.bottomRight, '$ ls')
 
-    before.core.closePane(before.sessionId)
+    runAppAction(before.core, 'closePane')
     before.core.scrollbackChanged(before.bottomRight, '$ ls\r\nsrc')
     const after = startCore(before.stateStore)
 
@@ -2382,21 +2402,23 @@ describe('quitting', () => {
     const { core, shellHost } = started
     const api = core.state().sessions[0].id
     core.renameSession(api, 'api')
-    core.splitPane(api, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
     const [vim] = paneIdsIn(core, api)
     shellHost.changeRunningProgram(vim, 'vim')
-    core.newSession()
+    runAppAction(core, 'newSession')
     const web = core.state().sessions[1].id
     core.renameSession(web, 'web')
-    core.newTab(web)
+    runAppAction(core, 'newTab')
     const [, claude] = paneIdsIn(core, web)
     shellHost.changeRunningProgram(claude, 'claude')
-    core.hideTab(web)
-    core.newSession()
+    runAppAction(core, 'hideTab')
+    runAppAction(core, 'newSession')
     const docs = core.state().sessions[2].id
     core.renameSession(docs, 'docs')
-    core.closeSession(web)
-    core.closeSession(docs)
+    chooseSession(core, web)
+    runAppAction(core, 'closeSession')
+    chooseSession(core, docs)
+    runAppAction(core, 'closeSession')
     started.effects.length = 0
     return { ...started, api, web, docs }
   }
@@ -2570,12 +2592,11 @@ describe('launching with Shells still running from before the app quit', () => {
     const before = startCore()
     const api = before.core.state().sessions[0].id
     before.core.renameSession(api, 'api')
-    before.core.splitPane(api, 'vertical')
-    before.core.newSession()
+    runAppAction(before.core, 'splitPaneVertically')
+    runAppAction(before.core, 'newSession')
     const web = before.core.state().sessions[1].id
     before.core.renameSession(web, 'web')
-    before.core.focusNextSession()
-    before.core.closeSession(web)
+    runAppAction(before.core, 'closeSession')
     const paneIds = [...paneIdsIn(before.core, api), ...paneIdsIn(before.core, web)]
     before.shellHost.changeRunningProgram(paneIds[0], 'vim')
     before.shellHost.setTitle(paneIds[0], 'notes.md')
@@ -2725,7 +2746,7 @@ describe('the settings file', () => {
     const started = startCore()
     const { core } = started
     core.renameSession(core.state().sessions[0].id, 'b')
-    core.newSession()
+    runAppAction(core, 'newSession')
     core.renameSession(core.state().sessions[1].id, 'a')
     started.effects.length = 0
     return started
@@ -2831,7 +2852,7 @@ describe('the settings file', () => {
 describe('the shell program setting', () => {
   it('starts restored Shells with the configured program', () => {
     const before = startCore()
-    before.core.newSession()
+    runAppAction(before.core, 'newSession')
 
     const { shellHost } = startCore(before.stateStore, '{ "shell": { "program": "/opt/homebrew/bin/fish" } }')
 
@@ -2843,12 +2864,11 @@ describe('the shell program setting', () => {
 
   it('starts new Shells with the program configured at the time, leaving running ones alone', () => {
     const { core, shellHost } = startCore()
-    const sessionId = core.state().sessions[0].id
 
     core.settingsChanged('{ "shell": { "program": "/bin/bash" } }')
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
     core.settingsChanged(undefined)
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     expect(shellHost.started.map((started) => started.shell)).toEqual([undefined, '/bin/bash', undefined])
     expect(shellHost.stopped).toEqual([])
@@ -3524,9 +3544,9 @@ describe('reopening a Closed Session', () => {
     const { core, shellHost } = before
     const api = core.state().sessions[0].id
     core.renameSession(api, 'api')
-    core.splitPane(api, 'vertical')
-    core.newTab(api)
-    core.newSession()
+    runAppAction(core, 'splitPaneVertically')
+    runAppAction(core, 'newTab')
+    runAppAction(core, 'newSession')
     const panes = core.state().sessions[0].tabs.flatMap((tab) => tab.panes);
     ['/Users/me/code/api', '/Users/me/code/api/src', '/tmp'].forEach((directory, index) =>
       shellHost.changeWorkingDirectory(panes[index].id, directory)
@@ -3568,7 +3588,7 @@ describe('reopening a Closed Session', () => {
     const { core, shellHost } = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = core.state().sessions[0]
     shellHost.changeWorkingDirectory(closed.tabs[0].panes[0].id, '/Users/me/code/api')
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.exit(closed.tabs[0].panes[0].id)
 
     core.reopenSession(closed.id)
@@ -3585,7 +3605,7 @@ describe('reopening a Closed Session', () => {
   it('closed through its last Tab, starts that Tab at its Root directory when it has one', () => {
     const before = startCore(undefined, keepingWithoutNameOrRoot)
     const closed = before.core.state().sessions[0]
-    before.core.newSession()
+    runAppAction(before.core, 'newSession')
     before.shellHost.exit(closed.tabs[0].panes[0].id)
     const after = relaunchWith(before.stateStore, (session) =>
       session.id === closed.id ? { ...session, rootDirectory: '/Users/me/code/api' } : session
@@ -3617,9 +3637,9 @@ function startWithTakenNames () {
   const started = startCore()
   const { core, shellHost } = started
   core.renameSession(core.state().sessions[0].id, 'api')
-  core.newSession()
+  runAppAction(core, 'newSession')
   core.renameSession(core.state().sessions[1].id, 'api 2')
-  core.newSession()
+  runAppAction(core, 'newSession')
   const unnamed = core.state().sessions[2]
   shellHost.changeWorkingDirectory(unnamed.tabs[0].panes[0].id, '/Users/me/code/api')
   started.effects.length = 0
@@ -3702,9 +3722,9 @@ describe("a Session's Root directory", () => {
   })
 
   it('is where new Tabs start once set', () => {
-    const { core, shellHost, sessionId } = startWithRoot()
+    const { core, shellHost } = startWithRoot()
 
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
 
     const tab = core.state().sessions[0].tabs[1]
     expect(tab.panes[0].workingDirectory).toBe('/Users/me/code/api')
@@ -3712,18 +3732,18 @@ describe("a Session's Root directory", () => {
   })
 
   it("doesn't change where splits start, which is the current Pane's working directory", () => {
-    const { core, shellHost, sessionId } = startWithRoot()
+    const { core, shellHost } = startWithRoot()
 
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api/src')
   })
 
   it("once cleared, is gone, and new Tabs start in the current Pane's working directory again", () => {
-    const { core, shellHost, sessionId } = startWithRoot()
+    const { core, shellHost } = startWithRoot()
 
     chooseAction(core, 'Clear Session Root')
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
 
     expect(core.state().sessions[0].rootDirectory).toBeUndefined()
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api/src')
@@ -3739,7 +3759,7 @@ describe("a Session's Root directory", () => {
   it('once set, gives a name another Session holds the number 2', () => {
     const { core, shellHost } = startCore()
     core.renameSession(core.state().sessions[0].id, 'api')
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.changeWorkingDirectory(core.state().sessions[1].tabs[0].panes[0].id, '/Users/me/code/api')
 
     chooseAction(core, 'Set Session Root')
@@ -3756,12 +3776,12 @@ describe("a Session's Root directory", () => {
   })
 
   it("can't be set on a Session without Tabs, which stays unnamed", () => {
-    const { core, shellHost } = startCore()
+    const { core, shellHost } = startWithKeyboardShortcuts('{ "setSessionRoot": "Cmd+Shift+R" }')
     const closed = core.state().sessions[0]
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.exit(closed.tabs[0].panes[0].id)
 
-    core.setSessionRoot(closed.id)
+    core.keyPressed(closed.id, press('R', 'KeyR', 'meta', 'shift'))
 
     expect(core.state().sessions[0].rootDirectory).toBeUndefined()
     expect(core.state().sessions[0].name).toBeUndefined()
@@ -3779,7 +3799,7 @@ describe("a Session's Root directory", () => {
   it('once set, moves the Session it names among the named Sessions in cycle order', () => {
     const { core, shellHost } = startCore()
     core.renameSession(core.state().sessions[0].id, 'zed')
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.changeWorkingDirectory(core.state().sessions[1].tabs[0].panes[0].id, '/Users/me/code/api')
 
     chooseAction(core, 'Set Session Root')
@@ -3842,16 +3862,16 @@ describe('closing a Session', () => {
   // later, that is current. The first Session is made current again.
   function startWithSessionToClose () {
     const started = startWithThreePanes()
-    const { core, clock, sessionId, left } = started
+    const { core, clock, left } = started
     core.settingsChanged(keepingWithoutNameOrRoot)
-    core.closePane(sessionId)
-    core.newTab(sessionId)
+    runAppAction(core, 'closePane')
+    runAppAction(core, 'newTab')
     core.scrollbackChanged(left, '$ ls\r\nsrc')
     clock.advance(1_000)
-    core.newSession()
+    runAppAction(core, 'newSession')
     const other = core.state().sessions[1].id
     clock.advance(1_000)
-    core.focusNextSession()
+    runAppAction(core, 'nextSession')
     started.shellHost.stopped.length = 0
     started.effects.length = 0
     return { ...started, other, saved: core.state().sessions[0] }
@@ -3872,8 +3892,8 @@ describe('closing a Session', () => {
   })
 
   it('follows the working directories its running Shells report', () => {
-    const { core, shellHost, sessionId, left } = startWithSessionToClose()
-    core.closeSession(sessionId)
+    const { core, shellHost, left } = startWithSessionToClose()
+    runAppAction(core, 'closeSession')
 
     shellHost.changeWorkingDirectory(left, '/tmp')
 
@@ -3882,7 +3902,7 @@ describe('closing a Session', () => {
 
   it('keeps the Pane of a Shell that exits while it is closed, with its scrollback, and starts a fresh Shell there when reopened', () => {
     const { core, shellHost, sessionId, saved, left } = startWithSessionToClose()
-    core.closeSession(sessionId)
+    runAppAction(core, 'closeSession')
     const startedBefore = shellHost.started.length
 
     shellHost.exit(left)
@@ -3897,7 +3917,7 @@ describe('closing a Session', () => {
 
   it('brings back its Tabs, Panes and scrollback when reopened, with the Shells still running', () => {
     const { core, shellHost, clock, sessionId, saved, left } = startWithSessionToClose()
-    core.closeSession(sessionId)
+    runAppAction(core, 'closeSession')
     const startedBefore = shellHost.started.length
     clock.advance(1_000)
 
@@ -3912,7 +3932,7 @@ describe('closing a Session', () => {
     const { core, effects } = startCore()
     const sessionId = core.state().sessions[0].id
 
-    core.closeSession(sessionId)
+    runAppAction(core, 'closeSession')
 
     expect(core.state().currentSessionId).toBeUndefined()
     expect(effects).toEqual([{ type: 'closeWindow', sessionId }, { type: 'hideApp' }])
@@ -3933,9 +3953,9 @@ describe('deleting a Session', () => {
 
   it("names the programs deleting ends, Hidden Tabs' too, each once in the order of its Panes, counting repeats", () => {
     const { core, shellHost, effects, sessionId, left, topRight, bottomRight } = startWithThreePanes()
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
     const lastTab = core.state().sessions[0].tabs[1]
-    core.hideTab(sessionId)
+    runAppAction(core, 'hideTab')
     shellHost.changeRunningProgram(left, 'vim')
     shellHost.changeRunningProgram(topRight, 'claude')
     shellHost.changeRunningProgram(bottomRight, 'vim')
@@ -3961,9 +3981,9 @@ describe('deleting a Session', () => {
     const before = startWithThreePanes()
     const { core, shellHost, effects, sessionId, left, topRight, bottomRight } = before
     core.scrollbackChanged(left, '$ ls')
-    core.newSession()
+    runAppAction(core, 'newSession')
     const other = core.state().sessions[1].id
-    core.focusNextSession()
+    runAppAction(core, 'nextSession')
     effects.length = 0
 
     core.deleteConfirmed(sessionId)
@@ -3983,8 +4003,8 @@ describe('deleting a Session', () => {
   it('never announces a state whose Current Session is gone', () => {
     const { core } = startCore()
     const deleted = core.state().sessions[0].id
-    core.newSession()
-    core.focusNextSession()
+    runAppAction(core, 'newSession')
+    runAppAction(core, 'nextSession')
     const currentSessionIds: unknown[] = []
     core.onStateChange((state) => currentSessionIds.push(state.currentSessionId))
 
@@ -3997,11 +4017,12 @@ describe('deleting a Session', () => {
   it('once confirmed, removes a Closed Session, stopping the Shells still running in it, with no window to close', () => {
     const { core, shellHost, effects } = startCore()
     core.renameSession(core.state().sessions[0].id, 'api')
-    core.splitPane(core.state().sessions[0].id, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
     const closed = core.state().sessions[0]
     const [exited, running] = closed.tabs[0].panes.map((pane) => pane.id)
-    core.newSession()
-    core.closeSession(closed.id)
+    runAppAction(core, 'newSession')
+    chooseSession(core, closed.id)
+    runAppAction(core, 'closeSession')
     shellHost.exit(exited)
     effects.length = 0
 
@@ -4015,7 +4036,7 @@ describe('deleting a Session', () => {
   it('once confirmed, removes a Closed Session without anything to stop or close', () => {
     const { core, shellHost, effects } = startCore()
     const closed = core.state().sessions[0]
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.exit(closed.tabs[0].panes[0].id)
     effects.length = 0
 
@@ -4029,10 +4050,10 @@ describe('deleting a Session', () => {
   it("frees an Unnamed Session's label number", () => {
     const { core } = startCore()
     const first = core.state().sessions[0].id
-    core.newSession()
+    runAppAction(core, 'newSession')
     core.deleteConfirmed(first)
 
-    core.newSession()
+    runAppAction(core, 'newSession')
 
     expect(core.sessionLabel(core.state().sessions[1].id)).toBe('Session 1 (~)')
   })
@@ -4040,9 +4061,9 @@ describe('deleting a Session', () => {
 
 describe('the new Tab directory setting', () => {
   it('set to home, starts new Tabs at the home directory, even in a Session with a Root directory', () => {
-    const { core, shellHost, sessionId } = startWithRoot('{ "tab": { "startDirectory": "home" } }')
+    const { core, shellHost } = startWithRoot('{ "tab": { "startDirectory": "home" } }')
 
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
 
     const tab = core.state().sessions[0].tabs[1]
     expect(tab.panes[0].workingDirectory).toBe('/Users/me')
@@ -4050,9 +4071,9 @@ describe('the new Tab directory setting', () => {
   })
 
   it("set to current, starts new Tabs in the current Pane's working directory, even in a Session with a Root directory", () => {
-    const { core, shellHost, sessionId } = startWithRoot('{ "tab": { "startDirectory": "current" } }')
+    const { core, shellHost } = startWithRoot('{ "tab": { "startDirectory": "current" } }')
 
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api/src')
   })
@@ -4073,7 +4094,7 @@ describe('the new Tab directory setting', () => {
   it('set to home, starts the fresh Tab of a Session reopened after closing through its last Tab at the home directory', () => {
     const { core, shellHost, sessionId } = startWithRoot('{ "tab": { "startDirectory": "home" } }')
     const paneId = core.state().sessions[0].tabs[0].panes[0].id
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.exit(paneId)
 
     core.reopenSession(sessionId)
@@ -4084,7 +4105,7 @@ describe('the new Tab directory setting', () => {
   it('set to current, starts the fresh Tab of a Session reopened after closing through its last Tab at its Root directory', () => {
     const { core, shellHost, sessionId } = startWithRoot('{ "tab": { "startDirectory": "current" } }')
     const paneId = core.state().sessions[0].tabs[0].panes[0].id
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.exit(paneId)
 
     core.reopenSession(sessionId)
@@ -4096,7 +4117,7 @@ describe('the new Tab directory setting', () => {
     const { core, shellHost } = startCore(undefined, '{ "tab": { "startDirectory": "current" } }')
     const closed = core.state().sessions[0]
     shellHost.changeWorkingDirectory(closed.tabs[0].panes[0].id, '/Users/me/code/api')
-    core.newSession()
+    runAppAction(core, 'newSession')
     shellHost.exit(closed.tabs[0].panes[0].id)
 
     core.reopenSession(closed.id)
@@ -4105,10 +4126,10 @@ describe('the new Tab directory setting', () => {
   })
 
   it('applies to the next Tab once changed', () => {
-    const { core, shellHost, sessionId } = startWithRoot()
+    const { core, shellHost } = startWithRoot()
 
     core.settingsChanged('{ "tab": { "startDirectory": "home" } }')
-    core.newTab(sessionId)
+    runAppAction(core, 'newTab')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me')
   })
@@ -4116,9 +4137,9 @@ describe('the new Tab directory setting', () => {
 
 describe('the split Pane directory setting', () => {
   it('set to root, starts the new Pane at the Root directory', () => {
-    const { core, shellHost, sessionId } = startWithRoot('{ "pane": { "startDirectory": "root" } }')
+    const { core, shellHost } = startWithRoot('{ "pane": { "startDirectory": "root" } }')
 
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     const tab = core.state().sessions[0].tabs[0]
     expect(tab.panes[1].workingDirectory).toBe('/Users/me/code/api')
@@ -4130,15 +4151,15 @@ describe('the split Pane directory setting', () => {
     const session = core.state().sessions[0]
     shellHost.changeWorkingDirectory(session.tabs[0].panes[0].id, '/Users/me/code/api')
 
-    core.splitPane(session.id, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api')
   })
 
   it('set to home, starts the new Pane at the home directory', () => {
-    const { core, shellHost, sessionId } = startWithRoot('{ "pane": { "startDirectory": "home" } }')
+    const { core, shellHost } = startWithRoot('{ "pane": { "startDirectory": "home" } }')
 
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me')
   })
@@ -4157,10 +4178,10 @@ describe('the split Pane directory setting', () => {
   })
 
   it('applies to the next split once changed', () => {
-    const { core, shellHost, sessionId } = startWithRoot()
+    const { core, shellHost } = startWithRoot()
 
     core.settingsChanged('{ "pane": { "startDirectory": "root" } }')
-    core.splitPane(sessionId, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api')
   })
@@ -4170,7 +4191,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
   it('deletes them by default', () => {
     const { core } = startCore()
     const kept = core.state().sessions[0].id
-    core.newSession()
+    runAppAction(core, 'newSession')
 
     chooseAction(core, 'Close Session')
 
@@ -4197,9 +4218,9 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       const { core, clock } = started
       const other = core.state().sessions[0].id
       clock.advance(1_000)
-      core.newSession()
+      runAppAction(core, 'newSession')
       const session = core.state().sessions[1]
-      core.splitPane(session.id, 'vertical')
+      runAppAction(core, 'splitPaneVertically')
       const paneIds = core.state().sessions[1].tabs[0].panes.map((pane) => pane.id)
       core.scrollbackChanged(paneIds[0], '$ ls')
       started.shellHost.stopped.length = 0
@@ -4233,8 +4254,8 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       const started = startDeleting()
       const { core, shellHost, effects, sessionId, other, paneIds } = started
 
-      core.closePane(sessionId)
-      core.closePane(sessionId)
+      runAppAction(core, 'closePane')
+      runAppAction(core, 'closePane')
 
       expect(sessionIds(core)).toEqual([other])
       expect(shellHost.stopped).toEqual([paneIds[1], paneIds[0]])
@@ -4260,13 +4281,12 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
     it('deletes Open and Closed ones on quitting, Closed ones from before it was set included', () => {
       const before = startCore(undefined, keepingWithoutNameOrRoot)
       const { core } = before
-      core.newSession()
-      const closed = core.state().sessions[1].id
-      core.closeSession(closed)
-      core.newSession()
+      runAppAction(core, 'newSession')
+      runAppAction(core, 'closeSession')
+      runAppAction(core, 'newSession')
       const named = core.state().sessions[2].id
       core.renameSession(named, 'api')
-      core.newSession()
+      runAppAction(core, 'newSession')
       const rooted = core.state().sessions[3].id
       chooseAction(core, 'Set Session Root')
       core.settingsChanged('{ "session": { "withoutNameOrRootOnClose": "delete" } }')
@@ -4284,11 +4304,11 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       const before = startDeleting()
       const { core, clock, other } = before
       core.renameSession(other, 'api')
-      core.newSession()
+      runAppAction(core, 'newSession')
       const web = core.state().sessions[2].id
       core.renameSession(web, 'web')
       clock.advance(1_000)
-      core.newSession()
+      runAppAction(core, 'newSession')
       before.effects.length = 0
 
       core.quitConfirmed()
@@ -4356,16 +4376,16 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       const { core, sessionId } = startDeleting()
       core.renameSession(sessionId, 'api')
 
-      core.closeSession(sessionId)
+      runAppAction(core, 'closeSession')
 
       expect(core.state().sessions[1].status).toBe('closed')
     })
 
     it('makes one with a Root directory a Closed Session as usual', () => {
-      const { core, sessionId } = startDeleting()
+      const { core } = startDeleting()
       chooseAction(core, 'Set Session Root')
 
-      core.closeSession(sessionId)
+      runAppAction(core, 'closeSession')
 
       expect(core.state().sessions[1].status).toBe('closed')
     })
@@ -4374,7 +4394,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
     it('deletes an Unnamed one whose Root directory was cleared', () => {
       const before = startCore()
       const other = before.core.state().sessions[0].id
-      before.core.newSession()
+      runAppAction(before.core, 'newSession')
       const unnamed = before.core.state().sessions[1].id
       const { core } = relaunchWith(before.stateStore, (session) =>
         session.id === unnamed ? { ...session, rootDirectory: '/Users/me/code/api' } : session
@@ -4382,7 +4402,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
       core.settingsChanged('{ "session": { "withoutNameOrRootOnClose": "delete" } }')
       chooseAction(core, 'Clear Session Root')
 
-      core.closeSession(unnamed)
+      runAppAction(core, 'closeSession')
 
       expect(sessionIds(core)).toEqual([other])
     })
@@ -4398,8 +4418,8 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
         const { core, sessionId } = startDeleting()
         keep(core, sessionId)
 
-        core.closePane(sessionId)
-        core.closePane(sessionId)
+        runAppAction(core, 'closePane')
+        runAppAction(core, 'closePane')
 
         expect(core.state().sessions[1].status).toBe('closed')
       }
@@ -4427,13 +4447,13 @@ describe('the Command Palette', () => {
     const web = core.state().sessions[0].id
     core.renameSession(web, 'web')
     shellHost.changeWorkingDirectory(core.state().sessions[0].tabs[0].panes[0].id, '/Users/me/code/web')
-    core.newTab(web)
+    runAppAction(core, 'newTab')
     shellHost.changeWorkingDirectory(core.state().sessions[0].tabs[1].panes[0].id, '/Users/me/code/web/src')
-    core.splitPane(web, 'vertical')
+    runAppAction(core, 'splitPaneVertically')
     shellHost.changeRunningProgram(core.state().sessions[0].tabs[1].panes[1].id, 'vim')
     for (const name of ['api', 'old', undefined]) {
       clock.advance(1_000)
-      core.newSession()
+      runAppAction(core, 'newSession')
       if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
     }
     const [, api, old, unnamed] = core.state().sessions.map((session) => session.id)
@@ -4470,7 +4490,8 @@ describe('the Command Palette', () => {
 
   it('narrows with `ss ` to the Closed Sessions in cycle order too', () => {
     const { core, web } = startWithPaletteSessions()
-    core.closeSession(web)
+    chooseSession(core, web)
+    runAppAction(core, 'closeSession')
 
     expect(summarize(core.paletteResults('ss '))).toEqual([
       'session api',
@@ -4583,22 +4604,22 @@ describe('the Command Palette', () => {
 
     it('keeps a marked result where a search ranks it', () => {
       const { core, web } = startWithPaletteSessions()
-      core.focusNextSession()
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
+      runAppAction(core, 'nextSession')
       expect(core.state().currentSessionId).toBe(web)
 
       expect(summarize(core.paletteResults('tt w'))).toEqual(['tab web', 'tab vim'])
       expect(currentIn(core.paletteResults('tt w'))).toEqual(['tab vim'])
 
-      core.focusPreviousTab(web)
+      runAppAction(core, 'previousTab')
       expect(summarize(core.paletteResults('tt w'))).toEqual(['tab web', 'tab vim'])
       expect(currentIn(core.paletteResults('tt w'))).toEqual(['tab web'])
     })
 
     it("leaves the Current Session's other Tabs and the Current Tab's other Panes unmarked, under every scope", () => {
       const { core, web } = startWithPaletteSessions()
-      core.focusNextSession()
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
+      runAppAction(core, 'nextSession')
       expect(core.state().currentSessionId).toBe(web)
 
       expect(currentIn(core.paletteResults('ss '))).toEqual(['session web'])
@@ -4617,18 +4638,18 @@ describe('the Command Palette', () => {
     })
 
     it('follows the Current Session, Current Tab and Current Pane as they change', () => {
-      const { core, web } = startWithPaletteSessions()
+      const { core } = startWithPaletteSessions()
       core.settingsChanged(listingFlat)
       const [webSession] = core.state().sessions
 
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
       expect(currentIn(core.paletteResults(''))).toEqual(['session api', 'tab api', 'pane api'])
 
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
       core.focusPane(webSession.tabs[1].panes[0].id)
       expect(currentIn(core.paletteResults(''))).toEqual(['session web', 'tab src', 'pane src'])
 
-      core.focusPreviousTab(web)
+      runAppAction(core, 'previousTab')
       expect(currentIn(core.paletteResults(''))).toEqual(['session web', 'tab web', 'pane web'])
     })
   })
@@ -4728,8 +4749,8 @@ describe('the Command Palette', () => {
       const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
       const sessionId = core.state().sessions[0].id
       core.renameSession(sessionId, 'a')
-      core.splitPane(sessionId, 'vertical')
-      core.newTab(sessionId)
+      runAppAction(core, 'splitPaneVertically')
+      runAppAction(core, 'newTab')
       const [t1, t2] = core.state().sessions[0].tabs
 
       const results = core.paletteResults('').slice(0, 6)
@@ -4774,8 +4795,8 @@ describe('the Command Palette', () => {
       const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
       const web = core.state().sessions[0].id
       core.renameSession(web, 'web')
-      core.newTab(web)
-      core.splitPane(web, 'vertical')
+      runAppAction(core, 'newTab')
+      runAppAction(core, 'splitPaneVertically')
 
       const current = core.paletteResults('').filter((result) => 'current' in result && result.current)
 
@@ -4896,8 +4917,8 @@ describe('the Command Palette', () => {
 
       expect(summarize(core.paletteResults('tt '))).toEqual(['tab me'])
 
-      core.focusNextSession()
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
+      runAppAction(core, 'nextSession')
       expect(summarize(core.paletteResults('tt '))).toEqual(['tab web', 'tab vim'])
       expect(summarize(core.paletteResults('tt v'))).toEqual(['tab vim'])
       expect(summarize(core.paletteResults('me'))).toContain('tab me')
@@ -4918,23 +4939,23 @@ describe('the Command Palette', () => {
 
       expect(summarize(core.paletteResults('pp '))).toEqual(['pane me'])
 
-      core.focusNextSession()
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
+      runAppAction(core, 'nextSession')
       expect(summarize(core.paletteResults('pp '))).toEqual(['pane web', 'pane src', 'pane vim'])
       expect(summarize(core.paletteResults('pp vim'))).toEqual(['pane vim'])
       expect(summarize(core.paletteResults('me'))).toContain('pane me')
     })
 
     it('set to currentTab, narrows with `pp ` to the Panes of the Current Tab alone', () => {
-      const { core, web } = startWithPaletteSessions()
+      const { core } = startWithPaletteSessions()
       core.settingsChanged('{ "commandPalette": { "paneSearchScope": "currentTab" } }')
-      core.focusNextSession()
-      core.focusNextSession()
+      runAppAction(core, 'nextSession')
+      runAppAction(core, 'nextSession')
 
       expect(summarize(core.paletteResults('pp '))).toEqual(['pane src', 'pane vim'])
       expect(summarize(core.paletteResults('pp vim'))).toEqual(['pane vim'])
 
-      core.focusTab(web, 0)
+      runAppAction(core, 'focusTab1')
       expect(summarize(core.paletteResults('pp '))).toEqual(['pane web'])
       expect(summarize(core.paletteResults('me'))).toContain('pane me')
     })
@@ -5098,7 +5119,7 @@ describe('the Command Palette', () => {
 
   it('choosing a Pane in another Session makes that Session the Current Session with the Pane and its Tab focused', () => {
     const { core, effects, web } = startWithPaletteSessions()
-    core.focusTab(web, 0)
+    runAppAction(core, 'focusTab1', web)
     effects.length = 0
     const pane = core.paletteResults('pp ').find((result) => result.type === 'pane' && result.label === 'src')!
 
@@ -5128,8 +5149,8 @@ describe('the Command Palette', () => {
     const before = startCore()
     const api = before.core.state().sessions[0].id
     before.core.renameSession(api, 'api')
-    before.core.splitPane(api, 'vertical')
-    before.core.newSession()
+    runAppAction(before.core, 'splitPaneVertically')
+    runAppAction(before.core, 'newSession')
     const saved = before.core.state().sessions[0]
     const { core, shellHost } = relaunchWith(before.stateStore, (session) =>
       session.id === api ? { ...session, status: 'closed' } : session
@@ -5200,13 +5221,15 @@ describe("the menu bar icon's menu", () => {
   it('lists the Open Sessions and the Closed Sessions apart, each in cycle order, Unnamed Sessions by their labels', () => {
     const { core, shellHost } = startCore(undefined, keepingWithoutNameOrRoot)
     for (const name of ['web', undefined, 'api', 'zed']) {
-      core.newSession()
+      runAppAction(core, 'newSession')
       if (name) core.renameSession(core.state().sessions.at(-1)!.id, name)
     }
     const [first, , unnamed, , zed] = core.state().sessions
     shellHost.changeWorkingDirectory(first.tabs[0].panes[0].id, '/Users/me/code/api')
-    core.closeSession(first.id)
-    core.closeSession(zed.id)
+    chooseSession(core, first.id)
+    runAppAction(core, 'closeSession')
+    chooseSession(core, zed.id)
+    runAppAction(core, 'closeSession')
     shellHost.changeWorkingDirectory(unnamed.tabs[0].panes[0].id, '/tmp')
 
     expect(menuLabels(core)).toEqual({ open: ['api', 'web', 'Session 2 (/tmp)'], closed: ['zed', 'Session 1 (~/code/api)'] })
@@ -5215,7 +5238,7 @@ describe("the menu bar icon's menu", () => {
   it('shows the app with an Open Session chosen from it as the Current Session', () => {
     const { core, clock, effects } = startCore()
     const first = core.state().sessions[0].id
-    core.newSession()
+    runAppAction(core, 'newSession')
     core.hotkeyPressed()
     clock.advance(500)
     effects.length = 0
@@ -5230,7 +5253,7 @@ describe("the menu bar icon's menu", () => {
   it('reopens a Closed Session chosen from it and shows it, with no Open Sessions left', () => {
     const { core, shellHost, effects } = startCore(undefined, keepingWithoutNameOrRoot)
     const session = core.state().sessions[0]
-    core.closeSession(session.id)
+    runAppAction(core, 'closeSession')
     effects.length = 0
 
     core.menuBarSessionChosen(session.id)
@@ -5244,7 +5267,7 @@ describe("the menu bar icon's menu", () => {
   it('swaps in a Session chosen from it while the app is shown', () => {
     const { core, effects } = startCore()
     const first = core.state().sessions[0].id
-    core.newSession()
+    runAppAction(core, 'newSession')
     effects.length = 0
 
     core.menuBarSessionChosen(first)
@@ -5493,10 +5516,11 @@ describe('Activity', () => {
   it('stays when its Session closes, whose Shells keep running, so the Session reopens with it', () => {
     const { core, sessionId, tabId, left } = startWithThreePanes()
     core.settingsChanged(keepingWithoutNameOrRoot)
-    core.newSession()
+    runAppAction(core, 'newSession')
     core.notificationReceived(left)
 
-    core.closeSession(sessionId)
+    chooseSession(core, sessionId)
+    runAppAction(core, 'closeSession')
     expect(core.tabHasActivity(tabId)).toBe(true)
 
     core.reopenSession(sessionId)
@@ -5506,8 +5530,9 @@ describe('Activity', () => {
   it('is raised on a Pane of a Closed Session, whose Shell keeps running', () => {
     const { core, sessionId, tabId, left } = startWithThreePanes()
     core.settingsChanged(keepingWithoutNameOrRoot)
-    core.newSession()
-    core.closeSession(sessionId)
+    runAppAction(core, 'newSession')
+    chooseSession(core, sessionId)
+    runAppAction(core, 'closeSession')
 
     core.programStatusReported(left, { id: '', state: 'done' })
 
@@ -5516,9 +5541,10 @@ describe('Activity', () => {
 
   it("on a Closed Session's Pane shows in neither the Session label row's chips nor the Command Palette", () => {
     const { core, sessionId, left } = startWithThreePanes()
-    core.newSession()
+    runAppAction(core, 'newSession')
     const current = core.state().currentSessionId!
-    core.closeSession(sessionId)
+    chooseSession(core, sessionId)
+    runAppAction(core, 'closeSession')
 
     core.notificationReceived(left)
 
@@ -5528,8 +5554,9 @@ describe('Activity', () => {
 
   it("isn't raised on a Pane that's gone, or whose Shell has stopped, though the Shell can still report on its way out", () => {
     const { core, shellHost, sessionId, tabId, left } = startWithThreePanes()
-    core.newSession()
-    core.closeSession(sessionId)
+    runAppAction(core, 'newSession')
+    chooseSession(core, sessionId)
+    runAppAction(core, 'closeSession')
     shellHost.exit(left)
     let changes = 0
     core.onStateChange(() => (changes += 1))
@@ -5554,7 +5581,7 @@ describe('Activity', () => {
     // Open Sessions `web`, `Session 2`, `api`, `Session 4` and `Session 5`, the last one current, each holding one Pane.
     function startWithFiveSessions () {
       const started = startCore()
-      for (let count = 1; count < 5; count += 1) started.core.newSession()
+      for (let count = 1; count < 5; count += 1) runAppAction(started.core, 'newSession')
       const sessions = started.core.state().sessions
       started.core.renameSession(sessions[0].id, 'web')
       started.core.renameSession(sessions[2].id, 'api')
@@ -5599,7 +5626,7 @@ describe('Activity', () => {
     it('shows while a Pane of another shown Tab has Activity, alongside that Tab', () => {
       const { core } = startCore()
       const sessionId = core.state().sessions[0].id
-      core.newTab(sessionId)
+      runAppAction(core, 'newTab')
       const first = core.state().sessions[0].tabs[0]
 
       core.notificationReceived(first.panes[0].id)
@@ -5611,9 +5638,9 @@ describe('Activity', () => {
     it('shows while only a Hidden Tab has Activity, alongside the Hidden Tabs count', () => {
       const { core } = startCore()
       const sessionId = core.state().sessions[0].id
-      core.newTab(sessionId)
-      core.focusTab(sessionId, 0)
-      core.hideTab(sessionId)
+      runAppAction(core, 'newTab')
+      runAppAction(core, 'focusTab1')
+      runAppAction(core, 'hideTab')
       const hidden = core.state().sessions[0].tabs.find((tab) => tab.hidden)!
 
       core.notificationReceived(hidden.panes[0].id)
@@ -5624,7 +5651,7 @@ describe('Activity', () => {
 
     it("shows the Session's own Activity only, and goes once its last Pane with Activity loses it", () => {
       const { core, sessionId, left } = startWithThreePanes()
-      core.newSession()
+      runAppAction(core, 'newSession')
       const other = core.state().currentSessionId!
 
       core.notificationReceived(left)
@@ -5637,8 +5664,9 @@ describe('Activity', () => {
 
     it('never shows for a Closed Session, whose Activity shows only in the Activity Sidebar', () => {
       const { core, sessionId, left } = startWithThreePanes()
-      core.newSession()
-      core.closeSession(sessionId)
+      runAppAction(core, 'newSession')
+      chooseSession(core, sessionId)
+      runAppAction(core, 'closeSession')
 
       core.notificationReceived(left)
 
@@ -5659,9 +5687,9 @@ describe('Activity', () => {
         const sessionId = core.state().currentSessionId!
         core.renameSession(sessionId, name)
         tabs.forEach(([title, programs], position) => {
-          if (position > 0) core.newTab(sessionId)
+          if (position > 0) runAppAction(core, 'newTab')
           const tab = core.state().sessions.find((session) => session.id === sessionId)!.tabs[position]
-          for (let count = 1; count < programs.length; count += 1) core.splitPane(sessionId, 'vertical')
+          for (let count = 1; count < programs.length; count += 1) runAppAction(core, 'splitPaneVertically')
           const panes = core.state().sessions.flatMap((session) => session.tabs).find(({ id }) => id === tab.id)!.panes
           panes.forEach((pane, index) => {
             shellHost.changeRunningProgram(pane.id, programs[index])
@@ -5672,9 +5700,9 @@ describe('Activity', () => {
         return sessionId
       }
       const blind = fill('blind', [['editor', ['vim', 'zsh']], ['tests', ['vitest']]])
-      core.newSession()
+      runAppAction(core, 'newSession')
       const infra = fill('infra', [['terraform', ['plan', 'apply']], ['logs', ['tail']]])
-      core.newSession()
+      runAppAction(core, 'newSession')
       const programOf = (paneId: string) => Object.keys(paneIds).find((program) => paneIds[program] === paneId)
       // Each row indented by its level, a row standing for a Pane followed by the Pane's program, and a group's heading in
       // brackets.
@@ -5696,7 +5724,8 @@ describe('Activity', () => {
 
     it("lists a Closed Session's Panes with Activity under a Closed Sessions heading, after the Open Sessions", () => {
       const { core, sidebar, raise, infra } = startWithTwoBusySessions()
-      core.closeSession(infra)
+      core.keyboardShortcutsChanged(closeSessionBound)
+      core.keyPressed(infra, closeSessionKey)
 
       raise('plan', 'vitest')
 
@@ -5705,7 +5734,8 @@ describe('Activity', () => {
 
     it('leaves out the Open Sessions heading while no Open Session has a Pane with Activity', () => {
       const { core, sidebar, raise, infra } = startWithTwoBusySessions()
-      core.closeSession(infra)
+      core.keyboardShortcutsChanged(closeSessionBound)
+      core.keyPressed(infra, closeSessionKey)
 
       raise('plan')
 
@@ -5714,7 +5744,8 @@ describe('Activity', () => {
 
     it("choosing a Closed Session's Pane reopens the Session with the Pane as the Current Pane, clearing its Activity", () => {
       const { core, sidebar, raise, infra, paneIds } = startWithTwoBusySessions()
-      core.closeSession(infra)
+      core.keyboardShortcutsChanged(closeSessionBound)
+      core.keyPressed(infra, closeSessionKey)
       raise('plan')
 
       core.activitySidebarPaneChosen(paneIds.plan)
@@ -5764,9 +5795,9 @@ describe('Activity', () => {
 
     it("marks every row of a Hidden Tab: the Tab's own row, its heading, and its Panes' rows with or without a heading", () => {
       const { core, blind, infra, raise, sidebar } = startWithTwoBusySessions()
-      core.hideTab(blind)
-      core.focusTab(infra, 0)
-      core.hideTab(infra)
+      runAppAction(core, 'hideTab', blind)
+      runAppAction(core, 'focusTab1', infra)
+      runAppAction(core, 'hideTab', infra)
       const marked = () => {
         const hidden = core.activitySidebarRows().map((row) => row.hiddenTab === true)
         return sidebar().map((row, index) => (hidden[index] ? `${row} (hidden)` : row))
@@ -5887,7 +5918,7 @@ describe('Activity', () => {
   it("marks the Command Palette's Session, Tab and Pane results that have it, flat, nested and hidden", () => {
     const { core, sessionId, tabId, left, topRight } = startWithThreePanes()
     core.settingsChanged(listingFlat)
-    core.newSession()
+    runAppAction(core, 'newSession')
     core.notificationReceived(left)
     const withActivity = (results: PaletteResult[]) =>
       results.flatMap((result) => {
@@ -5978,8 +6009,7 @@ describe('the Activity sound', () => {
     lostFocus.core.notificationReceived(lostFocus.left)
 
     const atLogin = startCore(undefined, '{ "loginLaunch": { "withNoOpenSessions": "new" } }', true)
-    const sessionId = atLogin.core.state().sessions[0].id
-    atLogin.core.splitPane(sessionId, 'vertical')
+    runAppAction(atLogin.core, 'splitPaneVertically')
     const [left] = atLogin.core.state().sessions[0].tabs[0].panes.map((pane) => pane.id)
     atLogin.core.notificationReceived(left)
 
@@ -6492,9 +6522,9 @@ describe('Workflows', () => {
 
   describe('in a new Tab, by default', () => {
     it('opens the Tab as New Tab does, in the directory tab.startDirectory picks', () => {
-      const { core, shellHost, sessionId, firstPane } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
+      const { core, shellHost, firstPane } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
       shellHost.changeWorkingDirectory(firstPane, '/Users/me/blind')
-      core.setSessionRoot(sessionId)
+      runAppAction(core, 'setSessionRoot')
       shellHost.changeWorkingDirectory(firstPane, '/Users/me/blind/src')
 
       startWorkflow(core, 'Test')
@@ -6805,14 +6835,14 @@ describe('Workflows', () => {
     })
 
     it('acts on its own Tab after the user moves to another Tab', () => {
-      const { core, shellHost, clock, sessionId } = startWithWorkflows(
+      const { core, shellHost, clock } = startWithWorkflows(
         undefined,
         workflowWith('Dev', { type: 'npm run dev' }, { action: 'splitPaneHorizontally' }, { action: 'hideTab' })
       )
 
       startWorkflow(core, 'Dev')
       const pane = newestPane(core)
-      core.focusTab(sessionId, 0)
+      runAppAction(core, 'focusTab1')
       shellHost.print(pane)
       clock.advance(500)
 
@@ -6875,15 +6905,15 @@ describe('Workflows', () => {
 
   describe('its own Tab', () => {
     it('keeps typing into the Tab it started in after the user moves to another Tab and Session', () => {
-      const { core, shellHost, clock, sessionId, firstPane } = startWithWorkflows(
+      const { core, shellHost, clock, firstPane } = startWithWorkflows(
         undefined,
         workflowFile('Test', 'npm test')
       )
 
       startWorkflow(core, 'Test')
       const pane = newestPane(core)
-      core.focusTab(sessionId, 0)
-      core.newSession()
+      runAppAction(core, 'focusTab1')
+      runAppAction(core, 'newSession')
       shellHost.print(pane)
       shellHost.print(firstPane)
       clock.advance(500)
@@ -6904,7 +6934,7 @@ describe('Workflows', () => {
     })
 
     it('stops once its Session closes, as its Panes then report no output to wait on', () => {
-      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+      const { core, shellHost, clock, effects } = startWithWorkflows(
         undefined,
         workflowFile('Test', 'npm ci', 'npm test')
       )
@@ -6913,7 +6943,7 @@ describe('Workflows', () => {
       const pane = newestPane(core)
       shellHost.print(pane)
       clock.advance(500)
-      core.closeSession(sessionId)
+      runAppAction(core, 'closeSession')
       clock.advance(60_000)
 
       expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
@@ -6921,11 +6951,11 @@ describe('Workflows', () => {
     })
 
     it('stops once the Pane it waits on closes', () => {
-      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+      const { core, shellHost, clock, effects } = startWithWorkflows(
         '{ "workflow": { "tab": "current" } }',
         workflowFile('Test', 'npm test')
       )
-      core.splitPane(sessionId, 'vertical')
+      runAppAction(core, 'splitPaneVertically')
       const pane = core.state().sessions[0].tabs[0].focusedPaneId
 
       startWorkflow(core, 'Test')

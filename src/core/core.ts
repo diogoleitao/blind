@@ -448,8 +448,6 @@ export interface Core {
   // Quitting asks for confirmation first when it deletes Sessions, or, while it ends the Shells, when Closed Sessions run
   // programs.
   quitRequested(): void;
-  // Quits and ends every Shell, asking first when programs are running or Sessions are deleted.
-  quitAndEndShellsRequested(): void;
   // Asked from outside, e.g. after a new copy of Blind is installed, so always confirmed, as quitting is.
   restartRequested(): void;
   // Deletes the Sessions quitting deletes and saves. The Shells run on unless `endShells` says, which defaults to what
@@ -520,9 +518,6 @@ export interface Core {
   // What the Command Palette lists for the Build, for a query: the app's version and commit, then Blind Spot's when its
   // commit differs. A Blind Spot that reports no Build adds nothing, as there would be nothing to copy.
   buildResults(query: string): PaletteResult[];
-  // Opens an Unnamed Session with one Tab at the home directory and makes it the Current Session, showing the app if
-  // it's hidden.
-  newSession(): void;
   // Opens a Closed Session again as the Current Session, restoring it as Restore does. One closed through its last Tab
   // gets a fresh Tab at the home directory when the tab.startDirectory setting is home, and otherwise at its Root
   // directory, or the home directory without one.
@@ -535,46 +530,12 @@ export interface Core {
   // Gives the Session a name, freeing its label number. A name another Session holds gets the smallest free number from
   // 2, e.g. `api 2`, so names stay unique; a blank name changes nothing.
   renameSession(sessionId: SessionId, name: string): void;
-  // Makes the current Pane's working directory the Session's Root directory. An Unnamed Session is named after the
-  // last segment of its path, as `renameSession` names it, even when it already had this Root directory.
-  setSessionRoot(sessionId: SessionId): void;
-  clearSessionRoot(sessionId: SessionId): void;
-  // Makes an Open Session a Closed Session at once, stopping its Shells and keeping its Tabs and Panes for Restore.
-  closeSession(sessionId: SessionId): void;
-  // Deleting always asks for confirmation first.
-  deleteRequested(sessionId: SessionId): void;
   // Removes the Session, Open or Closed, for good, with its scrollback, stopping its Shells.
   deleteConfirmed(sessionId: SessionId): void;
-  // Both move the Current Session through the Open Sessions in cycle order, wrapping around.
-  focusPreviousSession(): void;
-  focusNextSession(): void;
-  // Opens a Tab after the others and focuses it, in the directory the tab.startDirectory setting picks.
-  newTab(sessionId: SessionId): void;
-  // Focuses the shown Tab at a zero-based position among the shown Tabs, if there is one.
-  focusTab(sessionId: SessionId, position: number): void;
-  // Both wrap around between the first and last shown Tab, passing over the Hidden Tabs.
-  focusPreviousTab(sessionId: SessionId): void;
-  focusNextTab(sessionId: SessionId): void;
   // Fixes the Tab's title until it's cleared; a blank title clears it.
   renameTab(tabId: TabId, title: string): void;
-  // The Tab's title follows its focused Pane again.
-  clearTabTitle(tabId: TabId): void;
-  // Makes the Session's focused Tab a Hidden Tab, focusing the shown Tab that takes its place, or the new last shown
-  // Tab. The Session's only shown Tab stays shown.
-  hideTab(sessionId: SessionId): void;
-  // Splits the focused Pane in two, starting the new half's Shell in the directory the pane.startDirectory setting
-  // picks, and focuses it.
-  splitPane(sessionId: SessionId, direction: SplitDirection): void;
-  // Closes the focused Pane and stops its Shell, following the same chain as the Shell exiting. A Pane whose Shell runs a
-  // program asks for confirmation first.
-  closePane(sessionId: SessionId): void;
-  // Closes the Pane and stops its Shell, as `closePane` does without asking.
+  // Closes the Pane and stops its Shell, as Close Pane does without asking.
   closePaneConfirmed(paneId: PaneId): void;
-  // Both move through the focused Tab's Panes in layout order, wrapping around between the first and last.
-  focusPreviousPane(sessionId: SessionId): void;
-  focusNextPane(sessionId: SessionId): void;
-  // Moves to the Pane across the focused Pane's edge, if there is one.
-  focusPaneInDirection(sessionId: SessionId, direction: FocusDirection): void;
   // Runs the action the key is bound to on the Session whose window it was pressed in, answering whether one was, so
   // the Pane's terminal gets the key only when none was. Cmd and the key left of 1 always work the Session Switcher.
   keyPressed(sessionId: SessionId, keyPress: KeyPress): boolean;
@@ -1036,16 +997,11 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return panesIn(state).find((pane) => pane.id === paneId)
   }
 
-  // Runs `act` on the Session's focused Tab, as the App Actions on the Current Tab do; nothing without one.
-  function withFocusedTabOf (sessionId: SessionId, act: (tab: Tab) => void) {
-    const tab = focusedTabOf(sessionId)
-    if (tab) act(tab)
-  }
-
   function sessionOfTab (tabId: TabId) {
     return state.sessions.find((session) => session.tabs.some((tab) => tab.id === tabId))
   }
 
+  // Moves through the Tab's Panes in layout order, wrapping around between the first and last.
   function focusPaneBy (tab: Tab, offset: number) {
     updateTab(tab.id, (tab) => {
       const count = tab.panes.length
@@ -1054,6 +1010,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     })
   }
 
+  // Moves to the Pane across the focused Pane's edge, if there is one.
   function focusPaneTowards (tab: Tab, direction: FocusDirection) {
     updateTab(tab.id, (tab) => {
       const neighbour = neighbourOf(tab.layout, tab.focusedPaneId, direction)
@@ -1081,7 +1038,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     })
   }
 
-  // Closes the Tab's focused Pane, asking first when it runs a program.
+  // Closes the Tab's focused Pane, following the same chain as its Shell exiting, asking first when it runs a program.
   function closeFocusedPaneOf (tab: Tab) {
     const program = programRunningIn(focusedPane(tab))
     if (program !== undefined) return emit({ type: 'confirmClosePane', paneId: tab.focusedPaneId, program })
@@ -1279,7 +1236,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     return { id: nextId('tab'), panes: [pane], layout: { type: 'pane', paneId: pane.id }, focusedPaneId: pane.id }
   }
 
-  // Moves through the shown Tabs, passing over the Hidden Tabs.
+  // Moves through the shown Tabs, passing over the Hidden Tabs and wrapping around between the first and last.
   function focusTabBy (sessionId: SessionId, offset: number) {
     updateSession(sessionId, (session) => {
       const shown = shownTabs(session.tabs)
@@ -1548,8 +1505,9 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     if (appShown) emit({ type: 'showSession', sessionId })
   }
 
-  // Consecutive presses keep the order from the first one, so that marking each Session as used on the way doesn't
-  // re-sort the `recent` order under them. Each Session swapped in shows the Session Banner in the banner cycle mode.
+  // Moves the Current Session through the Open Sessions in cycle order, wrapping around. Consecutive presses keep the
+  // order from the first one, so that marking each Session as used on the way doesn't re-sort the `recent` order under
+  // them. Each Session swapped in shows the Session Banner in the banner cycle mode.
   function focusSessionBy (offset: number) {
     const order = cycleStreak ?? sessionsInCycleOrder().map((session) => session.id)
     const open = order.filter((sessionId) => findSession(sessionId)?.status === 'open')
@@ -2023,7 +1981,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     const sessionId = state.currentSessionId
     if (sessionId === undefined) return
     const inNewTab = settings.workflow.tab === 'new'
-    if (inNewTab) core.newTab(sessionId)
+    if (inNewTab) openNewTab(sessionId)
     const tab = focusedTabOf(sessionId)
     if (!tab) return
     if (inNewTab) return runWorkflowIn(tab, workflow, values, true)
@@ -2163,6 +2121,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
   // given some.
   const appActionRunners: AppActionRunners = {
     openCommandPalette: (tab) => emit({ type: 'openPalette', sessionId: sessionIdOf(tab) }),
+    // Opens an Unnamed Session with one Tab at the home directory as the Current Session, showing the app if it's hidden.
     newSession: () => {
       addSession()
       if (appShown) emit({ type: 'showSession', sessionId: state.currentSessionId! })
@@ -2284,7 +2243,6 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       emit({ type: 'hideApp' })
     }),
     quitRequested: command(() => confirmQuit({})),
-    quitAndEndShellsRequested: command(() => confirmQuit({ andEndShells: true })),
     restartRequested: command(() => confirmQuit({ restart: true })),
     quitConfirmed: command(({ endShells = settings.shell.onQuit === 'end' } = {}) => {
       deleteSessionsOnQuit()
@@ -2381,7 +2339,6 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
       themeImportToSave = undefined
       emit({ type: 'writeThemeFile', fileName, text })
     }),
-    newSession: command(appActionRunners.newSession),
     reopenSession: command(reopenSession),
     menuBarSessionChosen: command((sessionId) => {
       if (!findSession(sessionId)) return
@@ -2390,27 +2347,13 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
     }),
     menuBarActionChosen: command((action) => runAppAction(action, currentTab())),
     renameSession: command(renameSessionTo),
-    setSessionRoot: command((sessionId) => withFocusedTabOf(sessionId, setSessionRootFrom)),
-    clearSessionRoot: command(clearSessionRootOf),
-    closeSession: command(closeSessionNow),
-    deleteRequested: command(requestDelete),
     deleteConfirmed: command((sessionId) => {
       const session = findSession(sessionId)
       if (session) deleteSession(session)
     }),
-    focusPreviousSession: () => focusSessionBy(-1),
-    focusNextSession: () => focusSessionBy(1),
-    newTab: command(openNewTab),
-    splitPane: command((sessionId, direction) => withFocusedTabOf(sessionId, (tab) => splitPaneIn(tab, direction))),
-    closePane: command((sessionId) => withFocusedTabOf(sessionId, closeFocusedPaneOf)),
     closePaneConfirmed: command((paneId) => {
       if (findPane(paneId)) closePaneNow(paneId)
     }),
-    focusPreviousPane: command((sessionId) => withFocusedTabOf(sessionId, (tab) => focusPaneBy(tab, -1))),
-    focusNextPane: command((sessionId) => withFocusedTabOf(sessionId, (tab) => focusPaneBy(tab, 1))),
-    focusPaneInDirection: command((sessionId, direction) =>
-      withFocusedTabOf(sessionId, (tab) => focusPaneTowards(tab, direction))
-    ),
     // Not a command itself, so that cycling Sessions by shortcut keeps its run of presses going.
     keyPressed (sessionId, keyPress) {
       if (isSessionCycleKey(keyPress)) {
@@ -2443,12 +2386,7 @@ export function createCore ({ shellHost, stateStore, clock, homeDirectory, build
         tabs: session.tabs.map((tab) => (hasPane(tab, paneId) ? withFocusedPane(tab, paneId) : tab)),
       }))
     }),
-    focusTab: command(focusTabAt),
-    focusPreviousTab: command((sessionId) => focusTabBy(sessionId, -1)),
-    focusNextTab: command((sessionId) => focusTabBy(sessionId, 1)),
     renameTab: command(renameTabTo),
-    clearTabTitle: command((tabId) => updateTab(tabId, clearTitle)),
-    hideTab: command((sessionId) => withFocusedTabOf(sessionId, hideTabNow)),
     tabTitle (tabId) {
       const tab = findTab(tabId)
       return tab && titleOf(tab)
