@@ -138,6 +138,17 @@ function startWithThreePanes () {
   return { ...started, sessionId, tabId: tab.id, left, topRight, bottomRight }
 }
 
+// The three Panes of startWithThreePanes() in a Closed Session, kept rather than deleted, and the new Current Session's id.
+function startWithClosedSession () {
+  const started = startWithThreePanes()
+  started.core.settingsChanged(keepingWithoutNameOrRoot)
+  runAppAction(started.core, 'newSession')
+  const current = started.core.state().currentSessionId!
+  chooseSession(started.core, started.sessionId)
+  runAppAction(started.core, 'closeSession')
+  return { ...started, current }
+}
+
 describe('starting', () => {
   it('starts shown', () => {
     const { shown } = startCore()
@@ -5730,6 +5741,7 @@ describe('Activity', () => {
   })
 
   it('stays when its Session closes, whose Shells keep running, so the Session reopens with it', () => {
+    // Not startWithClosedSession(): the Activity has to be raised before the Session closes.
     const { core, sessionId, tabId, left } = startWithThreePanes()
     core.settingsChanged(keepingWithoutNameOrRoot)
     runAppAction(core, 'newSession')
@@ -5744,11 +5756,7 @@ describe('Activity', () => {
   })
 
   it('is raised on a Pane of a Closed Session, whose Shell keeps running', () => {
-    const { core, sessionId, left } = startWithThreePanes()
-    core.settingsChanged(keepingWithoutNameOrRoot)
-    runAppAction(core, 'newSession')
-    chooseSession(core, sessionId)
-    runAppAction(core, 'closeSession')
+    const { core, left } = startWithClosedSession()
 
     core.programStatusReported(left, { id: '', state: 'done' })
 
@@ -5756,12 +5764,7 @@ describe('Activity', () => {
   })
 
   it("on a Closed Session's Pane shows in neither the Session label row's chips nor the Command Palette", () => {
-    const { core, sessionId, left } = startWithThreePanes()
-    core.settingsChanged(keepingWithoutNameOrRoot)
-    runAppAction(core, 'newSession')
-    const current = core.state().currentSessionId!
-    chooseSession(core, sessionId)
-    runAppAction(core, 'closeSession')
+    const { core, current, left } = startWithClosedSession()
 
     core.notificationReceived(left)
 
@@ -5771,11 +5774,7 @@ describe('Activity', () => {
   })
 
   it("isn't raised on a Pane that's gone, or whose Shell has stopped, though the Shell can still report on its way out", () => {
-    const { core, shellHost, sessionId, left } = startWithThreePanes()
-    core.settingsChanged(keepingWithoutNameOrRoot)
-    runAppAction(core, 'newSession')
-    chooseSession(core, sessionId)
-    runAppAction(core, 'closeSession')
+    const { core, shellHost, sessionId, left } = startWithClosedSession()
     shellHost.exit(left)
     expect(core.state().sessions.find((session) => session.id === sessionId)!.status).toBe('closed')
     expect(paneIdsIn(core, sessionId)).toContain(left)
@@ -5885,12 +5884,7 @@ describe('Activity', () => {
     })
 
     it('never shows for a Closed Session, whose Activity shows only in the Activity Sidebar', () => {
-      const { core, windowMessages, sessionId, left } = startWithThreePanes()
-      core.settingsChanged(keepingWithoutNameOrRoot)
-      runAppAction(core, 'newSession')
-      const current = core.state().currentSessionId!
-      chooseSession(core, sessionId)
-      runAppAction(core, 'closeSession')
+      const { core, windowMessages, current, left } = startWithClosedSession()
       windowMessages.length = 0
 
       core.notificationReceived(left)
