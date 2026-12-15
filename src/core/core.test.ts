@@ -5757,6 +5757,7 @@ describe('Activity', () => {
 
   it("on a Closed Session's Pane shows in neither the Session label row's chips nor the Command Palette", () => {
     const { core, sessionId, left } = startWithThreePanes()
+    core.settingsChanged(keepingWithoutNameOrRoot)
     runAppAction(core, 'newSession')
     const current = core.state().currentSessionId!
     chooseSession(core, sessionId)
@@ -5764,6 +5765,7 @@ describe('Activity', () => {
 
     core.notificationReceived(left)
 
+    expect(activitySidebar(core)).toContainEqual(expect.objectContaining({ paneId: left }))
     expect(sessionView(core, current).activityChips).toEqual([])
     expect(core.paletteResults('').some((result) => 'activity' in result && result.activity)).toBe(false)
   })
