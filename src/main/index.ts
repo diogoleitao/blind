@@ -24,7 +24,8 @@ import { isSessionCycleKey } from '../core/key-bindings'
 import type { PaneId, SessionId } from '../core/state'
 import type { ThemeSource } from '../core/theme-import'
 import { build } from '../shared/build'
-import { channels, type PalettePrompt, type TerminalSize } from '../shared/ipc'
+import type { PalettePrompt } from '../core/window-messages'
+import { channels, type TerminalSize, type WindowMessage } from '../shared/ipc'
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
 import { createActivitySoundPlayer } from './activity-sound'
 import { applicationMenuTemplate } from './application-menu'
@@ -207,17 +208,21 @@ app.whenReady().then(async () => {
     }
   }
 
+  // Every message a window is told goes on its one channel.
+  function tell (page: WebContents, message: WindowMessage) {
+    page.send(channels.windowMessage, message)
+  }
+
   // A window cycling has just made for the Session is still loading, so the banner waits for its page, and is dropped
   // if another press has swapped the window out by then.
-  function showSessionBanner (sessionId: SessionId) {
+  function showSessionBanner (sessionId: SessionId, label: string) {
     const window = windows.get(sessionId)
-    const label = core.shortSessionLabel(sessionId)
-    if (!window || label === undefined) return
-    const send = () => {
-      if (!window.isDestroyed() && window.isVisible()) window.webContents.send(channels.showSessionBanner, label)
+    if (!window) return
+    const show = () => {
+      if (!window.isDestroyed() && window.isVisible()) tell(window.webContents, { type: 'showSessionBanner', label })
     }
-    if (window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
-    else send()
+    if (window.webContents.isLoading()) window.webContents.once('did-finish-load', show)
+    else show()
   }
 
   // With no window left on screen, e.g. once the last Open Session's window closed, there's nothing to fade.
@@ -267,36 +272,16 @@ app.whenReady().then(async () => {
   core.onEffect((effect) => {
     if (effect.type === 'closeWindow') closeWindow(effect.sessionId)
     if (effect.type === 'showApp') showWindow(windowFor(effect.sessionId))
-    if (effect.type === 'openPalette') windows.get(effect.sessionId)?.webContents.send(channels.openPalette)
-    if (effect.type === 'toggleActivitySidebar') {
-      windows.get(effect.sessionId)?.webContents.send(channels.toggleActivitySidebar)
-    }
     if (effect.type === 'hideApp') hideApp()
     if (effect.type === 'showSession') swapToWindow(effect.sessionId)
-    if (effect.type === 'showSessionBanner') showSessionBanner(effect.sessionId)
-    if (effect.type === 'showSessionSwitcher') {
-      windows.get(effect.sessionId)?.webContents.send(channels.showSessionSwitcher, effect.view)
-    }
-    if (effect.type === 'hideSessionSwitcher') {
-      windows.get(effect.sessionId)?.webContents.send(channels.hideSessionSwitcher)
-    }
-    if (effect.type === 'closePalette') windows.get(effect.sessionId)?.webContents.send(channels.closePalette)
+    if (effect.type === 'showSessionBanner') showSessionBanner(effect.sessionId, effect.label)
     if (effect.type === 'confirmQuit') confirmQuit(effect)
     if (effect.type === 'saveForQuit') quitUnasked(effect)
     if (effect.type === 'shellsLost') shellsLost()
     if (effect.type === 'confirmDelete') confirmDelete(effect)
     if (effect.type === 'confirmClosePane') confirmClosePane(effect)
-    if (
-      effect.type === 'askSessionName' ||
-      effect.type === 'askTabTitle' ||
-      effect.type === 'askWorkflowValue' ||
-      effect.type === 'askWorkflowName'
-    ) {
-      windows.get(effect.sessionId)?.webContents.send(channels.promptPalette, effect)
-    }
     if (effect.type === 'openSettingsFile') openFile(settingsFile)
     if (effect.type === 'openKeyboardShortcutsFile') openFile(keyboardShortcutsFile)
-    if (effect.type === 'pickSetting') windows.get(effect.sessionId)?.webContents.send(channels.pickSetting)
     if (effect.type === 'settingsRejected') {
       notify('Some settings were rejected', `${effect.settings.join(', ')} in settings.jsonc use their defaults.`)
     }
@@ -319,21 +304,10 @@ app.whenReady().then(async () => {
       )
     }
     if (effect.type === 'writeSettings') writeSettings(effect.text)
-    if (effect.type === 'pickTheme') windows.get(effect.sessionId)?.webContents.send(channels.pickTheme)
     if (effect.type === 'applyMenuBarIcon') menuBarIcon.show(effect.icon)
-    if (effect.type === 'pickMenuBarIcon') {
-      windows.get(effect.sessionId)?.webContents.send(channels.pickMenuBarIcon, core.menuBarIcon())
-    }
     if (effect.type === 'playActivitySound') activitySoundPlayer.play(effect.sound)
-    if (effect.type === 'pickActivitySound') {
-      windows.get(effect.sessionId)?.webContents.send(channels.pickActivitySound, core.settings().activity.sound)
-    }
-    if (effect.type === 'pickBuild') windows.get(effect.sessionId)?.webContents.send(channels.pickBuild)
     if (effect.type === 'pickThemeImport') {
       pickFileToImport(effect.sessionId, 'Import Theme', (source) => core.themeImportPicked(effect.sessionId, source))
-    }
-    if (effect.type === 'showThemeImport') {
-      windows.get(effect.sessionId)?.webContents.send(channels.showThemeImport, effect.themeImport)
     }
     if (effect.type === 'writeThemeFile') {
       const saved = themeFiles.write(effect.fileName, effect.text)
@@ -348,43 +322,26 @@ app.whenReady().then(async () => {
       savedForQuit = true
       app.quit()
     }
-    if (effect.type === 'findInPane') windows.get(effect.sessionId)?.webContents.send(channels.findInPane, effect.paneId)
-    // The Pane's headless terminal in Blind Spot clears its screen too, so a window reopened onto the Shell shows it so.
-    if (effect.type === 'clearScreen') {
-      windows.get(effect.sessionId)?.webContents.send(channels.clearScreen, effect.paneId)
-      shellHost.clearScreen(effect.paneId)
-    }
-    if (effect.type === 'copy') windows.get(effect.sessionId)?.webContents.send(channels.copy)
+    if (effect.type === 'clearHeadlessScreen') shellHost.clearScreen(effect.paneId)
     // The clipboard is read asynchronously; a window that closed meanwhile gets nothing.
     if (effect.type === 'paste') {
-      clipboard.readText().then((text) => windows.get(effect.sessionId)?.webContents.send(channels.paste, text))
+      clipboard.readText().then((text) => {
+        const window = windows.get(effect.sessionId)
+        if (window && !window.isDestroyed()) tell(window.webContents, { type: 'paste', text })
+      })
     }
-    if (effect.type === 'copyToClipboard') {
-      clipboard.writeText(effect.text)
-      windows.get(effect.sessionId)?.webContents.send(channels.showCopyBanner)
-    }
+    if (effect.type === 'copyToClipboard') clipboard.writeText(effect.text)
     if (effect.type === 'savePalettePosition') palettePositionFile.save(effect.position)
     if (effect.type === 'clearPalettePosition') palettePositionFile.clear()
-    if (effect.type === 'pickWorkflow') windows.get(effect.sessionId)?.webContents.send(channels.pickWorkflow)
     if (effect.type === 'workflowsRejected') {
       notify('Some Workflows were rejected', `Files skipped: ${effect.rejected.join(', ')}.`)
     }
     if (effect.type === 'confirmWorkflow') confirmWorkflow(effect)
-    if (effect.type === 'workflowStopped') {
-      const text = `${effect.workflow} stopped at Step ${effect.step}`
-      windows.get(effect.sessionId)?.webContents.send(channels.showBanner, text)
-    }
     if (effect.type === 'createWorkflowFile') createWorkflowFile(effect)
-    if (effect.type === 'workflowNotCreated') {
-      windows.get(effect.sessionId)?.webContents.send(channels.showBanner, workflowNotCreatedText(effect))
-    }
     if (effect.type === 'pickWorkflowImport') {
       pickFileToImport(effect.sessionId, 'Import Workflow', (source) =>
         core.workflowImportPicked(effect.sessionId, source)
       )
-    }
-    if (effect.type === 'showWorkflowImport') {
-      windows.get(effect.sessionId)?.webContents.send(channels.showWorkflowImport, effect.workflowImport)
     }
     if (effect.type === 'writeWorkflowFile') writeWorkflowFile(effect)
   })
@@ -399,12 +356,6 @@ app.whenReady().then(async () => {
     }
     workflowFiles.writeSchema()
     openForEditing(join(workflowFiles.directory, fileName))
-  }
-
-  function workflowNotCreatedText (effect: Extract<Effect, { type: 'workflowNotCreated' }>) {
-    if (effect.reason === 'noFileName') return `${effect.name} has no letter or digit to name its file after`
-    if (effect.reason === 'nameTaken') return `A Workflow named ${effect.name} exists already`
-    return `${effect.fileName} exists already in the workflows folder`
   }
 
   // Each window's terminals keep what the lost Shells printed, marked off from the fresh Shell's output as a restored
@@ -500,7 +451,7 @@ app.whenReady().then(async () => {
               resolve()
             }
             scrollbackFlushes.set(page, done)
-            page.send(channels.flushScrollback)
+            tell(page, { type: 'flushScrollback' })
           })
       )
     )
@@ -544,8 +495,8 @@ app.whenReady().then(async () => {
         },
       }
       page.once('destroyed', cancel)
-      if (page.isLoading()) page.once('did-finish-load', () => page.send(channels.askQuit, asked))
-      else page.send(channels.askQuit, asked)
+      if (page.isLoading()) page.once('did-finish-load', () => tell(page, { type: 'askQuit', asked }))
+      else tell(page, { type: 'askQuit', asked })
     })
   }
 
@@ -710,7 +661,7 @@ app.whenReady().then(async () => {
   // A message for a Session with no window, e.g. one whose window isn't made until it's first shown, is dropped.
   core.onWindowMessage((sessionId, message) => {
     const window = windows.get(sessionId)
-    if (window && !window.isDestroyed()) window.webContents.send(channels.windowMessage, message)
+    if (window && !window.isDestroyed()) tell(window.webContents, message)
   })
 
   ipcMain.on(channels.focusPane, (_event, paneId: PaneId) => core.focusPane(paneId))
@@ -746,10 +697,10 @@ app.whenReady().then(async () => {
   ipcMain.handle(channels.attachPane, async (event, paneId: PaneId, size: TerminalSize) => {
     const page = event.sender
     const restored = shellHost.isWindowless(paneId) ? undefined : restoredOutput(paneId)
-    if (restored !== undefined) page.send(channels.paneData, paneId, restored)
+    if (restored !== undefined) tell(page, { type: 'paneData', paneId, data: restored })
     shellHost.resize(paneId, size)
     const onData = (data: string) => {
-      if (!page.isDestroyed()) page.send(channels.paneData, paneId, data)
+      if (!page.isDestroyed()) tell(page, { type: 'paneData', paneId, data })
     }
     attachedTo(page).set(paneId, onData)
     await shellHost.attach(paneId, onData)

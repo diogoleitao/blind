@@ -14,7 +14,7 @@ import { isNotification, notificationOscs, programStatus, programStatusSupported
 import { clearScreen } from '../core/clear-screen'
 import { mixColours, withOpacity } from '../core/colours'
 import { defaultSettings } from '../core/config'
-import type { KindMarker, PaletteResult, QuitSession, SessionSwitcherView, ShownWorkflowImport } from '../core/core'
+import type { KindMarker, PaletteResult, QuitSession } from '../core/core'
 import { invalidMark } from '../core/editable-settings'
 import { matchCountText } from '../core/find-in-pane'
 import { isSessionCycleKey, type KeyPress } from '../core/key-bindings'
@@ -26,9 +26,15 @@ import type { PaneId } from '../core/state'
 import { terminalInput } from '../core/terminal-keys'
 import { ansiColourNames, type ReadyThemeImport, type ThemeImport, themeImportRefusalMessage } from '../core/theme-import'
 import { type Colour, defaultTheme, type Theme } from '../core/themes'
-import type { SessionView, WindowSettings } from '../core/window-messages'
+import type {
+  PalettePrompt,
+  SessionSwitcherView,
+  SessionView,
+  ShownWorkflowImport,
+  WindowSettings,
+} from '../core/window-messages'
 import { workflowImportRefusalMessage } from '../core/workflows'
-import type { BlindApi, PalettePrompt, WindowMessage } from '../shared/ipc'
+import type { BlindApi, WindowMessage } from '../shared/ipc'
 import { programLabel, type QuitPrompt, quitPromptText, quitSessionSummary } from '../shared/quit-prompt'
 
 declare global {
@@ -1449,6 +1455,58 @@ function handleWindowMessage (message: WindowMessage) {
       return applyTheme(message.theme)
     case 'palettePosition':
       return movePaletteTo(message.position)
+    case 'openPalette':
+      return openPalette()
+    case 'closePalette':
+      return dismissPalette()
+    case 'askSessionName':
+    case 'askTabTitle':
+    case 'askWorkflowValue':
+    case 'askWorkflowName':
+      return openPrompt(message)
+    case 'pickSetting':
+      return openSettingsList()
+    case 'pickTheme':
+      return openPicker('theme', theme.name)
+    case 'pickMenuBarIcon':
+      return openPicker('menuBarIcon', message.icon)
+    case 'pickActivitySound':
+      return openPicker('activitySound', message.sound)
+    case 'pickBuild':
+      return openPicker('build')
+    case 'pickWorkflow':
+      return openPicker('workflow')
+    case 'toggleActivitySidebar':
+      return toggleActivitySidebar()
+    case 'showSessionSwitcher':
+      return showSessionSwitcher(message.view)
+    case 'hideSessionSwitcher':
+      return hideSessionSwitcher()
+    case 'findInPane':
+      return openFind(message.paneId)
+    case 'clearScreen':
+      return clearPaneScreen(message.paneId)
+    case 'copy':
+      return copySelection()
+    case 'showCopyBanner':
+      return showBanner('Copied!', { overPalette: true })
+    case 'showBanner':
+      return showBanner(message.text)
+    case 'showThemeImport':
+      return openThemeImport(message.themeImport)
+    case 'showWorkflowImport':
+      return openWorkflowImport(message.workflowImport)
+    case 'paneData':
+      return writeToTerminal(message.paneId, message.data)
+    case 'paste':
+      return paste(message.text)
+    case 'flushScrollback':
+      terminals.forEach((pane, paneId) => reportScrollback(paneId, pane))
+      return blind.scrollbackFlushed()
+    case 'askQuit':
+      return openQuitDialog(message.asked)
+    case 'showSessionBanner':
+      return showBanner(message.label)
     default:
       return message satisfies never
   }
@@ -1456,30 +1514,6 @@ function handleWindowMessage (message: WindowMessage) {
 
 applyChromeColours(theme)
 blind.listen(handleWindowMessage)
-blind.onAskQuit(openQuitDialog)
-blind.onShowSessionBanner((label) => showBanner(label))
-blind.onShowCopyBanner(() => showBanner('Copied!', { overPalette: true }))
-blind.onShowSessionSwitcher(showSessionSwitcher)
-blind.onHideSessionSwitcher(hideSessionSwitcher)
-blind.onClosePalette(dismissPalette)
-blind.onOpenPalette(openPalette)
-blind.onToggleActivitySidebar(toggleActivitySidebar)
-blind.onPickTheme(() => openPicker('theme', theme.name))
-blind.onPickMenuBarIcon((icon) => openPicker('menuBarIcon', icon))
-blind.onPickActivitySound((sound) => openPicker('activitySound', sound))
-blind.onPickBuild(() => openPicker('build'))
-blind.onPickWorkflow(() => openPicker('workflow'))
-blind.onPickSetting(() => openSettingsList())
-blind.onShowBanner((text) => showBanner(text))
-blind.onPalettePrompt(openPrompt)
-blind.onShowThemeImport(openThemeImport)
-blind.onShowWorkflowImport(openWorkflowImport)
-blind.onPaneData(writeToTerminal)
-blind.onFlushScrollback(() => terminals.forEach((pane, paneId) => reportScrollback(paneId, pane)))
-blind.onFindInPane(openFind)
-blind.onClearScreen(clearPaneScreen)
-blind.onCopy(copySelection)
-blind.onPaste(paste)
 window.addEventListener('resize', () => {
   for (const pane of terminals.values()) pane.fit.fit()
   placePalette()

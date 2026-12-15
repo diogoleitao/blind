@@ -230,6 +230,18 @@ function problemText (problem: WorkflowProblem) {
   return (texts[problem.kind] as (problem: WorkflowProblem) => string)(problem)
 }
 
+// The Banner's text naming the Workflow a wait stopped and the number of the Step it stopped at, counting from 1.
+export function workflowStoppedBannerText (workflow: string, step: number) {
+  return `${workflow} stopped at Step ${step}`
+}
+
+// The Banner's text saying why New Workflow created nothing for the name.
+export function newWorkflowRefusalBannerText (name: string, refusal: NewWorkflowRefusal) {
+  if (refusal.reason === 'noFileName') return `${name} has no letter or digit to name its file after`
+  if (refusal.reason === 'nameTaken') return `A Workflow named ${name} exists already`
+  return `${refusal.fileName} exists already in the workflows folder`
+}
+
 // What to tell the user of a refused Import: which file, and why.
 export function workflowImportRefusalMessage (refused: RefusedWorkflowImport) {
   const details = {

@@ -57,6 +57,15 @@ function sentOfType<Type extends CoreWindowMessage['type']> (windowMessages: Rec
   )
 }
 
+// What a window draws and follows, which the core sends it whenever any of it changes.
+const drawnAndFollowed: CoreWindowMessage['type'][] = ['sessionView', 'windowSettings', 'theme', 'palettePosition']
+
+// What the core told the Sessions' windows to do or show, in order, each with the Session whose window it was for:
+// every message but those carrying what a window draws and follows.
+function toldWindows (windowMessages: RecordedWindowMessage[]) {
+  return windowMessages.filter(({ message }) => !drawnAndFollowed.includes(message.type))
+}
+
 // The Session view the core last sent the Session's window.
 function sessionView (core: Core, sessionId: SessionId) {
   const sent = sentOfType(recordedWindowMessages.get(core)!, 'sessionView').findLast(
@@ -369,8 +378,8 @@ describe("the Tab bar's Session label", () => {
 
     shellHost.changeWorkingDirectory(second.tabs[0].panes[0].id, '/Users/me/code/api')
 
-    expect(core.shortSessionLabel(first.id)).toBe('Session 1')
-    expect(core.shortSessionLabel(second.id)).toBe('Session 2')
+    expect(sessionView(core, first.id).sessionLabel).toBe('Session 1')
+    expect(sessionView(core, second.id).sessionLabel).toBe('Session 2')
   })
 
   it("shows a Session's name once it's renamed or named by setting its Root directory", () => {
@@ -382,14 +391,8 @@ describe("the Tab bar's Session label", () => {
     shellHost.changeWorkingDirectory(second.tabs[0].panes[0].id, '/Users/me/code/web')
     runAppAction(core, 'setSessionRoot')
 
-    expect(core.shortSessionLabel(first.id)).toBe('api')
-    expect(core.shortSessionLabel(second.id)).toBe('web')
-  })
-
-  it("is absent for a Session that doesn't exist", () => {
-    const { core } = startCore()
-
-    expect(core.shortSessionLabel('missing')).toBeUndefined()
+    expect(sessionView(core, first.id).sessionLabel).toBe('api')
+    expect(sessionView(core, second.id).sessionLabel).toBe('web')
   })
 
   it('rejects an unknown setting, with no setting left to move it above the Tabs', () => {
@@ -625,124 +628,136 @@ describe('cycling the Current Session', () => {
     })
 
     it("is drawn over the Current Session's window only once Cmd has been held past the delay, listing every Open Session", () => {
-      const { core, clock, effects } = startWithFiveSessions()
+      const { core, clock, windowMessages } = startWithFiveSessions()
       const web = core.state().currentSessionId!
 
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds - 1)
-      expect(effectsOfType(effects, 'showSessionSwitcher')).toEqual([])
+      expect(sentOfType(windowMessages, 'showSessionSwitcher')).toEqual([])
 
       clock.advance(1)
-      expect(effectsOfType(effects, 'showSessionSwitcher')).toEqual([
+      expect(sentOfType(windowMessages, 'showSessionSwitcher')).toEqual([
         {
-          type: 'showSessionSwitcher',
           sessionId: web,
-          view: {
-            rows: [
-              { label: 'api', activity: false, current: false, number: 1 },
-              { label: 'web', activity: false, current: true, number: 2 },
-              { label: 'zed', activity: false, current: false, number: 3 },
-              { label: 'Session 1 (~)', activity: false, current: false, number: 4 },
-              { label: 'Session 2 (~)', activity: false, current: false, number: 5 },
-            ],
-            highlighted: 2,
+          message: {
+            type: 'showSessionSwitcher',
+            view: {
+              rows: [
+                { label: 'api', activity: false, current: false, number: 1 },
+                { label: 'web', activity: false, current: true, number: 2 },
+                { label: 'zed', activity: false, current: false, number: 3 },
+                { label: 'Session 1 (~)', activity: false, current: false, number: 4 },
+                { label: 'Session 2 (~)', activity: false, current: false, number: 5 },
+              ],
+              highlighted: 2,
+            },
           },
         },
       ])
     })
 
     it('switches with nothing drawn when Cmd is let go before the delay', () => {
-      const { core, clock, effects } = startWithFiveSessions()
+      const { core, clock, effects, windowMessages } = startWithFiveSessions()
+      const web = core.state().currentSessionId!
 
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds - 1)
       core.cmdReleased()
       clock.advance(sessionSwitcherDelayMilliseconds)
 
-      expect(effects).toEqual([
-        { type: 'closePalette', sessionId: expect.any(String) },
-        { type: 'showSession', sessionId: core.state().currentSessionId },
-      ])
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId: web, message: { type: 'closePalette' } }])
+      expect(effects).toEqual([{ type: 'showSession', sessionId: core.state().currentSessionId }])
       expect(currentLabel(core)).toBe('zed')
     })
 
     it('is redrawn with each press once drawn, and closed before the highlighted Session is swapped in', () => {
-      const { core, clock, effects } = startWithFiveSessions()
+      const { core, clock, effects, windowMessages } = startWithFiveSessions()
       const [, , sessionOne] = core.state().sessions.map((session) => session.id)
       const web = core.state().currentSessionId!
+
+      // What the windows were told and the effects, in the one order the core sent them.
+      const sent: string[] = []
+      core.onWindowMessage((_sessionId, message) => {
+        if (!drawnAndFollowed.includes(message.type)) sent.push(message.type)
+      })
+      core.onEffect((effect) => sent.push(effect.type))
 
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
       pressCycleKey(core)
       core.cmdReleased()
 
-      const highlightOnly = (effect: Effect) =>
-        effect.type === 'showSessionSwitcher' ? { ...effect, view: { highlighted: effect.view.highlighted } } : effect
-      expect((effects as Effect[]).map(highlightOnly)).toEqual([
-        { type: 'closePalette', sessionId: web },
-        { type: 'showSessionSwitcher', sessionId: web, view: { highlighted: 2 } },
-        { type: 'showSessionSwitcher', sessionId: web, view: { highlighted: 3 } },
-        { type: 'hideSessionSwitcher', sessionId: web },
-        { type: 'showSession', sessionId: sessionOne },
-      ])
+      const highlightOnly = (message: CoreWindowMessage) =>
+        message.type === 'showSessionSwitcher' ? { ...message, view: { highlighted: message.view.highlighted } } : message
+      expect(toldWindows(windowMessages).map(({ sessionId, message }) => ({ sessionId, message: highlightOnly(message) })))
+        .toEqual([
+          { sessionId: web, message: { type: 'closePalette' } },
+          { sessionId: web, message: { type: 'showSessionSwitcher', view: { highlighted: 2 } } },
+          { sessionId: web, message: { type: 'showSessionSwitcher', view: { highlighted: 3 } } },
+          { sessionId: web, message: { type: 'hideSessionSwitcher' } },
+        ])
+      expect(effects).toEqual([{ type: 'showSession', sessionId: sessionOne }])
+      expect(sent.slice(-2)).toEqual(['hideSessionSwitcher', 'showSession'])
     })
 
     it("closes the Command Palette over the Current Session's window, if it's open, at the first press only", () => {
-      const { core, effects } = startWithFiveSessions()
+      const { core, effects, windowMessages } = startWithFiveSessions()
       const web = core.state().currentSessionId!
 
       pressCycleKey(core, 3)
 
-      expect(effects).toEqual([{ type: 'closePalette', sessionId: web }])
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId: web, message: { type: 'closePalette' } }])
+      expect(effects).toEqual([])
     })
 
     it('drops a Session that stops being open while it is open, never switching to it', () => {
-      const { core, shellHost, clock, effects } = startWithFiveSessions()
+      const { core, shellHost, clock, windowMessages } = startWithFiveSessions()
       const zed = core.state().sessions[0]
 
       pressCycleKey(core)
       shellHost.exit(zed.tabs[0].panes[0].id)
       clock.advance(sessionSwitcherDelayMilliseconds)
-      const [drawn] = effectsOfType(effects, 'showSessionSwitcher') as Extract<Effect, { type: 'showSessionSwitcher' }>[]
-      expect(drawn.view.rows.map((row) => row.label)).toEqual(['api', 'web', 'Session 1 (~)', 'Session 2 (~)'])
+      const [drawn] = sentOfType(windowMessages, 'showSessionSwitcher')
+      expect(drawn.message.view.rows.map((row) => row.label)).toEqual(['api', 'web', 'Session 1 (~)', 'Session 2 (~)'])
       core.cmdReleased()
 
       expect(currentLabel(core)).toBe('Session 1 (~)')
     })
 
     it("doesn't open for a key that types a backtick somewhere other than left of 1", () => {
-      const { core, effects } = startWithFiveSessions()
+      const { core, effects, windowMessages } = startWithFiveSessions()
 
       expect(core.keyPressed(core.state().currentSessionId!, press('`', 'KeyX', 'meta'))).toBe(false)
       core.cmdReleased()
 
       expect(effects).toEqual([])
+      expect(toldWindows(windowMessages)).toEqual([])
     })
 
     it('does nothing with a single Open Session, still taking the key', () => {
-      const { core, clock, effects } = startCore()
+      const { core, clock, effects, windowMessages } = startCore()
 
       expect(core.keyPressed(core.state().currentSessionId!, cycleKey)).toBe(true)
       clock.advance(sessionSwitcherDelayMilliseconds)
       core.cmdReleased()
 
       expect(effects).toEqual([])
+      expect(toldWindows(windowMessages)).toEqual([])
     })
 
     it('leaves out Closed Sessions', () => {
-      const { core, clock, effects } = startWithFiveSessions()
+      const { core, clock, windowMessages } = startWithFiveSessions()
       const [zed] = core.state().sessions.map((session) => session.id)
       chooseSession(core, zed)
       runAppAction(core, 'closeSession')
       // Closing zed made Session 2 the Current Session.
       runAppAction(core, 'closeSession')
-      effects.length = 0
 
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
 
-      const [drawn] = effectsOfType(effects, 'showSessionSwitcher') as Extract<Effect, { type: 'showSessionSwitcher' }>[]
-      expect(drawn.view.rows.map((row) => row.label)).toEqual(['api', 'web', 'Session 1 (~)'])
+      const [drawn] = sentOfType(windowMessages, 'showSessionSwitcher')
+      expect(drawn.message.view.rows.map((row) => row.label)).toEqual(['api', 'web', 'Session 1 (~)'])
     })
 
     it('switches at once to the Session a digit numbers, with Cmd held or not, instead of focusing that Tab', () => {
@@ -774,7 +789,7 @@ describe('cycling the Current Session', () => {
     })
 
     it('closes on Escape, staying on the Current Session, and switches on Enter', () => {
-      const { core, clock, effects } = startWithFiveSessions()
+      const { core, clock, windowMessages } = startWithFiveSessions()
       const web = core.state().currentSessionId!
 
       pressCycleKey(core)
@@ -782,7 +797,7 @@ describe('cycling the Current Session', () => {
       expect(core.keyPressed(web, press('Escape', 'Escape', 'meta'))).toBe(true)
       core.cmdReleased()
       expect(currentLabel(core)).toBe('web')
-      expect(effects.at(-1)).toEqual({ type: 'hideSessionSwitcher', sessionId: web })
+      expect(toldWindows(windowMessages).at(-1)).toEqual({ sessionId: web, message: { type: 'hideSessionSwitcher' } })
 
       pressCycleKey(core, 2)
       core.keyPressed(web, press('Enter', 'Enter', 'meta'))
@@ -799,14 +814,15 @@ describe('cycling the Current Session', () => {
     })
 
     it('closes without switching when Blind stops being the active app or the Hotkey hides it', () => {
-      const { core, clock, effects } = startWithFiveSessions()
+      const { core, clock, effects, windowMessages } = startWithFiveSessions()
       const web = core.state().currentSessionId!
 
       pressCycleKey(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
       core.focusLost()
       core.cmdReleased()
-      expect(effects.slice(-2)).toEqual([{ type: 'hideSessionSwitcher', sessionId: web }, { type: 'hideApp' }])
+      expect(toldWindows(windowMessages).at(-1)).toEqual({ sessionId: web, message: { type: 'hideSessionSwitcher' } })
+      expect(effects).toEqual([{ type: 'hideApp' }])
 
       core.hotkeyPressed()
       pressCycleKey(core)
@@ -814,7 +830,7 @@ describe('cycling the Current Session', () => {
       core.cmdReleased()
       clock.advance(sessionSwitcherDelayMilliseconds)
       expect(currentLabel(core)).toBe('web')
-      expect(effectsOfType(effects, 'showSessionSwitcher')).toHaveLength(1)
+      expect(sentOfType(windowMessages, 'showSessionSwitcher')).toHaveLength(1)
     })
   })
 
@@ -829,7 +845,7 @@ describe('cycling the Current Session', () => {
       expect(core.settings().session.cycleMode).toBe('switcher')
     })
 
-    it('banner: each press of the shortcut swaps in the next Session at once, asking for the Session Banner there', () => {
+    it("banner: each press of the shortcut swaps in the next Session at once, asking for the Session Banner there with the Session's Tab bar label", () => {
       const { core, clock, effects } = startWithFiveSessions()
       const [zed, , sessionOne] = core.state().sessions.map((session) => session.id)
       core.settingsChanged('{ "session": { "cycleMode": "banner" } }')
@@ -842,11 +858,11 @@ describe('cycling the Current Session', () => {
 
       expect(effects).toEqual([
         { type: 'showSession', sessionId: zed },
-        { type: 'showSessionBanner', sessionId: zed },
+        { type: 'showSessionBanner', sessionId: zed, label: 'zed' },
         { type: 'showSession', sessionId: sessionOne },
-        { type: 'showSessionBanner', sessionId: sessionOne },
+        { type: 'showSessionBanner', sessionId: sessionOne, label: 'Session 1' },
         { type: 'showSession', sessionId: zed },
-        { type: 'showSessionBanner', sessionId: zed },
+        { type: 'showSessionBanner', sessionId: zed, label: 'zed' },
       ])
     })
 
@@ -867,7 +883,7 @@ describe('cycling the Current Session', () => {
     })
 
     it("swaps at once with the Command Palette's Next Session and Previous Session, asking for the Session Banner only in banner mode", () => {
-      const { core, effects } = startWithFiveSessions()
+      const { core, effects, windowMessages } = startWithFiveSessions()
       const [zed] = core.state().sessions.map((session) => session.id)
 
       for (const mode of ['switcher', 'none', 'banner']) {
@@ -877,10 +893,10 @@ describe('cycling the Current Session', () => {
       }
 
       expect(effectsOfType(effects, 'showSession')).toHaveLength(6)
-      expect(effectsOfType(effects, 'showSessionSwitcher')).toEqual([])
+      expect(sentOfType(windowMessages, 'showSessionSwitcher')).toEqual([])
       expect(banners(effects)).toEqual([
-        { type: 'showSessionBanner', sessionId: zed },
-        { type: 'showSessionBanner', sessionId: core.state().currentSessionId },
+        { type: 'showSessionBanner', sessionId: zed, label: 'zed' },
+        { type: 'showSessionBanner', sessionId: core.state().currentSessionId, label: 'web' },
       ])
     })
 
@@ -1112,12 +1128,13 @@ describe('launching Blind again while it runs', () => {
 
 describe('keyboard shortcuts', () => {
   it("open the Command Palette over the Session's window with Cmd+K by default", () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     expect(core.keyPressed(sessionId, press('k', 'KeyK', 'meta'))).toBe(true)
 
-    expect(effects).toEqual([{ type: 'openPalette', sessionId }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'openPalette' } }])
+    expect(effects).toEqual([])
   })
 
   it("run iTerm2's default shortcuts on the Session", () => {
@@ -1187,7 +1204,7 @@ describe('keyboard shortcuts', () => {
   })
 
   it('follow the keyboard shortcuts file, which can rebind or unbind any action and bind app actions with no default', () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     core.keyboardShortcutsChanged(`{
@@ -1205,17 +1222,19 @@ describe('keyboard shortcuts', () => {
     expect(core.keyPressed(sessionId, press('≤', 'Comma', 'meta', 'alt'))).toBe(true)
     expect(core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'control', 'shift'))).toBe(true)
     expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(true)
-    expect(effects).toEqual([{ type: 'openPalette', sessionId }, { type: 'openSettingsFile' }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'openPalette' } }])
+    expect(effects).toEqual([{ type: 'openSettingsFile' }])
   })
 
   it('bind Cmd+Comma to Open Settings, and leave Open Settings (JSON) and Open Keyboard Shortcuts (JSON) unbound', () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     expect(defaultKeyBindings.openSettingsJson).toBeNull()
     expect(defaultKeyBindings.openKeyboardShortcutsJson).toBeNull()
     expect(core.keyPressed(sessionId, press(',', 'Comma', 'meta'))).toBe(true)
-    expect(effects).toEqual([{ type: 'pickSetting', sessionId }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickSetting' } }])
+    expect(effects).toEqual([])
   })
 
   it('leave Cmd+Backspace unbound by default, so it reaches the Shell as Ctrl+U', () => {
@@ -1329,7 +1348,9 @@ describe('keyboard shortcuts', () => {
   })
 
   it('bind Clear Screen and reject Clear Scrollback, which it replaced', () => {
-    const { core, effects } = startWithKeyboardShortcuts('{ "clearScreen": "Cmd+L", "clearScrollback": "Cmd+Shift+L" }')
+    const { core, effects, windowMessages } = startWithKeyboardShortcuts(
+      '{ "clearScreen": "Cmd+L", "clearScrollback": "Cmd+Shift+L" }'
+    )
     const sessionId = core.state().sessions[0].id
     const paneId = core.state().sessions[0].tabs[0].focusedPaneId
 
@@ -1337,8 +1358,9 @@ describe('keyboard shortcuts', () => {
 
     expect(effects).toEqual([
       { type: 'keyboardShortcutsRejected', actions: ['clearScrollback'] },
-      { type: 'clearScreen', sessionId, paneId },
+      { type: 'clearHeadlessScreen', paneId },
     ])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'clearScreen', paneId } }])
   })
 
   it("reject shortcuts without Cmd or Ctrl, which would take typed characters from the Pane's terminal", () => {
@@ -1362,21 +1384,23 @@ describe('keyboard shortcuts', () => {
 
 describe('terminal input', () => {
   it("searches the focused Pane's scrollback with Cmd+F", () => {
-    const { core, effects, sessionId, topRight } = startWithThreePanes()
+    const { core, effects, windowMessages, sessionId, topRight } = startWithThreePanes()
     core.focusPane(topRight)
 
     expect(core.keyPressed(sessionId, press('f', 'KeyF', 'meta'))).toBe(true)
 
-    expect(effects).toEqual([{ type: 'findInPane', sessionId, paneId: topRight }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'findInPane', paneId: topRight } }])
+    expect(effects).toEqual([])
   })
 
-  it("clears the focused Pane's screen with Cmd+Shift+K", () => {
-    const { core, effects, sessionId, left } = startWithThreePanes()
+  it("clears the focused Pane's screen with Cmd+Shift+K, in its window's terminal and in its headless terminal", () => {
+    const { core, effects, windowMessages, sessionId, left } = startWithThreePanes()
     core.focusPane(left)
 
     expect(core.keyPressed(sessionId, press('K', 'KeyK', 'meta', 'shift'))).toBe(true)
 
-    expect(effects).toEqual([{ type: 'clearScreen', sessionId, paneId: left }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'clearScreen', paneId: left } }])
+    expect(effects).toEqual([{ type: 'clearHeadlessScreen', paneId: left }])
   })
 
   it("keeps a Pane's scrollback for Restore after Clear Screen", () => {
@@ -1391,16 +1415,14 @@ describe('terminal input', () => {
   })
 
   it("copies with Cmd+C and pastes with Cmd+V in the Session's window", () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     expect(core.keyPressed(sessionId, press('c', 'KeyC', 'meta'))).toBe(true)
     expect(core.keyPressed(sessionId, press('v', 'KeyV', 'meta'))).toBe(true)
 
-    expect(effects).toEqual([
-      { type: 'copy', sessionId },
-      { type: 'paste', sessionId },
-    ])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'copy' } }])
+    expect(effects).toEqual([{ type: 'paste', sessionId }])
   })
 })
 
@@ -2076,16 +2098,17 @@ describe('renaming a Tab', () => {
   }
 
   it("asks for a title, suggesting the focused Tab's current title", () => {
-    const { core, effects, sessionId, tabId } = startWithVim()
+    const { core, effects, windowMessages, sessionId, tabId } = startWithVim()
 
     chooseAction(core, 'Rename Tab')
     core.renameTab(tabId, 'notes')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([
-      { type: 'askTabTitle', sessionId, tabId, suggestion: 'vim' },
-      { type: 'askTabTitle', sessionId, tabId, suggestion: 'notes' },
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'vim' } },
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'notes' } },
     ])
+    expect(effects).toEqual([])
   })
 
   it('fixes the title, whatever the Pane runs or wherever it moves', () => {
@@ -2131,25 +2154,29 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
   }
 
   it("suggests Claude Code's title, without its status glyph", () => {
-    const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
 
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId, tabId, suggestion: 'triage-39' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'triage-39' } },
+    ])
   })
 
   it("leaves out any other program's title by default", () => {
-    const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning('nvim')
+    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('nvim')
 
     shellHost.setTitle(paneId, 'notes.md')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId, tabId, suggestion: 'nvim' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'nvim' } },
+    ])
   })
 
   it("set to all, suggests any program's title", () => {
-    const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning(
+    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning(
       'nvim',
       '{ "tab": { "renameSuggestion": "all" } }'
     )
@@ -2157,7 +2184,9 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     shellHost.setTitle(paneId, 'notes.md')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId, tabId, suggestion: 'notes.md' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'notes.md' } },
+    ])
   })
 
   it('is claude by default', () => {
@@ -2174,7 +2203,7 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
   })
 
   it('ignores a title set while the Shell is idle at its prompt, such as a zsh theme sets', () => {
-    const { core, shellHost, effects } = startCore(undefined, '{ "tab": { "renameSuggestion": "all" } }')
+    const { core, shellHost, windowMessages } = startCore(undefined, '{ "tab": { "renameSuggestion": "all" } }')
     const session = core.state().sessions[0]
     const tab = session.tabs[0]
 
@@ -2182,28 +2211,34 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     shellHost.changeRunningProgram(tab.panes[0].id, 'htop')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId: session.id, tabId: tab.id, suggestion: 'htop' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId: session.id, message: { type: 'askTabTitle', sessionId: session.id, tabId: tab.id, suggestion: 'htop' } },
+    ])
   })
 
   it('drops the title once its program stops, even when the same program starts again', () => {
-    const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
 
     shellHost.setTitle(paneId, '✳ triage-39')
     shellHost.changeRunningProgram(paneId, undefined)
     shellHost.changeRunningProgram(paneId, 'claude')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId, tabId, suggestion: 'claude' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'claude' } },
+    ])
   })
 
   it('drops the title the program clears', () => {
-    const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
 
     shellHost.setTitle(paneId, '✳ triage-39')
     shellHost.setTitle(paneId, '')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId, tabId, suggestion: 'claude' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'claude' } },
+    ])
   })
 
   it("changes no state when only Claude Code's status glyph turns", () => {
@@ -2226,23 +2261,27 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
   })
 
   it('suggests the title over the fixed title the Tab was renamed to', () => {
-    const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
 
     core.renameTab(tabId, 'notes')
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId, tabId, suggestion: 'triage-39' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'triage-39' } },
+    ])
   })
 
   it("takes the focused Pane's title alone", () => {
-    const { core, shellHost, effects, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
 
     runAppAction(core, 'splitPaneVertically')
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
-    expect(effects).toEqual([{ type: 'askTabTitle', sessionId, tabId, suggestion: 'me' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askTabTitle', sessionId, tabId, suggestion: 'me' } },
+    ])
   })
 
   it('brings no title back on Restore', () => {
@@ -2253,8 +2292,11 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     const after = startCore(before.stateStore, config)
     chooseAction(after.core, 'Rename Tab')
 
-    expect(after.effects).toEqual([
-      { type: 'askTabTitle', sessionId: before.sessionId, tabId: before.tabId, suggestion: 'me' },
+    expect(toldWindows(after.windowMessages)).toEqual([
+      {
+        sessionId: before.sessionId,
+        message: { type: 'askTabTitle', sessionId: before.sessionId, tabId: before.tabId, suggestion: 'me' },
+      },
     ])
   })
 })
@@ -3507,12 +3549,13 @@ describe('Themes', () => {
   })
 
   it("choosing Change Theme asks for a Theme over the Current Session's window", () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     chooseAction(core, 'Change Theme')
 
-    expect(effects).toEqual([{ type: 'pickTheme', sessionId }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickTheme' } }])
+    expect(effects).toEqual([])
   })
 
   it('previews each Theme browsed, restoring the Theme from before when the Command Palette is dismissed', () => {
@@ -3678,18 +3721,21 @@ describe('importing a Theme', () => {
   })
 
   it("shows the Theme file a picked file makes in the Session's window, to be saved", () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     core.themeImportPicked(sessionId, { fileName: 'dracula.conf', text: kittyDracula })
 
-    expect(effects).toEqual([
+    expect(toldWindows(windowMessages)).toEqual([
       {
-        type: 'showThemeImport',
         sessionId,
-        themeImport: expect.objectContaining({ type: 'ready', name: 'dracula', fileName: 'dracula.jsonc' }),
+        message: {
+          type: 'showThemeImport',
+          themeImport: expect.objectContaining({ type: 'ready', name: 'dracula', fileName: 'dracula.jsonc' }),
+        },
       },
     ])
+    expect(effects).toEqual([])
   })
 
   it('saving writes the Theme file, leaving the Theme in effect and the theme setting alone', () => {
@@ -3718,27 +3764,30 @@ describe('importing a Theme', () => {
   })
 
   it("refuses the name of a Theme file's Theme, and the name of any file in the themes folder", () => {
-    const { core, effects } = startCore()
+    const { core, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
     core.themeFilesChanged([
       { fileName: 'nord.jsonc', text: '{ "name": "Nord" }' },
       { fileName: 'broken.jsonc', text: 'not a Theme' },
     ])
-    effects.length = 0
 
     core.themeImportPicked(sessionId, { fileName: 'nord.conf', text: kittyDracula })
     core.themeImportPicked(sessionId, { fileName: 'broken.conf', text: kittyDracula })
 
-    expect(effects).toEqual([
+    expect(toldWindows(windowMessages)).toEqual([
       {
-        type: 'showThemeImport',
         sessionId,
-        themeImport: expect.objectContaining({ reason: 'nameTaken', takenBy: 'Nord', themeFile: 'nord.jsonc' }),
+        message: {
+          type: 'showThemeImport',
+          themeImport: expect.objectContaining({ reason: 'nameTaken', takenBy: 'Nord', themeFile: 'nord.jsonc' }),
+        },
       },
       {
-        type: 'showThemeImport',
         sessionId,
-        themeImport: expect.objectContaining({ reason: 'fileTaken', existingFile: 'broken.jsonc' }),
+        message: {
+          type: 'showThemeImport',
+          themeImport: expect.objectContaining({ reason: 'fileTaken', existingFile: 'broken.jsonc' }),
+        },
       },
     ])
   })
@@ -3875,32 +3924,39 @@ function startWithTakenNames () {
 
 describe('renaming a Session', () => {
   it("asks for a name, suggesting the current Pane's folder name", () => {
-    const { core, shellHost, effects } = startCore()
+    const { core, shellHost, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
     shellHost.changeWorkingDirectory(core.state().sessions[0].tabs[0].panes[0].id, '/some/dir/somewhere')
 
     chooseAction(core, 'Rename Session')
 
-    expect(effects).toEqual([{ type: 'askSessionName', sessionId, suggestion: 'somewhere' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'askSessionName', sessionId, suggestion: 'somewhere' } },
+    ])
+    expect(effects).toEqual([])
   })
 
   it('suggests the folder name with the next free number when other Sessions hold it', () => {
-    const { core, effects, unnamed } = startWithTakenNames()
+    const { core, windowMessages, unnamed } = startWithTakenNames()
 
     chooseAction(core, 'Rename Session')
 
-    expect(effects).toEqual([{ type: 'askSessionName', sessionId: unnamed, suggestion: 'api 3' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId: unnamed, message: { type: 'askSessionName', sessionId: unnamed, suggestion: 'api 3' } },
+    ])
   })
 
   it("suggests the Session's own name without a number", () => {
-    const { core, shellHost, effects } = startCore()
+    const { core, shellHost, windowMessages } = startCore()
     const session = core.state().sessions[0]
     shellHost.changeWorkingDirectory(session.tabs[0].panes[0].id, '/Users/me/code/api')
     core.renameSession(session.id, 'api')
 
     chooseAction(core, 'Rename Session')
 
-    expect(effects).toEqual([{ type: 'askSessionName', sessionId: session.id, suggestion: 'api' }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId: session.id, message: { type: 'askSessionName', sessionId: session.id, suggestion: 'api' } },
+    ])
   })
 
   it('gives a name another Session holds the next free number, keeping names unique', () => {
@@ -5256,11 +5312,14 @@ describe('the Command Palette', () => {
   })
 
   it('choosing Open Settings has the Command Palette list the settings', () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
 
     chooseAction(core, 'Open Settings')
 
-    expect(effects).toEqual([{ type: 'pickSetting', sessionId: core.state().currentSessionId }])
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId: core.state().currentSessionId, message: { type: 'pickSetting' } },
+    ])
+    expect(effects).toEqual([])
   })
 
   it('choosing Open Settings (JSON) opens the settings file', () => {
@@ -5568,13 +5627,15 @@ describe('the menu bar icon', () => {
     ])
   })
 
-  it("choosing Change Menu Bar Icon asks for an icon over the Current Session's window", () => {
-    const { core, effects } = startCore()
+  it("choosing Change Menu Bar Icon asks for an icon over the Current Session's window, starting at the icon in effect", () => {
+    const { core, effects, windowMessages } = startCore(undefined, '{ "menuBarIcon": "colour" }')
     const sessionId = core.state().sessions[0].id
+    effects.length = 0
 
     chooseAction(core, 'Change Menu Bar Icon')
 
-    expect(effects).toEqual([{ type: 'pickMenuBarIcon', sessionId }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickMenuBarIcon', icon: 'colour' } }])
+    expect(effects).toEqual([])
   })
 
   it('lists the icons, previewing each one browsed and restoring the one from before when the Command Palette is dismissed', () => {
@@ -5635,12 +5696,13 @@ describe('the menu bar icon', () => {
 
 describe('the Build', () => {
   it("choosing Show Build asks for the Build to be listed over the Current Session's window", () => {
-    const { core, effects } = startCore()
+    const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     chooseAction(core, 'Show Build')
 
-    expect(effects).toEqual([{ type: 'pickBuild', sessionId }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickBuild' } }])
+    expect(effects).toEqual([])
   })
 
   it("lists the version and the commit's short SHA, and nothing of Blind Spot's when it runs the same commit", () => {
@@ -5680,12 +5742,13 @@ describe('the Build', () => {
     ["Blind Spot's full SHA", 'Blind Spot Commit', 'b6c7143a9e8f7d6c5b4a3f2e1d0c9b8a7f6e5d4c'],
   ])("choosing a row copies %s over the Current Session's window", (_, row, copied) => {
     const blindSpotBuild = { version: '0.1.0', commit: 'b6c7143a9e8f7d6c5b4a3f2e1d0c9b8a7f6e5d4c' }
-    const { core, effects } = startCore(undefined, undefined, false, { blindSpotBuild })
+    const { core, effects, windowMessages } = startCore(undefined, undefined, false, { blindSpotBuild })
     const sessionId = core.state().sessions[0].id
 
     core.choosePaletteResult(core.buildResults('').find((result) => result.label.startsWith(`${row}:`))!)
 
-    expect(effects).toEqual([{ type: 'copyToClipboard', sessionId, text: copied }])
+    expect(effects).toEqual([{ type: 'copyToClipboard', text: copied }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'showCopyBanner' } }])
   })
 })
 
@@ -6048,16 +6111,17 @@ describe('Activity', () => {
     })
 
     it("is toggled over the Session's window by Cmd+B by default, and by the Command Palette's Toggle Activity Sidebar", () => {
-      const { core, effects } = startCore()
+      const { core, effects, windowMessages } = startCore()
       const sessionId = core.state().sessions[0].id
 
       expect(core.keyPressed(sessionId, press('b', 'KeyB', 'meta'))).toBe(true)
       chooseAction(core, 'Toggle Activity Sidebar')
 
-      expect(effects).toEqual([
-        { type: 'toggleActivitySidebar', sessionId },
-        { type: 'toggleActivitySidebar', sessionId },
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'toggleActivitySidebar' } },
+        { sessionId, message: { type: 'toggleActivitySidebar' } },
       ])
+      expect(effects).toEqual([])
     })
 
     it('slides over the right by default, or the side activitySidebar.side names, falling back to the right for any other', () => {
@@ -6075,13 +6139,13 @@ describe('Activity', () => {
     })
 
     it('is toggled by the shortcut the keyboard shortcuts file gives toggleActivitySidebar instead', () => {
-      const { core, effects } = startWithKeyboardShortcuts('{ "toggleActivitySidebar": "Cmd+Shift+A" }')
+      const { core, windowMessages } = startWithKeyboardShortcuts('{ "toggleActivitySidebar": "Cmd+Shift+A" }')
       const sessionId = core.state().sessions[0].id
 
       expect(core.keyPressed(sessionId, press('b', 'KeyB', 'meta'))).toBe(false)
       expect(core.keyPressed(sessionId, press('A', 'KeyA', 'meta', 'shift'))).toBe(true)
 
-      expect(effects).toEqual([{ type: 'toggleActivitySidebar', sessionId }])
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'toggleActivitySidebar' } }])
     })
 
     it("choosing a row makes its Pane the Current Pane, in its Session and Tab, clearing the Pane's Activity", () => {
@@ -6345,13 +6409,14 @@ describe('the Activity sound', () => {
     expect(effectsOfType(effects, 'playActivitySound')).toEqual([{ type: 'playActivitySound', sound: 'Purr' }])
   })
 
-  it("choosing Change Activity Sound asks for a sound over the Current Session's window", () => {
-    const { core, effects } = startCore()
+  it("choosing Change Activity Sound asks for a sound over the Current Session's window, starting at the sound the setting names", () => {
+    const { core, effects, windowMessages } = startCore(undefined, '{ "activity": { "sound": "Glass" } }')
     const sessionId = core.state().sessions[0].id
 
     chooseAction(core, 'Change Activity Sound')
 
-    expect(effects).toEqual([{ type: 'pickActivitySound', sessionId }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickActivitySound', sound: 'Glass' } }])
+    expect(effects).toEqual([])
   })
 
   it('lists the sounds, playing each one browsed even with activity.ring set to never, and keeps the setting when the Command Palette is dismissed', () => {
@@ -6676,13 +6741,14 @@ describe('Workflows', () => {
     })
 
     it('offers Run Workflow once a Workflow file appears, which lists the Workflows by name', () => {
-      const { core, effects } = startCore()
+      const { core, effects, windowMessages } = startCore()
       const sessionId = core.state().currentSessionId
 
       core.workflowFilesChanged([workflowFile('Test', 'npm test'), workflowFile('Deploy', 'make deploy')])
       chooseAction(core, 'Run Workflow')
 
-      expect(effects).toEqual([{ type: 'pickWorkflow', sessionId }])
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickWorkflow' } }])
+      expect(effects).toEqual([])
       expect(summarize(core.workflowResults(''))).toEqual(['workflow Deploy', 'workflow Test'])
       expect(summarize(core.workflowResults('tst'))).toEqual(['workflow Test'])
     })
@@ -6820,25 +6886,26 @@ describe('Workflows', () => {
 
     it("asks for each placeholder's value once, in order of first appearance, before anything runs", () => {
       const started = startWithWorkflows(undefined, review)
-      const { core, effects, sessionId } = started
+      const { core, effects, windowMessages, sessionId } = started
 
       startWorkflow(core, 'PR review')
-      expect(effects).toEqual([
-        { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false },
+      expect(toldWindows(windowMessages)).toEqual([
+        {
+          sessionId,
+          message: { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false },
+        },
       ])
       expect(core.state().sessions[0].tabs).toHaveLength(1)
       core.workflowValueAnswered('123')
-      expect(effects.at(-1)).toEqual({
-        type: 'askWorkflowValue',
+      expect(toldWindows(windowMessages).at(-1)).toEqual({
         sessionId,
-        workflow: 'PR review',
-        placeholder: 'extra',
-        optional: true,
+        message: { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'extra', optional: true },
       })
       expect(core.state().sessions[0].tabs).toHaveLength(1)
       core.workflowValueAnswered('focus on tests')
 
-      expect(effects).toHaveLength(2)
+      expect(toldWindows(windowMessages)).toHaveLength(2)
+      expect(effects).toEqual([])
       expect(typeEverything(started)).toEqual(['claude -n review-pr-123 {id}\r', '/review pr 123 focus on tests\r'])
     })
 
@@ -6853,13 +6920,16 @@ describe('Workflows', () => {
     })
 
     it('keeps asking for a required value answered empty', () => {
-      const { core, effects, sessionId } = startWithWorkflows(undefined, review)
+      const { core, windowMessages, sessionId } = startWithWorkflows(undefined, review)
 
       startWorkflow(core, 'PR review')
       core.workflowValueAnswered('')
 
-      const asked = { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false }
-      expect(effects).toEqual([asked, asked])
+      const asked = {
+        sessionId,
+        message: { type: 'askWorkflowValue', sessionId, workflow: 'PR review', placeholder: 'id', optional: false },
+      }
+      expect(toldWindows(windowMessages)).toEqual([asked, asked])
       expect(core.state().sessions[0].tabs).toHaveLength(1)
     })
 
@@ -6921,7 +6991,7 @@ describe('Workflows', () => {
 
   describe('the time limit', () => {
     it('stops a Workflow whose wait passes 30 seconds, naming it and its Step in a Banner', () => {
-      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+      const { core, shellHost, clock, effects, windowMessages, sessionId } = startWithWorkflows(
         undefined,
         workflowFile('Test', 'npm test')
       )
@@ -6929,9 +6999,12 @@ describe('Workflows', () => {
       startWorkflow(core, 'Test')
       const pane = newestPane(core)
       clock.advance(29_999)
-      expect(effects).toEqual([])
+      expect(toldWindows(windowMessages)).toEqual([])
       clock.advance(1)
-      expect(effects).toEqual([{ type: 'workflowStopped', sessionId, workflow: 'Test', step: 1 }])
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'Test stopped at Step 1' } },
+      ])
+      expect(effects).toEqual([])
       shellHost.print(pane)
       clock.advance(1_000)
 
@@ -6939,7 +7012,7 @@ describe('Workflows', () => {
     })
 
     it('counts each Step\'s wait on its own', () => {
-      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+      const { core, shellHost, clock, windowMessages, sessionId } = startWithWorkflows(
         undefined,
         workflowFile('Build', 'npm ci', 'npm run build')
       )
@@ -6955,14 +7028,16 @@ describe('Workflows', () => {
         shellHost.print(pane)
       }
 
-      expect(effects).toEqual([{ type: 'workflowStopped', sessionId, workflow: 'Build', step: 2 }])
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'Build stopped at Step 2' } },
+      ])
       expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
     })
   })
 
   describe('Action Steps', () => {
     it("titles the Tab with Rename Tab's text, values filled in, without asking", () => {
-      const { core, effects } = startWithWorkflows(
+      const { core, windowMessages } = startWithWorkflows(
         undefined,
         workflowWith('Review', { action: 'renameTab', text: 'review {id}' })
       )
@@ -6971,11 +7046,11 @@ describe('Workflows', () => {
       core.workflowValueAnswered('123')
 
       expect(core.state().sessions[0].tabs[1].title).toBe('review 123')
-      expect(effectsOfType(effects, 'askTabTitle')).toEqual([])
+      expect(sentOfType(windowMessages, 'askTabTitle')).toEqual([])
     })
 
     it("titles the Tab with Claude Code's Program Title once it's set, for Rename Tab with no text", () => {
-      const { core, shellHost, clock, effects } = startWithWorkflows(
+      const { core, shellHost, clock, windowMessages } = startWithWorkflows(
         undefined,
         workflowWith(
           'PR review',
@@ -6997,7 +7072,7 @@ describe('Workflows', () => {
       shellHost.setTitle(pane, '✳ review-pr-123')
 
       expect(core.state().sessions[0].tabs[1].title).toBe('review-pr-123')
-      expect(effectsOfType(effects, 'askTabTitle')).toEqual([])
+      expect(sentOfType(windowMessages, 'askTabTitle')).toEqual([])
     })
 
     it('titles the Tab with the Program Title of the Pane it waited on, after the user focuses another', () => {
@@ -7016,7 +7091,7 @@ describe('Workflows', () => {
     })
 
     it('stops after 30 seconds with the Banner when Rename Tab with no text gets no Program Title to suggest', () => {
-      const { core, shellHost, clock, effects, sessionId } = startWithWorkflows(
+      const { core, shellHost, clock, windowMessages, sessionId } = startWithWorkflows(
         undefined,
         workflowWith('Edit', { type: 'vim' }, { action: 'renameTab' })
       )
@@ -7028,10 +7103,12 @@ describe('Workflows', () => {
       shellHost.changeRunningProgram(pane, 'vim')
       shellHost.setTitle(pane, 'vim: notes.md')
       clock.advance(29_999)
-      expect(effects).toEqual([])
+      expect(toldWindows(windowMessages)).toEqual([])
       clock.advance(1)
 
-      expect(effects).toEqual([{ type: 'workflowStopped', sessionId, workflow: 'Edit', step: 2 }])
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'Edit stopped at Step 2' } },
+      ])
       expect(core.state().sessions[0].tabs[1].title).toBeUndefined()
     })
 
@@ -7096,7 +7173,7 @@ describe('Workflows', () => {
         workflowWith('Name', { action: 'renameSession' }),
         workflowWith('Rename', { action: 'renameSession', text: 'blind {suffix}' })
       )
-      const { core, shellHost, effects, firstPane } = started
+      const { core, shellHost, windowMessages, firstPane } = started
       shellHost.changeWorkingDirectory(firstPane, '/Users/me/blind')
 
       startWorkflow(core, 'Name')
@@ -7105,7 +7182,7 @@ describe('Workflows', () => {
       core.workflowValueAnswered('review')
 
       expect(core.state().sessions[0].name).toBe('blind review')
-      expect(effectsOfType(effects, 'askSessionName')).toEqual([])
+      expect(sentOfType(windowMessages, 'askSessionName')).toEqual([])
     })
 
     it('takes any program\'s Program Title with tab.renameSuggestion all', () => {
@@ -7144,7 +7221,7 @@ describe('Workflows', () => {
     })
 
     it('stops once its Tab closes', () => {
-      const { core, shellHost, clock, effects } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
+      const { core, shellHost, clock, windowMessages } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
 
       startWorkflow(core, 'Test')
       const pane = newestPane(core)
@@ -7152,11 +7229,11 @@ describe('Workflows', () => {
       clock.advance(60_000)
 
       expect(shellHost.written).toEqual([])
-      expect(effectsOfType(effects, 'workflowStopped')).toEqual([])
+      expect(sentOfType(windowMessages, 'showBanner')).toEqual([])
     })
 
     it('stops once its Session closes, as its Panes then report no output to wait on', () => {
-      const { core, shellHost, clock, effects } = startWithWorkflows(
+      const { core, shellHost, clock, windowMessages } = startWithWorkflows(
         undefined,
         workflowFile('Test', 'npm ci', 'npm test')
       )
@@ -7169,11 +7246,11 @@ describe('Workflows', () => {
       clock.advance(60_000)
 
       expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
-      expect(effectsOfType(effects, 'workflowStopped')).toEqual([])
+      expect(sentOfType(windowMessages, 'showBanner')).toEqual([])
     })
 
     it('stops once the Pane it waits on closes', () => {
-      const { core, shellHost, clock, effects } = startWithWorkflows(
+      const { core, shellHost, clock, windowMessages } = startWithWorkflows(
         '{ "workflow": { "tab": "current" } }',
         workflowFile('Test', 'npm test')
       )
@@ -7185,18 +7262,19 @@ describe('Workflows', () => {
       clock.advance(60_000)
 
       expect(shellHost.written).toEqual([])
-      expect(effectsOfType(effects, 'workflowStopped')).toEqual([])
+      expect(sentOfType(windowMessages, 'showBanner')).toEqual([])
     })
   })
 
   describe('New Workflow', () => {
     it('is offered with no Workflow file at all, and asks for a name', () => {
-      const { core, effects } = startCore()
+      const { core, effects, windowMessages } = startCore()
       const sessionId = core.state().currentSessionId
 
       chooseAction(core, 'New Workflow')
 
-      expect(effects).toEqual([{ type: 'askWorkflowName', sessionId }])
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'askWorkflowName', sessionId } }])
+      expect(effects).toEqual([])
     })
 
     it('creates the file named after the name in snake_case, with the name as typed, to be opened', () => {
@@ -7210,26 +7288,32 @@ describe('Workflows', () => {
     })
 
     it('refuses a name that makes no file name, saying why', () => {
-      const { core, effects, sessionId } = startWithWorkflows(undefined)
+      const { core, effects, windowMessages, sessionId } = startWithWorkflows(undefined)
 
       core.newWorkflowNamed(sessionId, '!!!')
 
-      expect(effects).toEqual([{ type: 'workflowNotCreated', sessionId, name: '!!!', reason: 'noFileName' }])
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: '!!! has no letter or digit to name its file after' } },
+      ])
+      expect(effects).toEqual([])
     })
 
     it("refuses a Workflow's name, ignoring case, whatever its file is called", () => {
-      const { core, effects, sessionId } = startWithWorkflows(undefined, {
+      const { core, effects, windowMessages, sessionId } = startWithWorkflows(undefined, {
         fileName: 'reviews.jsonc',
         text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }),
       })
 
       core.newWorkflowNamed(sessionId, 'pr review')
 
-      expect(effects).toEqual([{ type: 'workflowNotCreated', sessionId, name: 'pr review', reason: 'nameTaken' }])
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'A Workflow named pr review exists already' } },
+      ])
+      expect(effects).toEqual([])
     })
 
     it('refuses a name two files share, though both are skipped', () => {
-      const { core, effects, sessionId } = startWithWorkflows(
+      const { core, effects, windowMessages, sessionId } = startWithWorkflows(
         undefined,
         { fileName: 'reviews.jsonc', text: JSON.stringify({ name: 'PR review', steps: [{ type: 'claude' }] }) },
         { fileName: 'more_reviews.jsonc', text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }) }
@@ -7237,17 +7321,24 @@ describe('Workflows', () => {
 
       core.newWorkflowNamed(sessionId, 'pr review')
 
-      expect(effects).toEqual([{ type: 'workflowNotCreated', sessionId, name: 'pr review', reason: 'nameTaken' }])
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'A Workflow named pr review exists already' } },
+      ])
+      expect(effects).toEqual([])
     })
 
     it('refuses a name whose file is there already, even as an invalid file named in other case', () => {
-      const { core, effects, sessionId } = startWithWorkflows(undefined, { fileName: 'PR_Review.jsonc', text: '{' })
+      const { core, effects, windowMessages, sessionId } = startWithWorkflows(undefined, {
+        fileName: 'PR_Review.jsonc',
+        text: '{',
+      })
 
       core.newWorkflowNamed(sessionId, 'PR review')
 
-      expect(effects).toEqual([
-        { type: 'workflowNotCreated', sessionId, name: 'PR review', reason: 'fileExists', fileName: 'pr_review.jsonc' },
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'pr_review.jsonc exists already in the workflows folder' } },
       ])
+      expect(effects).toEqual([])
     })
   })
 
@@ -7267,55 +7358,62 @@ describe('Workflows', () => {
     })
 
     it("shows the picked file's Workflow in the Session's window: its name, and its Steps numbered, placeholders as written", () => {
-      const { core, effects, sessionId } = startWithWorkflows(undefined)
+      const { core, effects, windowMessages, sessionId } = startWithWorkflows(undefined)
 
       core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
 
-      expect(effects).toEqual([
+      expect(toldWindows(windowMessages)).toEqual([
         {
-          type: 'showWorkflowImport',
           sessionId,
-          workflowImport: {
-            type: 'ready',
-            name: 'PR review',
-            fileName: 'pr_review.jsonc',
-            steps: [
-              { number: 1, kind: 'Type', text: 'claude -n review-pr-{id} "/review pr {id} {extra?}"' },
-              { number: 2, kind: 'Action', text: 'Rename Tab' },
-            ],
+          message: {
+            type: 'showWorkflowImport',
+            workflowImport: {
+              type: 'ready',
+              name: 'PR review',
+              fileName: 'pr_review.jsonc',
+              steps: [
+                { number: 1, kind: 'Type', text: 'claude -n review-pr-{id} "/review pr {id} {extra?}"' },
+                { number: 2, kind: 'Action', text: 'Rename Tab' },
+              ],
+            },
+          },
+        },
+      ])
+      expect(effects).toEqual([])
+    })
+
+    it("shows an Action Step's text after its action's label", () => {
+      const { core, windowMessages, sessionId } = startWithWorkflows(undefined)
+      const text = JSON.stringify({ name: 'Label', steps: [{ action: 'renameTab', text: 'review {id}' }] })
+
+      core.workflowImportPicked(sessionId, { fileName: 'label.jsonc', text })
+
+      expect(toldWindows(windowMessages)).toEqual([
+        {
+          sessionId,
+          message: {
+            type: 'showWorkflowImport',
+            workflowImport: expect.objectContaining({ steps: [{ number: 1, kind: 'Action', text: 'Rename Tab › review {id}' }] }),
           },
         },
       ])
     })
 
-    it("shows an Action Step's text after its action's label", () => {
-      const { core, effects, sessionId } = startWithWorkflows(undefined)
-      const text = JSON.stringify({ name: 'Label', steps: [{ action: 'renameTab', text: 'review {id}' }] })
-
-      core.workflowImportPicked(sessionId, { fileName: 'label.jsonc', text })
-
-      expect(effects).toEqual([
-        {
-          type: 'showWorkflowImport',
-          sessionId,
-          workflowImport: expect.objectContaining({ steps: [{ number: 1, kind: 'Action', text: 'Rename Tab › review {id}' }] }),
-        },
-      ])
-    })
-
     it('refuses a Workflow whose name another has, ignoring case, saying why', () => {
-      const { core, effects, sessionId } = startWithWorkflows(undefined, {
+      const { core, windowMessages, sessionId } = startWithWorkflows(undefined, {
         fileName: 'reviews.jsonc',
         text: JSON.stringify({ name: 'PR Review', steps: [{ type: 'claude' }] }),
       })
 
       core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
 
-      expect(effects).toEqual([
+      expect(toldWindows(windowMessages)).toEqual([
         {
-          type: 'showWorkflowImport',
           sessionId,
-          workflowImport: { type: 'refused', sourceFileName: 'review.jsonc', name: 'PR review', reason: 'nameTaken' },
+          message: {
+            type: 'showWorkflowImport',
+            workflowImport: { type: 'refused', sourceFileName: 'review.jsonc', name: 'PR review', reason: 'nameTaken' },
+          },
         },
       ])
     })
