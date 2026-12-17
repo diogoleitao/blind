@@ -99,7 +99,7 @@ export type CoreWindowMessage =
   | { type: 'showSessionSwitcher'; view: SessionSwitcherView }
   // Takes the Session Switcher away.
   | { type: 'hideSessionSwitcher' }
-  // Opens a search over the Pane's scrollback.
+  // Opens a search over the Pane's scrollback, or closes it while it has the keyboard.
   | { type: 'findInPane'; paneId: PaneId }
   // Moves the screen of the Pane's terminal into its scrollback, up to the cursor's line.
   | { type: 'clearScreen'; paneId: PaneId }

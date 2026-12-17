@@ -359,8 +359,16 @@ function showFindResults (resultIndex: number, resultCount: number) {
   findCount.textContent = matchCountText(findInput.value, resultIndex, resultCount)
 }
 
-// Opening again, e.g. by Cmd+F while it's open, selects what was searched for, so typing replaces it. Opening drops the
-// text selected in the Pane's terminal, as searching starts from a selection, so the first match is the newest.
+// Closes the find bar while it has the keyboard, and otherwise opens it, or gives an open one the keyboard back, e.g.
+// after a click in the Pane.
+function toggleFind (paneId: PaneId) {
+  if (findingPaneId === paneId && document.activeElement === findInput) closeFind()
+  else openFind(paneId)
+}
+
+// Opening again, e.g. by Cmd+F from the Pane while it's open, selects what was searched for, so typing replaces it.
+// Opening drops the text selected in the Pane's terminal, as searching starts from a selection, so the first match is
+// the newest.
 function openFind (paneId: PaneId) {
   if (findingPaneId !== undefined && findingPaneId !== paneId) closeFind()
   terminals.get(paneId)?.terminal.clearSelection()
@@ -1497,7 +1505,7 @@ function handleWindowMessage (message: WindowMessage) {
     case 'hideSessionSwitcher':
       return hideSessionSwitcher()
     case 'findInPane':
-      return openFind(message.paneId)
+      return toggleFind(message.paneId)
     case 'clearScreen':
       return clearPaneScreen(message.paneId)
     case 'copy':
