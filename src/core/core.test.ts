@@ -1266,13 +1266,13 @@ describe('launching Blind again while it runs', () => {
 })
 
 describe('keyboard shortcuts', () => {
-  it("open the Command Palette over the Session's window with Cmd+K by default", () => {
+  it("toggle the Command Palette over the Session's window with Cmd+K by default", () => {
     const { core, effects, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
 
     expect(core.keyPressed(sessionId, press('k', 'KeyK', 'meta'))).toBe(true)
 
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'openPalette' } }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'togglePalette' } }])
     expect(effects).toEqual([])
   })
 
@@ -1361,7 +1361,7 @@ describe('keyboard shortcuts', () => {
     expect(core.keyPressed(sessionId, press('≤', 'Comma', 'meta', 'alt'))).toBe(true)
     expect(core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'control', 'shift'))).toBe(true)
     expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(true)
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'openPalette' } }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'togglePalette' } }])
     expect(effects).toEqual([{ type: 'openSettingsFile' }])
   })
 

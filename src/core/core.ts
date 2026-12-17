@@ -2062,7 +2062,7 @@ export function createCore ({
   // Each App Action, run on the Tab given as if it were the Current Tab. One that takes text asks for it unless it's
   // given some.
   const appActionRunners: AppActionRunners = {
-    openCommandPalette: (tab) => sendToWindow(sessionIdOf(tab), { type: 'openPalette' }),
+    openCommandPalette: (tab) => sendToWindow(sessionIdOf(tab), { type: 'togglePalette' }),
     // Opens an Unnamed Session with one Tab at the home directory as the Current Session, showing the app if it's hidden.
     newSession: () => {
       addSession()

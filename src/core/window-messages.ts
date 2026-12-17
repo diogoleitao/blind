@@ -75,8 +75,8 @@ export type CoreWindowMessage =
   | { type: 'windowSettings'; settings: WindowSettings }
   | { type: 'theme'; theme: Theme }
   | { type: 'palettePosition'; position: number }
-  // Opens the Command Palette.
-  | { type: 'openPalette' }
+  // Opens the Command Palette, or closes it as `closePalette` does.
+  | { type: 'togglePalette' }
   // Closes the Command Palette, if it's open, as closing it without a choice does.
   | { type: 'closePalette' }
   | PalettePrompt

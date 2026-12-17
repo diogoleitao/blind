@@ -897,6 +897,12 @@ function openPalette () {
   searchThenShowPalette()
 }
 
+// Closes the palette whatever it shows, a prompt, a picker or an Import included.
+function togglePalette () {
+  if (palette.hidden) openPalette()
+  else dismissPalette()
+}
+
 // Offers the suggestion selected, so typing replaces it and Enter accepts it. A search still in flight is dropped.
 function openPrompt (asked: PalettePrompt) {
   prompt = asked
@@ -1151,7 +1157,7 @@ function closePalette () {
   if (focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
 }
 
-// Closing without a choice, by Escape or by clicking away. Choosing closes the palette first, so a blur that follows
+// Closing without a choice, by Escape, by its shortcut or by clicking away. Choosing closes the palette first, so a blur that follows
 // isn't taken for one.
 function dismissPalette () {
   if (palette.hidden) return
@@ -1331,6 +1337,7 @@ activitySidebar.addEventListener('keydown', (event) => {
     selectedActivityPane = movedSelection(activitySidebarRows, selectedActivityPane, event.key === 'ArrowDown' ? 1 : -1)
     renderActivitySidebar()
   } else if (event.key === 'Enter') chooseActivitySidebarPane(selectedActivityPane)
+  else if (event.key === 'Escape') closeActivitySidebar()
   else return
   event.preventDefault()
 })
@@ -1462,8 +1469,8 @@ function handleWindowMessage (message: WindowMessage) {
       return applyTheme(message.theme)
     case 'palettePosition':
       return movePaletteTo(message.position)
-    case 'openPalette':
-      return openPalette()
+    case 'togglePalette':
+      return togglePalette()
     case 'closePalette':
       return dismissPalette()
     case 'askSessionName':
