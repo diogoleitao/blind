@@ -224,6 +224,17 @@ describe('the Keyboard shortcuts page', () => {
     expect(lines.indexOf(activitySidebar)).toBeLessThan(lines.indexOf('| Action | Command Palette | Default |'))
   })
 
+  it("names the Overview's fixed Cmd+O, which no binding takes, after the Activity Sidebar's and before the table", () => {
+    const page = keyboardShortcutsPage({ defaults: {}, paletteActionLabels: {}, shortcutSyntax: '' })
+    const lines = page.split('\n')
+    const overview =
+      "`Cmd+O` toggles the [Overview](../features/overview.md), as the Command Palette's Toggle Overview does, and can't be rebound."
+
+    expect(lines).toContain(overview)
+    expect(lines.indexOf(overview)).toBeGreaterThan(lines.findIndex((line) => line.startsWith('`Cmd+B` toggles')))
+    expect(lines.indexOf(overview)).toBeLessThan(lines.indexOf('| Action | Command Palette | Default |'))
+  })
+
   it("rejects a shortcut on a key that can't be rebound, as it does one for an action that doesn't exist", () => {
     const page = keyboardShortcutsPage({ defaults: {}, paletteActionLabels: {}, shortcutSyntax: '' })
 

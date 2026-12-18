@@ -28,6 +28,8 @@ Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an IS
 
 `Cmd+B` toggles the [Activity Sidebar](../features/activity.md#activity-sidebar), as the Command Palette's Toggle Activity Sidebar does, and can't be rebound.
 
+`Cmd+O` toggles the [Overview](../features/overview.md), as the Command Palette's Toggle Overview does, and can't be rebound.
+
 | Action | Command Palette | Default |
 | --- | --- | --- |
 | `openCommandPalette` |  | `Cmd+K` |

@@ -110,6 +110,10 @@ _Avoid_: Cmd+K menu, launcher, quick open
 Something the app does that the user can trigger by name: from the Command Palette, a keyboard shortcut, the Menu Bar Icon or an Action Step.
 _Avoid_: Command
 
+**Overview**:
+A list of every Open Session and all of its Tabs, Hidden Tabs included, that slides over the side of the Current Session's window opposite the Activity Sidebar. Sessions are in alphabetical order with Unnamed Sessions last, and each Session's Tabs are in Tab bar order with its Hidden Tabs after them. It only lists: nothing in it can be chosen. It shows which Tabs are Thinking.
+_Avoid_: Dashboard, Session list, picker
+
 ### Attention
 
 **Activity**:
@@ -124,10 +128,14 @@ _Avoid_: Inbox, drawer, panel
 The macOS sound played when a Pane gains Activity.
 _Avoid_: Ring, notification sound, alert
 
+**Thinking**:
+Claude Code, running in a Pane, working on what the user asked rather than waiting for them. A Tab is Thinking while any of its Panes is.
+_Avoid_: Busy, running, loading, working
+
 ### Appearance
 
 **Theme**:
-A named set of colours covering both the terminal and the app's own chrome (Tab bar, Tab dividers, Command Palette, Activity Sidebar, Session Banner, Session Switcher, Pane dividers, Bezel).
+A named set of colours covering both the terminal and the app's own chrome (Tab bar, Tab dividers, Command Palette, Activity Sidebar, Overview, Session Banner, Session Switcher, Pane dividers, Bezel).
 _Avoid_: Colour scheme, profile
 
 **Theme file**:

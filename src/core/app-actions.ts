@@ -28,7 +28,7 @@ function focusTabAction<Position extends TabNumber> (number: Position) {
 // The default shortcuts are iTerm2's, plus Cmd+K for the Command Palette, Cmd+H for hiding a Tab and Cmd+Shift+K for
 // clearing the screen. Cmd+Right and Cmd+Left move to the next and previous Tab, leaving Cmd+Shift+] and Cmd+Shift+[
 // unbound. Next Session and Previous Session can't be bound: the Session Switcher's fixed shortcut has their keys.
-// Toggle Activity Sidebar can't be bound either: its fixed shortcut is Cmd+B.
+// Toggle Activity Sidebar and Toggle Overview can't be bound either: their fixed shortcuts are Cmd+B and Cmd+O.
 //
 // An Action Step runs only the App Actions acting within the Workflow's own Session and Tab, each marked one by one, so
 // that a new App Action isn't a Step until someone decides it should be.
@@ -64,6 +64,7 @@ export const appActions = [
   { name: 'focusPaneUp', label: 'Focus Pane Above', shortcut: 'Cmd+Alt+Up', actionStep: true, needs: 'tab' },
   { name: 'focusPaneDown', label: 'Focus Pane Below', shortcut: 'Cmd+Alt+Down', actionStep: true, needs: 'tab' },
   { name: 'toggleActivitySidebar', label: 'Toggle Activity Sidebar', needs: 'tab' },
+  { name: 'toggleOverview', label: 'Toggle Overview', needs: 'tab' },
   { name: 'findInPane', label: 'Find in Pane', shortcut: 'Cmd+F', needs: 'tab' },
   { name: 'clearScreen', label: 'Clear Screen', shortcut: 'Cmd+Shift+K', actionStep: true, needs: 'tab' },
   { name: 'runWorkflow', label: 'Run Workflow', shortcut: null, needs: 'tab' },

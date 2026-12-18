@@ -47,8 +47,15 @@ import {
 } from './editable-settings'
 import { fuzzyScore } from './fuzzy'
 import { setJsoncProperty } from './jsonc'
-import { activitySidebarShortcut, isSessionCycleKey, type KeyPress, matchesShortcut } from './key-bindings'
+import {
+  activitySidebarShortcut,
+  isSessionCycleKey,
+  type KeyPress,
+  matchesShortcut,
+  overviewShortcut,
+} from './key-bindings'
 import { type LinkTarget, linkTarget } from './links'
+import { compareInOverviewOrder, type OverviewRow } from './overview'
 import type {
   Build,
   Clock,
@@ -316,6 +323,11 @@ function withoutStatusGlyph (title: string) {
   return title.replace(/^[✳◐◑] /u, '')
 }
 
+// Whether Claude Code's title says it's Thinking: it starts with `◐` or `◑` then, and with `✳` once it waits for the user.
+function saysThinking (title: string) {
+  return /^[◐◑]/u.test(title)
+}
+
 // How long a Pane's output must have been quiet before a Type Step types into it.
 const quietBeforeTypingMilliseconds = 500
 
@@ -501,6 +513,8 @@ export function createCore ({
   // How many times a Pane has gained Activity, which orders the Activity Sidebar: a count rather than the clock's time,
   // so two gains never tie.
   let activityGains = 0
+  // The Panes where Claude Code is Thinking. Not part of the snapshot: its titles say so again once they arrive.
+  let thinking: ReadonlySet<PaneId> = new Set()
   // The Panes whose Shell is running: started, or kept running from before the app last quit, and neither stopped nor
   // exited. Not part of the snapshot: the ShellHost says which Shells outlived the app.
   const runningShells = new Set<PaneId>()
@@ -610,6 +624,7 @@ export function createCore ({
       tabHasActivity,
       sessionShowsActivity,
       activitySidebar: activitySidebarRows(),
+      overview: overviewRows(),
     }
     return { type: 'sessionView', view: sessionViewOf(session, source) }
   }
@@ -764,6 +779,19 @@ export function createCore ({
     sendToOpenSessions(sessionViewMessage)
   }
 
+  // Marks the Pane as Thinking or not, telling the state listeners, as a change of Activity does, without saving.
+  function setThinking (paneId: PaneId, isThinking: boolean) {
+    if (thinking.has(paneId) === isThinking) return
+    if (isThinking) thinking = new Set([...thinking, paneId])
+    else forgetThinking((other) => other === paneId)
+    announceState()
+  }
+
+  // The Panes `forgotten` picks are no longer Thinking, without telling anyone: the change that ends it does.
+  function forgetThinking (forgotten: (paneId: PaneId) => boolean) {
+    if ([...thinking].some(forgotten)) thinking = new Set([...thinking].filter((paneId) => !forgotten(paneId)))
+  }
+
   function tabHasActivity (tab: Tab) {
     return tab.panes.some((pane) => pane.id in activity)
   }
@@ -824,6 +852,23 @@ export function createCore ({
     })
   }
 
+  // Every Open Session's heading, in the Overview's order, each followed by its shown Tabs in Tab bar order, then its
+  // Hidden Tabs in theirs.
+  function overviewRows (): OverviewRow[] {
+    const open = state.sessions.filter((session) => session.status === 'open')
+    return open.toSorted(compareInOverviewOrder).flatMap((session): OverviewRow[] => [
+      { label: labelOf(session), level: 0 },
+      ...[...shownTabs(session.tabs), ...session.tabs.filter((tab) => tab.hidden)].map(
+        (tab): OverviewRow => ({ label: titleOf(tab), level: 1, ...hiddenTabMark(tab), ...thinkingMark(tab) })
+      ),
+    ])
+  }
+
+  // A Tab's mark, as an Overview row's `thinking`, while any of its Panes is Thinking; else nothing.
+  function thinkingMark (tab: Tab) {
+    return tab.panes.some((pane) => thinking.has(pane.id)) ? { thinking: true as const } : {}
+  }
+
   // Only a Pane whose Shell is running, in an Open or a Closed Session, and that isn't the Current Pane gets Activity: a
   // stopped Shell can still report on its way out.
   function canRaiseActivity (paneId: PaneId) {
@@ -851,12 +896,13 @@ export function createCore ({
   }
 
   // The Current Pane's Activity clears as it becomes the Current Pane, and a Pane's goes when it closes or its Session is
-  // deleted. Closing its Session keeps it.
+  // deleted. Closing its Session keeps it. A Pane stops Thinking as it closes or its Session is deleted too.
   function dropSettledActivity () {
     const currentPane = currentPaneId()
     const panes = new Set(state.sessions.flatMap(paneIdsOf))
     const kept = Object.entries(activity).filter(([paneId]) => paneId !== currentPane && panes.has(paneId))
     if (kept.length < Object.keys(activity).length) activity = Object.fromEntries(kept)
+    forgetThinking((paneId) => !panes.has(paneId))
   }
 
   function findSession (sessionId: SessionId) {
@@ -1154,6 +1200,7 @@ export function createCore ({
   // and the Closed Sessions' get theirs when they're opened again.
   function shellsLost () {
     runningShells.clear()
+    forgetThinking(() => true)
     setState({
       ...state,
       sessions: state.sessions.map((session) => (session.status === 'open' ? restartShells(session) : session)),
@@ -1858,6 +1905,7 @@ export function createCore ({
   // A Closed Session's layout never changes while it's closed: a Pane whose Shell exits stays, for a fresh Shell when
   // it's reopened. A stopped Shell's Pane has already gone.
   function shellExited (paneId: PaneId) {
+    forgetThinking((other) => other === paneId)
     const wasRunning = runningShells.delete(paneId)
     if (wasRunning && findSessionWithPane(paneId)?.status === 'open') removePaneFromSession(paneId)
   }
@@ -1874,6 +1922,7 @@ export function createCore ({
     }
     // The Program Title belongs to the program that set it.
     if (event.type === 'runningProgramChanged') {
+      forgetThinking((paneId) => paneId === event.paneId)
       updatePane(event.paneId, ({ programTitle: _stopped, ...pane }) => ({
         ...pane,
         runningProgram: event.runningProgram,
@@ -1884,6 +1933,7 @@ export function createCore ({
     // sets its title again each time its status glyph turns, which changes nothing here.
     if (event.type === 'titleChanged') {
       const pane = findPane(event.paneId)
+      setThinking(event.paneId, pane?.runningProgram === claudeCodeProgram && saysThinking(event.title))
       const programTitle = withoutStatusGlyph(event.title) || undefined
       if (pane?.runningProgram === undefined || programTitle === pane.programTitle) return
       updatePane(event.paneId, ({ programTitle: _replaced, ...unchanged }) =>
@@ -2099,6 +2149,7 @@ export function createCore ({
     focusPaneUp: (tab) => focusPaneTowards(tab, 'up'),
     focusPaneDown: (tab) => focusPaneTowards(tab, 'down'),
     toggleActivitySidebar: (tab) => sendToWindow(sessionIdOf(tab), { type: 'toggleActivitySidebar' }),
+    toggleOverview: (tab) => sendToWindow(sessionIdOf(tab), { type: 'toggleOverview' }),
     findInPane: (tab) => sendToWindow(sessionIdOf(tab), { type: 'findInPane', paneId: tab.focusedPaneId }),
     clearScreen: clearScreenOf,
     runWorkflow: (tab) => {
@@ -2501,6 +2552,10 @@ export function createCore ({
       }
       if (matchesShortcut(keyPress, activitySidebarShortcut)) {
         runKeyAction('toggleActivitySidebar', focusedTabOf(sessionId))
+        return true
+      }
+      if (matchesShortcut(keyPress, overviewShortcut)) {
+        runKeyAction('toggleOverview', focusedTabOf(sessionId))
         return true
       }
       const bound = Object.entries(keyBindings).find(

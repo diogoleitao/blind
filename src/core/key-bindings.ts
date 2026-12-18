@@ -108,6 +108,9 @@ export function matchesShortcut (keyPress: KeyPress, shortcut: Shortcut) {
 // The Activity Sidebar's shortcut, which isn't configurable: Cmd+B, and no binding takes it.
 export const activitySidebarShortcut = parseShortcut('Cmd+B')!
 
+// The Overview's shortcut, which isn't configurable: Cmd+O, and no binding takes it.
+export const overviewShortcut = parseShortcut('Cmd+O')!
+
 // The Session Switcher's shortcut, which isn't configurable: Cmd and the key left of 1, Shift going backwards. That key
 // is Backquote on an ANSI keyboard, where an ISO keyboard has the key next to left Shift instead. On an ISO keyboard
 // it's IntlBackslash, which it may not report, so it's also matched by the `§` it types on the U.S. layout, `±` with

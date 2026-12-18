@@ -25,7 +25,7 @@ A program keeps raising Activity while no window shows its Pane, in a Closed Ses
 
 A Closed Session's Activity shows only there, and choosing one of its Panes reopens it.
 
-Up, Down and Enter jump to a Pane. Escape or `Cmd+B` closes the Activity Sidebar.
+Up, Down and Enter jump to a Pane. Escape or `Cmd+B` closes the Activity Sidebar, and so does opening the [Overview](overview.md), which slides over the other side.
 
 ## Activity Sound
 

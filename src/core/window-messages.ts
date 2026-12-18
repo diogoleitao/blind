@@ -3,6 +3,7 @@ import type { ProgramStatusReport } from './attention'
 import type { ActivitySound, MenuBarIcon, Settings } from './config'
 import type { PaletteResult } from './core'
 import { type PaneRect, paneRects } from './layout'
+import type { OverviewRow } from './overview'
 import type { PaneId, Session, Tab, TabId } from './state'
 import type { ThemeImport } from './theme-import'
 import type { Theme } from './themes'
@@ -10,7 +11,7 @@ import type { RefusedWorkflowImport } from './workflows'
 
 // What a Session's window draws: the Session's label, marked while the Session has Activity, followed by the chips
 // naming the other Sessions with Activity, its Tabs, in order, each with where its Panes sit and whether it has
-// Activity, and what its Activity Sidebar lists.
+// Activity, and what its Activity Sidebar and its Overview list.
 export interface SessionView {
   sessionLabel: string;
   sessionActivity: boolean;
@@ -20,6 +21,7 @@ export interface SessionView {
   focusedTabId?: TabId;
   hiddenTabsWithActivity: number;
   activitySidebar: ActivitySidebarRow[];
+  overview: OverviewRow[];
 }
 
 // The settings a window follows: its terminals' scrollback, whether its Panes are padded and show a scroll bar, how
@@ -95,6 +97,8 @@ export type CoreWindowMessage =
   | { type: 'pickWorkflow' }
   // Opens the Activity Sidebar, or closes it.
   | { type: 'toggleActivitySidebar' }
+  // Opens the Overview, or closes it.
+  | { type: 'toggleOverview' }
   // Draws the Session Switcher, or redraws it.
   | { type: 'showSessionSwitcher'; view: SessionSwitcherView }
   // Takes the Session Switcher away.
@@ -176,7 +180,7 @@ export type CoreWindowAnswers = { [Type in CoreWindowQuery['type']]: PaletteResu
 const maximumActivityChips = 3
 
 // What the core knows that a Session view is built from: every Session in cycle order, how it labels a Session in the
-// Tab bar and titles a Tab, which Tabs and Sessions show Activity, and what the Activity Sidebar lists.
+// Tab bar and titles a Tab, which Tabs and Sessions show Activity, and what the Activity Sidebar and the Overview list.
 export interface SessionViewSource {
   sessionsInCycleOrder: Session[];
   shortLabelOf(session: Session): string;
@@ -184,6 +188,7 @@ export interface SessionViewSource {
   tabHasActivity(tab: Tab): boolean;
   sessionShowsActivity(session: Session): boolean;
   activitySidebar: ActivitySidebarRow[];
+  overview: OverviewRow[];
 }
 
 // The Session's Tab bar names the other Sessions with Activity in cycle order, by their Tab bar labels, up to three of
@@ -207,6 +212,7 @@ export function sessionViewOf (session: Session, source: SessionViewSource): Ses
     focusedTabId: session.focusedTabId,
     hiddenTabsWithActivity: session.tabs.filter((tab) => tab.hidden && source.tabHasActivity(tab)).length,
     activitySidebar: source.activitySidebar,
+    overview: source.overview,
   }
 }
 

@@ -20,6 +20,7 @@ import { matchCountText } from '../core/find-in-pane'
 import { isSessionCycleKey, type KeyPress } from '../core/key-bindings'
 import type { PaneRect } from '../core/layout'
 import { findLinks } from '../core/links'
+import type { OverviewRow } from '../core/overview'
 import { defaultPalettePosition, palettePositionWithinWindow } from '../core/palette-position'
 import { type ScrollRegion, watchScrollRegion } from '../core/scroll-region'
 import type { PaneId } from '../core/state'
@@ -440,7 +441,8 @@ function reportScrollback (paneId: PaneId, pane: PaneTerminal) {
 
 // Open terminals keep their scrollback up to the new number of lines from now on. The background takes the new
 // transparency at once. Padding the Panes, or not, hiding their scroll bars, or not, and having scrollback, or not,
-// change the space their terminals have, which the stylesheet works out. The Activity Sidebar moves to its side.
+// change the space their terminals have, which the stylesheet works out. The Activity Sidebar moves to its side, and the
+// Overview to the other.
 function applyWindowSettings (settings: WindowSettings) {
   windowSettings = settings
   for (const pane of terminals.values()) pane.terminal.options.scrollback = settings.pane.scrollbackLines
@@ -598,6 +600,7 @@ window.addEventListener('blur', hideSessionSwitcher)
 function render (view: SessionView) {
   renderTabBar(view)
   updateActivitySidebar(view.activitySidebar)
+  updateOverview(view.overview)
   const panes = view.tabs.flatMap((tab) => tab.panes.map((rect) => ({ tab, rect })))
   const paneIds = new Set(panes.map(({ rect }) => rect.paneId))
   for (const [paneId, pane] of terminals) {
@@ -617,11 +620,11 @@ function render (view: SessionView) {
   // Splits, closed Panes, and the Tab bar appearing or disappearing all change the space the Panes have.
   for (const pane of terminals.values()) pane.fit.fit()
   if (focusedTab && focusedTab.focusedPaneId !== focusedPaneId) {
-    // The find bar searches the focused Pane only. An open Activity Sidebar keeps the keyboard, and hands it to the
-    // newly focused Pane as it closes.
+    // The find bar searches the focused Pane only. An open Activity Sidebar or Overview keeps the keyboard, and hands it
+    // to the newly focused Pane as it closes.
     closeFind()
     focusedPaneId = focusedTab.focusedPaneId
-    if (!activitySidebarIsOpen()) terminals.get(focusedPaneId)?.terminal.focus()
+    if (!activitySidebarIsOpen() && !overviewIsOpen()) terminals.get(focusedPaneId)?.terminal.focus()
   }
 }
 
@@ -896,6 +899,7 @@ function searchThenShowPalette () {
 
 function openPalette () {
   closeActivitySidebar()
+  closeOverview()
   prompt = undefined
   picking = undefined
   settingPicked = undefined
@@ -1288,9 +1292,11 @@ function renderActivitySidebar () {
   activitySidebar.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
 }
 
-// Takes the keyboard, with its first row selected, closing the Command Palette. It slides in, however it last closed.
+// Takes the keyboard, with its first row selected, closing the Command Palette and the Overview. It slides in, however
+// it last closed.
 function openActivitySidebar () {
   dismissPalette()
+  hideOverview()
   selectedActivityPane = selectionAfter([], activitySidebarRows, undefined)
   renderActivitySidebar()
   activitySidebar.classList.remove('instant')
@@ -1362,6 +1368,105 @@ activitySidebar.addEventListener('focusout', (event) => {
 })
 window.addEventListener('blur', closeActivitySidebarAtOnce)
 
+const overview = document.getElementById('overview')!
+const overviewBackdrop = document.getElementById('overview-backdrop')!
+// What the Overview lists, as the Session's view last said, open or not.
+let overviewRows: OverviewRow[] = []
+
+function overviewIsOpen () {
+  return overview.classList.contains('open')
+}
+
+// Each Session's heading, then its Tabs under it, a Thinking Tab's title followed by a loader. Rows can't be selected.
+function renderOverview () {
+  overview.replaceChildren(
+    ...overviewRows.map(({ label, level, hiddenTab, thinking }) => {
+      const element = document.createElement('li')
+      element.className = `overview-row level-${level}`
+      element.classList.toggle('hidden-tab', hiddenTab === true)
+      const title = document.createElement('span')
+      title.className = 'overview-title'
+      title.textContent = label
+      element.title = label
+      element.append(title)
+      if (thinking) {
+        const loader = document.createElement('span')
+        loader.className = 'overview-loader'
+        element.append(loader)
+      }
+      return element
+    })
+  )
+}
+
+// Takes the keyboard, closing the Command Palette and the Activity Sidebar. It slides in, however it last closed.
+function openOverview () {
+  dismissPalette()
+  hideActivitySidebar()
+  renderOverview()
+  overview.scrollTop = 0
+  overview.classList.remove('instant')
+  overview.classList.add('open')
+  overviewBackdrop.hidden = false
+  overview.focus()
+}
+
+// Leaves the keyboard where it went, e.g. to the Activity Sidebar or the Command Palette.
+function hideOverview () {
+  overview.classList.remove('open')
+  overviewBackdrop.hidden = true
+}
+
+// The focused Pane's terminal takes the keyboard back.
+function closeOverview () {
+  if (!overviewIsOpen()) return
+  hideOverview()
+  if (focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
+}
+
+// Without sliding out, as the window loses focus, as the Activity Sidebar does.
+function closeOverviewAtOnce () {
+  overview.classList.add('instant')
+  closeOverview()
+}
+
+function toggleOverview () {
+  if (overviewIsOpen()) closeOverview()
+  else openOverview()
+}
+
+// Kept while closed, for the next opening. While open, the rows change in place.
+function updateOverview (rows: OverviewRow[]) {
+  overviewRows = rows
+  if (overviewIsOpen()) renderOverview()
+}
+
+// The keyboard scrolls it, Up and Down by a Tab's row and Page Up and Page Down by what it shows; Escape closes it, as
+// Cmd+O does from the core. Every other key it holds goes nowhere, but for those with Cmd, which the application menu
+// still takes, e.g. Cmd+Q.
+overview.addEventListener('keydown', (event) => {
+  const row = overview.querySelector<HTMLElement>('.overview-row.level-1')?.offsetHeight ?? 0
+  const scrolls: Record<string, number> = {
+    ArrowUp: -row,
+    ArrowDown: row,
+    PageUp: -overview.clientHeight,
+    PageDown: overview.clientHeight,
+  }
+  if (event.key === 'Escape') closeOverview()
+  else if (event.key in scrolls) overview.scrollBy({ top: scrolls[event.key] })
+  if (!event.metaKey) event.preventDefault()
+})
+// Clicks do nothing, as in the Activity Sidebar, and a click outside lands on the backdrop, which swallows it. The wheel
+// still scrolls it.
+overview.addEventListener('mousedown', (event) => event.preventDefault())
+overviewBackdrop.addEventListener('mousedown', (event) => event.preventDefault())
+// The keyboard going elsewhere closes it, as it closes the Activity Sidebar.
+overview.addEventListener('focusout', (event) => {
+  if (event.relatedTarget === null) closeOverviewAtOnce()
+  else hideOverview()
+})
+window.addEventListener('blur', closeOverviewAtOnce)
+
 const quitDialog = document.getElementById('quit-dialog')!
 const quitBackdrop = document.getElementById('quit-backdrop')!
 
@@ -1418,6 +1523,7 @@ function quitKeys (confirm: string) {
 function openQuitDialog (asked: QuitPrompt) {
   dismissPalette()
   closeActivitySidebar()
+  closeOverview()
   closeFind()
   const { title, detail, lists, confirm } = quitPromptText(asked)
   const titleElement = document.createElement('div')
@@ -1500,6 +1606,8 @@ function handleWindowMessage (message: WindowMessage) {
       return openPicker('workflow')
     case 'toggleActivitySidebar':
       return toggleActivitySidebar()
+    case 'toggleOverview':
+      return toggleOverview()
     case 'showSessionSwitcher':
       return showSessionSwitcher(message.view)
     case 'hideSessionSwitcher':

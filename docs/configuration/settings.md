@@ -193,7 +193,7 @@ The list of the Panes with Activity across every Open Session, which Cmd+B or th
 
 ### `activitySidebar.side`
 
-The side of the Current Session's window the Activity Sidebar slides over.
+The side of the Current Session's window the Activity Sidebar slides over. The Overview slides over the other side.
 
 - Values: `right`, `left`
 - Default: `right`

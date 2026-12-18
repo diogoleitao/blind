@@ -127,6 +127,10 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
   const activitySidebar = [
     "`Cmd+B` toggles the [Activity Sidebar](../features/activity.md#activity-sidebar), as the Command Palette's Toggle Activity Sidebar does, and can't be rebound.",
   ]
+  // Cmd+O is the Overview's, outside the file, as overviewShortcut in src/core/key-bindings.ts fixes it.
+  const overview = [
+    "`Cmd+O` toggles the [Overview](../features/overview.md), as the Command Palette's Toggle Overview does, and can't be rebound.",
+  ]
   const table = [
     '| Action | Command Palette | Default |',
     '| --- | --- | --- |',
@@ -138,7 +142,7 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
   return generatedPage(
     'the App Actions in src/core/app-actions.ts',
     'Keyboard shortcuts',
-    [file, rebinding, [shortcutSyntax], rejected, menuKeys, cycling, activitySidebar, table]
+    [file, rebinding, [shortcutSyntax], rejected, menuKeys, cycling, activitySidebar, overview, table]
   )
 }
 

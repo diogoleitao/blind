@@ -2583,7 +2583,7 @@ describe("a Session's window", () => {
     expect(sentOfType(windowMessages, 'palettePosition').map(({ message }) => message.position)).toEqual([0.3])
   })
 
-  it('draws the Session from its label, Activity, chips, Tabs and Activity Sidebar', () => {
+  it('draws the Session from its label, Activity, chips, Tabs, Activity Sidebar and Overview', () => {
     const { core } = startCore()
     const other = core.state().sessions[0]
     renameSession(core, other.id, 'api')
@@ -2638,6 +2638,13 @@ describe("a Session's window", () => {
         { label: 'web', level: 0 },
         { label: 'me', level: 1, paneId: hiddenPane, hiddenTab: true },
         { label: 'me', level: 1, paneId: left },
+      ],
+      overview: [
+        { label: 'api', level: 0 },
+        { label: 'me', level: 1 },
+        { label: 'web', level: 0 },
+        { label: 'me', level: 1 },
+        { label: 'me', level: 1, hiddenTab: true },
       ],
     })
   })
@@ -5432,6 +5439,7 @@ describe('the Command Palette', () => {
       'action Focus Pane Above',
       'action Focus Pane Below',
       'action Toggle Activity Sidebar',
+      'action Toggle Overview',
       'action Find in Pane',
       'action Clear Screen',
       'action New Workflow',
@@ -6439,6 +6447,220 @@ describe('Activity', () => {
       reportProgramStatus(core, left, { id: '', state: 'clear' })
 
       expect(tabView(core, tabId).activity).toBe(true)
+    })
+  })
+})
+
+describe('the Overview', () => {
+  // Names the Current Session and gives it a Tab for each title, its first Tab being the one it opened with. Answers
+  // the Session's id and its Tabs' ids, in order.
+  function nameWithTabs (core: Core, name: string | undefined, titles: string[]) {
+    const sessionId = currentSession(core)
+    if (name !== undefined) renameSession(core, sessionId, name)
+    titles.forEach((title, position) => {
+      if (position > 0) runAppAction(core, 'newTab')
+      renameTab(core, core.state().sessions.find(({ id }) => id === sessionId)!.tabs[position].id, title)
+    })
+    const tabIds = core.state().sessions.find(({ id }) => id === sessionId)!.tabs.map((tab) => tab.id)
+    return { sessionId, tabIds }
+  }
+
+  // What the Overview over the Current Session's window last listed: each Session by its label, and each Tab under it
+  // by its title, indented, marked `(hidden)` when it's a Hidden Tab and `(thinking)` when it's Thinking.
+  function overview (core: Core) {
+    return sessionView(core, currentSession(core)).overview.map((row) => {
+      if (row.level === 0) return row.label
+      const marks = [row.hiddenTab ? ' (hidden)' : '', row.thinking ? ' (thinking)' : ''].join('')
+      return `  ${row.label}${marks}`
+    })
+  }
+
+  it('lists every Open Session, each with its Tabs in Tab bar order', () => {
+    const { core } = startCore()
+    nameWithTabs(core, 'blind', ['editor', 'tests'])
+    runAppAction(core, 'newSession')
+    nameWithTabs(core, 'infra', ['terraform'])
+
+    expect(overview(core)).toEqual(['blind', '  editor', '  tests', 'infra', '  terraform'])
+  })
+
+  it("is toggled over the Session's window by Cmd+O, and by the Command Palette's Toggle Overview", () => {
+    const { core, effects, windowMessages } = startCore()
+    const sessionId = core.state().sessions[0].id
+
+    expect(core.keyPressed(sessionId, press('o', 'KeyO', 'meta'))).toBe(true)
+    chooseAction(core, 'Toggle Overview')
+
+    expect(toldWindows(windowMessages)).toEqual([
+      { sessionId, message: { type: 'toggleOverview' } },
+      { sessionId, message: { type: 'toggleOverview' } },
+    ])
+    expect(effects).toEqual([])
+  })
+
+  it('keeps Cmd+O from any other action, rejecting it and leaving that action at its default, and rejects toggleOverview', () => {
+    const { core, effects, windowMessages } = startWithKeyboardShortcuts(
+      '{ "newTab": "Cmd+O", "toggleOverview": "Cmd+Shift+O" }'
+    )
+    const sessionId = core.state().sessions[0].id
+
+    expect(core.keyPressed(sessionId, press('o', 'KeyO', 'meta'))).toBe(true)
+    expect(core.keyPressed(sessionId, press('O', 'KeyO', 'meta', 'shift'))).toBe(false)
+    expect(core.state().sessions[0].tabs).toHaveLength(1)
+    expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(true)
+    expect(core.state().sessions[0].tabs).toHaveLength(2)
+
+    expect(effects).toEqual([{ type: 'keyboardShortcutsRejected', actions: ['newTab', 'toggleOverview'] }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'toggleOverview' } }])
+  })
+
+  it('orders named Sessions alphabetically, ignoring case and comparing numbers by value, then Unnamed Sessions by number', () => {
+    const { core } = startCore(undefined, keepingWithoutNameOrRoot)
+    nameWithTabs(core, undefined, ['one'])
+    for (const name of ['web10', undefined, 'Blind', 'web2', 'api']) {
+      runAppAction(core, 'newSession')
+      nameWithTabs(core, name, [name ?? 'two'])
+    }
+
+    expect(overview(core).filter((row) => !row.startsWith(' '))).toEqual([
+      'api',
+      'Blind',
+      'web2',
+      'web10',
+      'Session 1 (~)',
+      'Session 2 (~)',
+    ])
+  })
+
+  it('leaves out Closed Sessions', () => {
+    const { core } = startCore(undefined, keepingWithoutNameOrRoot)
+    nameWithTabs(core, 'blind', ['editor'])
+    runAppAction(core, 'newSession')
+    const { sessionId } = nameWithTabs(core, 'infra', ['terraform'])
+
+    core.keyboardShortcutsChanged(closeSessionBound)
+    core.keyPressed(sessionId, closeSessionKey)
+
+    expect(overview(core)).toEqual(['blind', '  editor'])
+  })
+
+  it("lists a Session's Hidden Tabs after its shown Tabs, in their own order, marked", () => {
+    const { core } = startCore()
+    const { sessionId } = nameWithTabs(core, 'blind', ['editor', 'tests', 'logs', 'docs'])
+    runAppAction(core, 'focusTab3', sessionId)
+    runAppAction(core, 'hideTab', sessionId)
+    runAppAction(core, 'focusTab1', sessionId)
+    runAppAction(core, 'hideTab', sessionId)
+
+    expect(overview(core)).toEqual(['blind', '  tests', '  docs', '  editor (hidden)', '  logs (hidden)'])
+  })
+
+  it('follows each Tab opened, closed, renamed, hidden or shown again, and each Session opened, closed or renamed', () => {
+    const { core } = startCore(undefined, keepingWithoutNameOrRoot)
+    const blind = nameWithTabs(core, 'blind', ['editor'])
+    runAppAction(core, 'newSession')
+    const infra = nameWithTabs(core, 'infra', ['terraform'])
+
+    runAppAction(core, 'newTab', blind.sessionId)
+    expect(overview(core)).toEqual(['blind', '  editor', '  me', 'infra', '  terraform'])
+
+    renameTab(core, blind.tabIds[0], 'vim')
+    runAppAction(core, 'hideTab', blind.sessionId)
+    expect(overview(core)).toEqual(['blind', '  vim', '  me (hidden)', 'infra', '  terraform'])
+
+    const hidden = searchPalette(core, 'tt me').find((result) => result.type === 'tab')!
+    choosePaletteResult(core, hidden)
+    runAppAction(core, 'closePane', blind.sessionId)
+    expect(overview(core)).toEqual(['blind', '  vim', 'infra', '  terraform'])
+
+    renameSession(core, infra.sessionId, 'api')
+    runAppAction(core, 'newSession')
+    expect(overview(core)).toEqual(['api', '  terraform', 'blind', '  vim', 'Session 1 (~)', '  me'])
+
+    core.keyboardShortcutsChanged(closeSessionBound)
+    core.keyPressed(blind.sessionId, closeSessionKey)
+    expect(overview(core)).toEqual(['api', '  terraform', 'Session 1 (~)', '  me'])
+  })
+
+  describe('Thinking', () => {
+    it("marks a Tab while Claude Code's title starts with ◐ or ◑, until it starts with ✳ or has no glyph", () => {
+      const { core, shellHost } = startCore()
+      nameWithTabs(core, 'blind', ['claude'])
+      const paneId = core.state().sessions[0].tabs[0].panes[0].id
+      shellHost.changeRunningProgram(paneId, 'claude')
+
+      shellHost.setTitle(paneId, '◐ Fix the bug')
+      expect(overview(core)).toEqual(['blind', '  claude (thinking)'])
+      shellHost.setTitle(paneId, '◑ Fix the bug')
+      expect(overview(core)).toEqual(['blind', '  claude (thinking)'])
+      shellHost.setTitle(paneId, '✳ Fix the bug')
+      expect(overview(core)).toEqual(['blind', '  claude'])
+
+      shellHost.setTitle(paneId, '◐ Fix the bug')
+      shellHost.setTitle(paneId, 'Fix the bug')
+      expect(overview(core)).toEqual(['blind', '  claude'])
+    })
+
+    it('stops as Claude Code stops or another program takes its place', () => {
+      const { core, shellHost } = startCore()
+      nameWithTabs(core, 'blind', ['claude'])
+      const paneId = core.state().sessions[0].tabs[0].panes[0].id
+      const thinkingOnce = () => {
+        shellHost.changeRunningProgram(paneId, 'claude')
+        shellHost.setTitle(paneId, '◐ Fix the bug')
+        expect(overview(core)).toEqual(['blind', '  claude (thinking)'])
+      }
+
+      thinkingOnce()
+      shellHost.changeRunningProgram(paneId, undefined)
+      expect(overview(core)).toEqual(['blind', '  claude'])
+
+      thinkingOnce()
+      shellHost.changeRunningProgram(paneId, 'node')
+      expect(overview(core)).toEqual(['blind', '  claude'])
+    })
+
+    it("stops as the Pane's Shell exits, so a Closed Session's Pane isn't Thinking once it reopens", () => {
+      const { core, shellHost } = startCore(undefined, keepingWithoutNameOrRoot)
+      const blind = nameWithTabs(core, 'blind', ['claude'])
+      const paneId = core.state().sessions[0].tabs[0].panes[0].id
+      shellHost.changeRunningProgram(paneId, 'claude')
+      shellHost.setTitle(paneId, '◐ Fix the bug')
+      runAppAction(core, 'newSession')
+      core.keyboardShortcutsChanged(closeSessionBound)
+      core.keyPressed(blind.sessionId, closeSessionKey)
+
+      shellHost.exit(paneId)
+      chooseSession(core, blind.sessionId)
+
+      expect(overview(core)).toEqual(['blind', '  claude', 'Session 1 (~)', '  me'])
+    })
+
+    it('never marks a Tab for another program, or for a title the Shell sets at its prompt', () => {
+      const { core, shellHost } = startCore()
+      nameWithTabs(core, 'blind', ['vim'])
+      const paneId = core.state().sessions[0].tabs[0].panes[0].id
+
+      shellHost.setTitle(paneId, '◐ prompt')
+      shellHost.changeRunningProgram(paneId, 'vim')
+      shellHost.setTitle(paneId, '◑ notes.md')
+
+      expect(overview(core)).toEqual(['blind', '  vim'])
+    })
+
+    it("marks a Tab while any of its Panes is Thinking, a Hidden Tab's too, but never a Session", () => {
+      const { core, shellHost, tabId, left, topRight } = startWithThreePanes()
+      renameTab(core, tabId, 'split')
+      runAppAction(core, 'newTab')
+      runAppAction(core, 'focusTab1')
+      runAppAction(core, 'hideTab')
+      shellHost.changeRunningProgram(topRight, 'claude')
+      shellHost.changeRunningProgram(left, 'claude')
+
+      shellHost.setTitle(topRight, '◐ Fix the bug')
+      shellHost.setTitle(left, '✳ Waiting')
+
+      expect(overview(core)).toEqual(['Session 1 (~)', '  me', '  split (hidden) (thinking)'])
     })
   })
 })
