@@ -21,7 +21,7 @@ A program keeps raising Activity while no window shows its Pane, in a Closed Ses
 
 ## Activity Sidebar
 
-`Cmd+B`, or the Toggle Activity Sidebar action, slides the Activity Sidebar over the right of the window. It lists every Pane with Activity across your Open Sessions, then under their own heading your Closed Sessions, the latest first. Each Pane shows under its Session, and under its Tab where two or more Tabs of that Session have Activity.
+`Cmd+B`, or the Toggle Activity Sidebar action, slides the Activity Sidebar over the right of the window. `Cmd+B` can't be rebound; see [Keyboard shortcuts](../configuration/keyboard-shortcuts.md). It lists every Pane with Activity across your Open Sessions, then under their own heading your Closed Sessions, the latest first. Each Pane shows under its Session, and under its Tab where two or more Tabs of that Session have Activity.
 
 A Closed Session's Activity shows only there, and choosing one of its Panes reopens it.
 

@@ -212,4 +212,23 @@ describe('the Keyboard shortcuts page', () => {
     expect(lines).toContain(cycling)
     expect(lines.indexOf(cycling)).toBeLessThan(lines.indexOf('| Action | Command Palette | Default |'))
   })
+
+  it("names the Activity Sidebar's fixed Cmd+B, which no binding takes, after cycling Sessions and before the table", () => {
+    const page = keyboardShortcutsPage({ defaults: {}, paletteActionLabels: {}, shortcutSyntax: '' })
+    const lines = page.split('\n')
+    const activitySidebar =
+      "`Cmd+B` toggles the [Activity Sidebar](../features/activity.md#activity-sidebar), as the Command Palette's Toggle Activity Sidebar does, and can't be rebound."
+
+    expect(lines).toContain(activitySidebar)
+    expect(lines.indexOf(activitySidebar)).toBeGreaterThan(lines.findIndex((line) => line.startsWith('Cmd and the key left of 1')))
+    expect(lines.indexOf(activitySidebar)).toBeLessThan(lines.indexOf('| Action | Command Palette | Default |'))
+  })
+
+  it("rejects a shortcut on a key that can't be rebound, as it does one for an action that doesn't exist", () => {
+    const page = keyboardShortcutsPage({ defaults: {}, paletteActionLabels: {}, shortcutSyntax: '' })
+
+    expect(page).toContain(
+      "A shortcut given to an action that doesn't exist, that can't be read, that another action in the file already has, or that is on a key that can't be rebound, is rejected, and that action keeps its default; a notification names it."
+    )
+  })
 })

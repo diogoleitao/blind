@@ -189,7 +189,7 @@ When a Pane gaining Activity plays activity.sound: always plays it whether Blind
 
 ## `activitySidebar`
 
-The list of the Panes with Activity across every Open Session, which the toggleActivitySidebar keyboard shortcut, Cmd+B by default, or the Command Palette's Toggle Activity Sidebar slides over the Current Session's window.
+The list of the Panes with Activity across every Open Session, which Cmd+B or the Command Palette's Toggle Activity Sidebar slides over the Current Session's window.
 
 ### `activitySidebar.side`
 

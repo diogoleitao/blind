@@ -47,7 +47,7 @@ import {
 } from './editable-settings'
 import { fuzzyScore } from './fuzzy'
 import { setJsoncProperty } from './jsonc'
-import { isSessionCycleKey, type KeyPress, matchesShortcut } from './key-bindings'
+import { activitySidebarShortcut, isSessionCycleKey, type KeyPress, matchesShortcut } from './key-bindings'
 import { type LinkTarget, linkTarget } from './links'
 import type {
   Build,
@@ -2135,7 +2135,7 @@ export function createCore ({
   }
 
   // A key ends any run of cycle presses, whichever App Action it runs, as the Command Palette and the Menu Bar Icon do.
-  const runBoundAction = command(runAppAction)
+  const runKeyAction = command(runAppAction)
 
   // Runs an Action Step's App Action on the Workflow's own Tab. One that takes text takes the text given, or else its
   // suggestion, without asking.
@@ -2499,11 +2499,15 @@ export function createCore ({
         sessionSwitcherKeyPressed(keyPress)
         return true
       }
+      if (matchesShortcut(keyPress, activitySidebarShortcut)) {
+        runKeyAction('toggleActivitySidebar', focusedTabOf(sessionId))
+        return true
+      }
       const bound = Object.entries(keyBindings).find(
         ([, shortcut]) => shortcut && matchesShortcut(keyPress, shortcut)
       )
       if (!bound) return false
-      runBoundAction(bound[0] as BoundAction, focusedTabOf(sessionId))
+      runKeyAction(bound[0] as BoundAction, focusedTabOf(sessionId))
       return true
     },
     sessionCycleKeyPressed ({ backwards }) {

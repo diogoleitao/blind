@@ -6249,7 +6249,7 @@ describe('Activity', () => {
       ])
     })
 
-    it("is toggled over the Session's window by Cmd+B by default, and by the Command Palette's Toggle Activity Sidebar", () => {
+    it("is toggled over the Session's window by Cmd+B, and by the Command Palette's Toggle Activity Sidebar", () => {
       const { core, effects, windowMessages } = startCore()
       const sessionId = core.state().sessions[0].id
 
@@ -6277,14 +6277,40 @@ describe('Activity', () => {
       ])
     })
 
-    it('is toggled by the shortcut the keyboard shortcuts file gives toggleActivitySidebar instead', () => {
-      const { core, windowMessages } = startWithKeyboardShortcuts('{ "toggleActivitySidebar": "Cmd+Shift+A" }')
+    it('is toggled by Cmd+B whatever the keyboard shortcuts file gives toggleActivitySidebar, which it rejects by name', () => {
+      for (const shortcut of ['"Cmd+Shift+A"', 'null']) {
+        const { core, effects, windowMessages } = startWithKeyboardShortcuts(`{ "toggleActivitySidebar": ${shortcut} }`)
+        const sessionId = core.state().sessions[0].id
+
+        expect(core.keyPressed(sessionId, press('A', 'KeyA', 'meta', 'shift'))).toBe(false)
+        expect(core.keyPressed(sessionId, press('b', 'KeyB', 'meta'))).toBe(true)
+
+        expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'toggleActivitySidebar' } }])
+        expect(effects).toEqual([{ type: 'keyboardShortcutsRejected', actions: ['toggleActivitySidebar'] }])
+      }
+    })
+
+    it('keeps Cmd+B from any other action, which the keyboard shortcuts file rejects and leaves at its default', () => {
+      const { core, effects, windowMessages } = startWithKeyboardShortcuts('{ "newTab": "Cmd+B" }')
       const sessionId = core.state().sessions[0].id
 
-      expect(core.keyPressed(sessionId, press('b', 'KeyB', 'meta'))).toBe(false)
-      expect(core.keyPressed(sessionId, press('A', 'KeyA', 'meta', 'shift'))).toBe(true)
+      expect(core.keyPressed(sessionId, press('b', 'KeyB', 'meta'))).toBe(true)
+      expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(true)
 
       expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'toggleActivitySidebar' } }])
+      expect(core.state().sessions[0].tabs).toHaveLength(2)
+      expect(effects).toEqual([{ type: 'keyboardShortcutsRejected', actions: ['newTab'] }])
+    })
+
+    it('leaves other shortcuts on B, such as Cmd+Shift+B, to bind', () => {
+      const { core, effects, windowMessages } = startWithKeyboardShortcuts('{ "newTab": "Cmd+Shift+B" }')
+      const sessionId = core.state().sessions[0].id
+
+      expect(core.keyPressed(sessionId, press('B', 'KeyB', 'meta', 'shift'))).toBe(true)
+
+      expect(core.state().sessions[0].tabs).toHaveLength(2)
+      expect(toldWindows(windowMessages)).toEqual([])
+      expect(effects).toEqual([])
     })
 
     it("choosing a row makes its Pane the Current Pane, in its Session and Tab, clearing the Pane's Activity", () => {

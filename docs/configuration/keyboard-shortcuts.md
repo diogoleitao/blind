@@ -20,11 +20,13 @@ Rebind an action by its name in the Action column below. An action the file leav
 
 Each action's shortcut, such as "Cmd+Shift+D": modifiers (Cmd, Shift, Alt or Option, Ctrl) and one key or key name (Left, Right, Up, Down, Enter, Tab, Space, Backspace, Delete, Escape, Home, End, PageUp, PageDown, Plus, F1 to F20), joined by "+". Cmd or Ctrl is required. null unbinds an action; a shortcut given here is taken away from the action it is bound to by default.
 
-A shortcut given to an action that doesn't exist, that can't be read, or that another action in the file already has, is rejected, and that action keeps its default; a notification names it. A file that isn't JSON with comments leaves every shortcut as it was, and a notification says so. Either way, your settings are unaffected.
+A shortcut given to an action that doesn't exist, that can't be read, that another action in the file already has, or that is on a key that can't be rebound, is rejected, and that action keeps its default; a notification names it. A file that isn't JSON with comments leaves every shortcut as it was, and a notification says so. Either way, your settings are unaffected.
 
 `Cmd+Q` quits blind as Quit Blind does, and in text fields such as the Command Palette's, `Cmd+Z` undoes, `Cmd+Shift+Z` redoes, `Cmd+X` cuts and `Cmd+A` selects all. These aren't in the file, and an action you bind to one of these keys takes it over.
 
 Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an ISO one, cycle through your Open Sessions, Shift going backwards, and can't be rebound: [`session.cycleMode`](settings.md#sessioncyclemode) chooses whether they open the [Session Switcher](../features/sessions.md#cycling-through-sessions) or swap in the next Session at each press. When macOS's "Move focus to next window" shortcut uses the same key, Blind takes it while a Session's window is in front, and macOS keeps it in every other app. On an ISO keyboard, a shortcut on that key without Cmd matches only by the character it types, such as `Ctrl+§` on the U.S. layout. Other punctuation keys and digits match by their position, so `Cmd+Shift+[` matches however Shift changes the character.
+
+`Cmd+B` toggles the [Activity Sidebar](../features/activity.md#activity-sidebar), as the Command Palette's Toggle Activity Sidebar does, and can't be rebound.
 
 | Action | Command Palette | Default |
 | --- | --- | --- |
@@ -50,7 +52,6 @@ Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an IS
 | `focusPaneRight` | Focus Pane Right | `Cmd+Alt+Right` |
 | `focusPaneUp` | Focus Pane Above | `Cmd+Alt+Up` |
 | `focusPaneDown` | Focus Pane Below | `Cmd+Alt+Down` |
-| `toggleActivitySidebar` | Toggle Activity Sidebar | `Cmd+B` |
 | `findInPane` | Find in Pane | `Cmd+F` |
 | `clearScreen` | Clear Screen | `Cmd+Shift+K` |
 | `runWorkflow` | Run Workflow | unbound |

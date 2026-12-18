@@ -112,7 +112,7 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
     '```',
   ]
   const rejected = [
-    "A shortcut given to an action that doesn't exist, that can't be read, or that another action in the file already has, is rejected, and that action keeps its default; a notification names it. A file that isn't JSON with comments leaves every shortcut as it was, and a notification says so. Either way, your settings are unaffected.",
+    "A shortcut given to an action that doesn't exist, that can't be read, that another action in the file already has, or that is on a key that can't be rebound, is rejected, and that action keeps its default; a notification names it. A file that isn't JSON with comments leaves every shortcut as it was, and a notification says so. Either way, your settings are unaffected.",
   ]
   // The application menu's keys, in src/main/application-menu.ts, which work unless an action in the file takes them.
   const menuKeys = [
@@ -122,6 +122,10 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
   // match in matchesShortcut, so other shortcuts on it are bound by the characters it types.
   const cycling = [
     'Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an ISO one, cycle through your Open Sessions, Shift going backwards, and can\'t be rebound: [`session.cycleMode`](settings.md#sessioncyclemode) chooses whether they open the [Session Switcher](../features/sessions.md#cycling-through-sessions) or swap in the next Session at each press. When macOS\'s "Move focus to next window" shortcut uses the same key, Blind takes it while a Session\'s window is in front, and macOS keeps it in every other app. On an ISO keyboard, a shortcut on that key without Cmd matches only by the character it types, such as `Ctrl+§` on the U.S. layout. Other punctuation keys and digits match by their position, so `Cmd+Shift+[` matches however Shift changes the character.',
+  ]
+  // Cmd+B is the Activity Sidebar's, outside the file, as activitySidebarShortcut in src/core/key-bindings.ts fixes it.
+  const activitySidebar = [
+    "`Cmd+B` toggles the [Activity Sidebar](../features/activity.md#activity-sidebar), as the Command Palette's Toggle Activity Sidebar does, and can't be rebound.",
   ]
   const table = [
     '| Action | Command Palette | Default |',
@@ -134,7 +138,7 @@ export function keyboardShortcutsPage ({ defaults, paletteActionLabels, shortcut
   return generatedPage(
     'the App Actions in src/core/app-actions.ts',
     'Keyboard shortcuts',
-    [file, rebinding, [shortcutSyntax], rejected, menuKeys, cycling, table]
+    [file, rebinding, [shortcutSyntax], rejected, menuKeys, cycling, activitySidebar, table]
   )
 }
 

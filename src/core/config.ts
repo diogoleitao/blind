@@ -1,6 +1,6 @@
 import { type BoundAction, defaultKeyBindings } from './app-actions'
 import { isObject, readJsonc } from './jsonc'
-import { parseShortcut, sameShortcut, type Shortcut } from './key-bindings'
+import { activitySidebarShortcut, parseShortcut, sameShortcut, type Shortcut } from './key-bindings'
 import { builtInThemes, defaultTheme } from './themes'
 
 const cycleOrders = ['alphabetical', 'recent', 'created'] as const
@@ -554,7 +554,7 @@ export const settingsSchema = {
     },
     activitySidebar: {
       description:
-        "The list of the Panes with Activity across every Open Session, which the toggleActivitySidebar keyboard shortcut, Cmd+B by default, or the Command Palette's Toggle Activity Sidebar slides over the Current Session's window.",
+        "The list of the Panes with Activity across every Open Session, which Cmd+B or the Command Palette's Toggle Activity Sidebar slides over the Current Session's window.",
       type: 'object',
       additionalProperties: false,
       properties: {
@@ -687,7 +687,8 @@ export interface ParsedKeyboardShortcuts {
 
 // The shortcuts in the keyboard shortcuts file's text, or the defaults without a file; undefined when the text isn't a
 // JSON object, comments allowed. Each action given a shortcut, or null, has it in place of its default. A shortcut
-// given is taken away from the action bound to it by default; one already given to another action is rejected.
+// given is taken away from the action bound to it by default; one already given to another action, or the Activity
+// Sidebar's fixed Cmd+B, is rejected.
 export function parseKeyboardShortcuts (text: string | undefined): ParsedKeyboardShortcuts | undefined {
   const file = text === undefined ? {} : readJsonc(text)
   if (file === undefined) return undefined
@@ -695,9 +696,16 @@ export function parseKeyboardShortcuts (text: string | undefined): ParsedKeyboar
   const configured: Partial<KeyBindings> = {}
   const isConfigured = (shortcut: Shortcut | null | undefined) =>
     Object.values(configured).some((other) => other && shortcut && sameShortcut(other, shortcut))
+  const isActivitySidebarShortcut = (shortcut: Shortcut | null | undefined) =>
+    !!shortcut && sameShortcut(shortcut, activitySidebarShortcut)
   for (const [action, value] of Object.entries(withoutSchema(file))) {
     const shortcut = typeof value === 'string' ? parseShortcut(value) : value === null ? null : undefined
-    if (!Object.hasOwn(defaultKeyBindings, action) || shortcut === undefined || isConfigured(shortcut)) {
+    if (
+      !Object.hasOwn(defaultKeyBindings, action) ||
+      shortcut === undefined ||
+      isConfigured(shortcut) ||
+      isActivitySidebarShortcut(shortcut)
+    ) {
       rejected.push(action)
     } else {
       configured[action as BoundAction] = shortcut
