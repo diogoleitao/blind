@@ -1,8 +1,15 @@
-import type { PaletteAction as PaletteAppAction } from './app-actions'
+import { type PaletteAction as PaletteAppAction, paletteActionLabels } from './app-actions'
 import type { ActivitySound, MenuBarIcon } from './config'
 import { invalidMark } from './editable-settings'
 import type { PaneId, SessionId, TabId } from './state'
-import type { Placeholder as WorkflowPlaceholder } from './workflows'
+import { type ThemeImport, themeImportRefusalMessage } from './theme-import'
+import type { Theme } from './themes'
+import {
+  type Step,
+  type WorkflowImport,
+  workflowImportRefusalMessage,
+  type Placeholder as WorkflowPlaceholder,
+} from './workflows'
 
 // How deep a result sits in the Command Palette's nested view: 0 at the top, 1 under a Session, 2 under a Tab.
 export type PaletteLevel = 0 | 1 | 2
@@ -125,14 +132,27 @@ interface Prompt {
   asked: Asked;
 }
 
-// An Import, shown by its own message until the module holds it, which lists nothing. `enterRuns` is the App Action
-// Enter runs, for an Import refused.
-interface Placeholder {
-  type: 'placeholder';
-  enterRuns?: PaletteAppAction;
+// A Step as an Import shows it: numbered from 1, its kind, and its text, or its action's label with any text after `›`,
+// placeholders as written.
+export interface ShownStep {
+  number: number;
+  kind: 'Type' | 'Action';
+  text: string;
 }
 
-type PaletteMode = Listing | Prompt | Placeholder
+// The Theme file or the Workflow file a picked file makes, to be saved, or why its Import was refused.
+export type ShownImport = { of: 'theme'; shown: ThemeImport } | { of: 'workflow'; shown: WorkflowImport }
+
+// The App Action that Imports each kind of file, which names the Import and which Enter runs again after a refusal.
+const importActions: Record<ShownImport['of'], PaletteAppAction> = { theme: 'importTheme', workflow: 'importWorkflow' }
+
+// An Import shown, which lists nothing. Enter saves a ready one, or picks another file after a refusal.
+interface ImportMode {
+  type: 'import';
+  shown: ShownImport;
+}
+
+type PaletteMode = Listing | Prompt | ImportMode
 
 // The open palette: what it lists, the text typed, the results it lists, the one selected, and whether its results are
 // due to be built from the source, with what to select once they are: the choice in effect, a given choice, or else
@@ -173,10 +193,8 @@ export type PaletteInput =
   | { type: 'askWorkflowName'; sessionId: SessionId }
   // Asks for a value for each of the Workflow's placeholders in turn in the Session's window, then runs it.
   | { type: 'askWorkflowValues'; sessionId: SessionId; workflow: string; placeholders: WorkflowPlaceholder[] }
-  // An Import shows in the Session's window, Enter running the App Action given, if any.
-  | { type: 'placeholder'; sessionId: SessionId; enterRuns?: PaletteAppAction }
-  // The Import was answered, which closes it keeping what it waited for.
-  | { type: 'placeholderDone' }
+  // Shows the Import in the Session's window.
+  | ({ type: 'showImport'; sessionId: SessionId } & ShownImport)
   | PaletteWindowInput
 
 // What the palette's window sends, from the Session whose window it is: the text typed, on every input event; the
@@ -227,8 +245,8 @@ export type CommandPaletteAction =
   | { type: 'newWorkflow'; sessionId: SessionId; name: string }
   // Runs the Workflow with a value for each of its placeholders, by name.
   | { type: 'runWorkflow'; name: string; values: Record<string, string> }
-  // Drops the Import an Import closed without an answer waited for.
-  | { type: 'dropPending' }
+  // Saves an imported Theme file to the themes folder, or Workflow file to the workflows folder.
+  | { type: 'saveFile'; of: ShownImport['of']; fileName: string; text: string }
 
 // The palette and what core must carry out for it.
 interface PaletteChange {
@@ -262,14 +280,22 @@ export interface PaletteInputField {
   readOnly: boolean;
 }
 
+// What the panel under the palette's input draws for an Import: a ready Theme, in its own colours, or a ready
+// Workflow's Steps, each with the name of the file it will be saved as; or why the Import was refused.
+export type PalettePanel =
+  | { type: 'theme'; theme: Theme; fileName: string }
+  | { type: 'workflow'; steps: ShownStep[]; fileName: string }
+  | { type: 'refused'; title: string; detail: string }
+
 // What the palette's window shows: whether the palette shows; its entry, which goes up with each new mode, and the
-// input for that entry; and its rows with the one selected.
+// input for that entry; its rows with the one selected; and the panel an Import draws.
 export interface PaletteView {
   shown: boolean;
   entry: number;
   input?: PaletteInputField;
   rows: PaletteRow[];
   selected: number;
+  panel?: PalettePanel;
 }
 
 const resultKinds: Record<PaletteResult['type'], string> = {
@@ -303,10 +329,10 @@ const searchPlaceholders: Record<PaletteSearch['type'], string> = {
 export function paletteAfter (palette: CommandPalette, input: PaletteInput): PaletteChange {
   switch (input.type) {
     case 'toggle':
-      if (palette.open && palette.sessionId === input.sessionId) return closedAsEscaped(palette)
-      return opened(palette, input.sessionId, { type: 'listing', search: { type: 'everything' } })
+      if (palette.open && palette.sessionId === input.sessionId) return change(closedPalette(palette))
+      return change(inMode(palette, input.sessionId, { type: 'listing', search: { type: 'everything' } }))
     case 'pick':
-      return opened(palette, input.sessionId, { type: 'listing', search: input.search }, { select: 'inEffect' })
+      return change(inMode(palette, input.sessionId, { type: 'listing', search: input.search }, { select: 'inEffect' }))
     case 'askSessionName':
       return prompting(palette, input.sessionId, { type: 'sessionName' }, input.suggestion)
     case 'askTabTitle':
@@ -317,16 +343,14 @@ export function paletteAfter (palette: CommandPalette, input: PaletteInput): Pal
       const { sessionId, workflow, placeholders } = input
       return askedForNextValue(palette, sessionId, { type: 'workflowValue', workflow, placeholders, values: {} })
     }
-    case 'placeholder':
-      return opened(palette, input.sessionId, { type: 'placeholder', enterRuns: input.enterRuns })
+    case 'showImport':
+      return change(inMode(palette, input.sessionId, { type: 'import', shown: shownImportOf(input) }))
     case 'close':
-      return palette.open ? closedAsEscaped(palette) : change(palette)
-    case 'placeholderDone':
-      return palette.open?.mode.type === 'placeholder' ? change(closedPalette(palette)) : change(palette)
+      return change(palette.open ? closedPalette(palette) : palette)
     default: {
       const { open } = palette
       if (!open || input.sessionId !== palette.sessionId) return change(palette)
-      if (open.mode.type === 'placeholder') return placeholderInputTaken(palette, open.mode, input)
+      if (open.mode.type === 'import') return importInputTaken(palette, open.mode.shown, input)
       if (open.mode.type === 'prompt') return promptInputTaken(palette, open, open.mode.asked, input)
       return listingInputTaken(palette, open, open.mode, input)
     }
@@ -335,14 +359,14 @@ export function paletteAfter (palette: CommandPalette, input: PaletteInput): Pal
 
 // The prompt in the Session's window, its input starting with the text given.
 function prompting (palette: CommandPalette, sessionId: SessionId, asked: Asked, text = ''): PaletteChange {
-  return opened(palette, sessionId, { type: 'prompt', asked }, { text })
+  return change(inMode(palette, sessionId, { type: 'prompt', asked }, { text }))
 }
 
 // Asks for the next placeholder's value, or, with every value in, closes the palette and runs the Workflow.
 function askedForNextValue (palette: CommandPalette, sessionId: SessionId, value: WorkflowValue): PaletteChange {
   if (nextPlaceholder(value)) return prompting(palette, sessionId, value)
-  const { palette: closed, actions } = palette.open ? closedAsEscaped(palette) : change(palette)
-  return change(closed, [...actions, { type: 'runWorkflow', name: value.workflow, values: value.values }])
+  const closed = palette.open ? closedPalette(palette) : palette
+  return change(closed, [{ type: 'runWorkflow', name: value.workflow, values: value.values }])
 }
 
 // The first of the Workflow's placeholders still without a value.
@@ -355,34 +379,29 @@ function change (palette: CommandPalette, actions: CommandPaletteAction[] = []):
   return { palette, actions }
 }
 
-// Opening in another Session's window first closes the palette open in the first, as Escape does. A list or a prompt
-// taking the place of an Import in its own window drops what it waited for too; another Import doesn't. A prompt
-// replaced drops the values it was given.
-function opened (
-  palette: CommandPalette,
-  sessionId: SessionId,
-  mode: PaletteMode,
-  entering: Entering = {}
-): PaletteChange {
-  const elsewhere = palette.open && palette.sessionId !== sessionId
-  const replacesImport = palette.open?.mode.type === 'placeholder' && mode.type !== 'placeholder'
-  const { actions } = elsewhere || replacesImport ? closedAsEscaped(palette) : change(palette)
-  return change(inMode(palette, sessionId, mode, entering), actions)
+// The Import the input shows, without what else the input carries.
+function shownImportOf (input: Extract<PaletteInput, { type: 'showImport' }>): ShownImport {
+  return input.of === 'theme' ? { of: 'theme', shown: input.shown } : { of: 'workflow', shown: input.shown }
 }
 
-// Closing an Import without an answer drops what it waited for; a prompt's values go with it.
-function closedAsEscaped (palette: CommandPalette): PaletteChange {
-  const dropped: CommandPaletteAction[] = palette.open?.mode.type === 'placeholder' ? [{ type: 'dropPending' }] : []
-  return change(closedPalette(palette), dropped)
-}
-
-// An Import takes its own typing and Enter, but for a refused Import's Enter, which runs its App Action.
-function placeholderInputTaken (palette: CommandPalette, mode: Placeholder, input: PaletteWindowInput): PaletteChange {
-  if (input.type === 'paletteEscaped' || input.type === 'paletteClosed') return closedAsEscaped(palette)
-  if (input.type === 'paletteEntered' && mode.enterRuns) {
-    return change(closedPalette(palette), [{ type: 'runAppAction', action: mode.enterRuns }])
+// What a window input does while an Import shows: Enter closes it, saving a ready one's file or running Import Theme or
+// Import Workflow again after a refusal, and Escape closes it, as the window's closing does, dropping it. It takes no
+// typing and lists no rows to move through or click.
+function importInputTaken (palette: CommandPalette, { of, shown }: ShownImport, input: PaletteWindowInput): PaletteChange {
+  switch (input.type) {
+    case 'paletteEntered': {
+      const action: CommandPaletteAction =
+        shown.type === 'ready'
+          ? { type: 'saveFile', of, fileName: shown.fileName, text: shown.text }
+          : { type: 'runAppAction', action: importActions[of] }
+      return change(closedPalette(palette), [action])
+    }
+    case 'paletteEscaped':
+    case 'paletteClosed':
+      return change(closedPalette(palette))
+    default:
+      return change(palette)
   }
-  return change(palette)
 }
 
 // What a window input does while the palette asks: typing changes the answer, Enter gives it, and Escape closes the
@@ -552,7 +571,8 @@ interface Entering {
   select?: OpenPalette['select'];
 }
 
-// The palette in a new mode in the Session's window, with no preview, its rows due.
+// The palette in a new mode in the Session's window, closed in any other, with no preview, its rows due. The mode
+// replaced goes with what it held: a prompt's values given, or an Import.
 function inMode (
   palette: CommandPalette,
   sessionId: SessionId,
@@ -618,10 +638,13 @@ function promptPlaceholder (asked: Asked) {
 }
 
 // The open palette's view. A setting's values are listed under its name, and a prompt lists no rows under what it asks.
-// An Import has the input to itself.
+// An Import lists none either: its label fills the input, which takes no typing, and its panel shows what it makes.
 function viewOf (entry: number, open: OpenPalette): PaletteView {
   const { mode, text, results, selected } = open
-  if (mode.type === 'placeholder') return { shown: true, entry, rows: [], selected: 0 }
+  if (mode.type === 'import') {
+    const { label, panel } = importView(mode.shown)
+    return { shown: true, entry, input: { text: label, placeholder: '', readOnly: true }, rows: [], selected: 0, panel }
+  }
   if (mode.type === 'prompt') {
     return { shown: true, entry, input: { text, placeholder: promptPlaceholder(mode.asked), readOnly: false }, rows: [], selected: 0 }
   }
@@ -633,6 +656,33 @@ function viewOf (entry: number, open: OpenPalette): PaletteView {
     rows: results.map((result, index) => rowOf(result, index === selected, Boolean(levelOf(results[index + 1])))),
     selected,
   }
+}
+
+// The Import's label, its App Action's title then the name of the Theme or Workflow it makes, e.g. `Import Theme ›
+// name`, or of the file picked for a refused one; and its panel.
+function importView (shownImport: ShownImport): { label: string; panel: PalettePanel } {
+  const labelled = (name: string) => `${paletteActionLabels[importActions[shownImport.of]]} › ${name}`
+  if (shownImport.of === 'theme') {
+    const { shown } = shownImport
+    if (shown.type === 'refused') {
+      return { label: labelled(shown.sourceFileName), panel: { type: 'refused', ...themeImportRefusalMessage(shown) } }
+    }
+    return { label: labelled(shown.name), panel: { type: 'theme', theme: shown.theme, fileName: shown.fileName } }
+  }
+  const { shown } = shownImport
+  if (shown.type === 'refused') {
+    return { label: labelled(shown.sourceFileName), panel: { type: 'refused', ...workflowImportRefusalMessage(shown) } }
+  }
+  const { workflow, fileName } = shown
+  return { label: labelled(workflow.name), panel: { type: 'workflow', steps: workflow.steps.map(shownStep), fileName } }
+}
+
+// A Step as an Import shows it, by its number from 1.
+function shownStep (step: Step, index: number): ShownStep {
+  const number = index + 1
+  if ('type' in step) return { number, kind: 'Type', text: step.type }
+  const label = paletteActionLabels[step.action]
+  return { number, kind: 'Action', text: 'text' in step && step.text !== undefined ? `${label} › ${step.text}` : label }
 }
 
 // A nested Tab or Pane shows its title alone under its Session or Tab.

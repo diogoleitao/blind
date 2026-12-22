@@ -320,14 +320,6 @@ function selectInPalette (core: Core, row: PaletteRow) {
   if (index !== view.selected) moveInPalette(core, index - view.selected)
 }
 
-function saveThemeImport (core: Core) {
-  core.windowRequested(currentSession(core), { type: 'saveThemeImport' })
-}
-
-function saveWorkflowImport (core: Core) {
-  core.windowRequested(currentSession(core), { type: 'saveWorkflowImport' })
-}
-
 function chooseActivitySidebarPane (core: Core, paneId: PaneId) {
   core.windowRequested(currentSession(core), { type: 'chooseActivitySidebarPane', paneId })
 }
@@ -353,6 +345,14 @@ function movePalette (core: Core, position: number) {
 function paletteView (core: Core, sessionId = currentSession(core)) {
   return sentOfType(recordedWindowMessages.get(core)!, 'paletteView').findLast((sent) => sent.sessionId === sessionId)
     ?.message.view
+}
+
+// The Import the Command Palette shows over the Session's window, as its view last drew it: its label, in the input,
+// and its panel. Absent while it shows none.
+function importShown (core: Core, sessionId?: SessionId) {
+  const view = paletteView(core, sessionId)
+  if (!view?.shown || !view.panel) return undefined
+  return { label: view.input?.text, panel: view.panel }
 }
 
 // Whether the Command Palette shows over the Session's window, the Current Session's unless given.
@@ -4067,15 +4067,11 @@ describe('importing a Theme', () => {
 
     core.themeImportPicked(sessionId, { fileName: 'dracula.conf', text: kittyDracula })
 
-    expect(toldWindows(windowMessages)).toEqual([
-      {
-        sessionId,
-        message: {
-          type: 'showThemeImport',
-          themeImport: expect.objectContaining({ type: 'ready', name: 'dracula', fileName: 'dracula.jsonc' }),
-        },
-      },
-    ])
+    expect(importShown(core, sessionId)).toEqual({
+      label: 'Import Theme › dracula',
+      panel: { type: 'theme', theme: expect.objectContaining({ name: 'dracula' }), fileName: 'dracula.jsonc' },
+    })
+    expect(toldWindows(windowMessages)).toEqual([])
     expect(effects).toEqual([])
   })
 
@@ -4084,7 +4080,7 @@ describe('importing a Theme', () => {
     core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
     effects.length = 0
 
-    saveThemeImport(core)
+    enterInPalette(core)
 
     expect(effects).toEqual([
       { type: 'writeThemeFile', fileName: 'dracula.jsonc', text: expect.stringContaining('"name": "dracula"') },
@@ -4099,7 +4095,7 @@ describe('importing a Theme', () => {
     effects.length = 0
 
     dismissPalette(core)
-    saveThemeImport(core)
+    enterInPalette(core)
 
     expect(effects).toEqual([])
   })
@@ -4112,7 +4108,7 @@ describe('importing a Theme', () => {
       effects.length = 0
 
       close(core)
-      saveThemeImport(core)
+      enterInPalette(core)
 
       expect(paletteShows(core)).toBe(false)
       expect(effects).toEqual([])
@@ -4123,7 +4119,7 @@ describe('importing a Theme', () => {
     const { core } = startCore()
     core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
 
-    saveThemeImport(core)
+    enterInPalette(core)
 
     expect(paletteShows(core)).toBe(false)
   })
@@ -4140,17 +4136,6 @@ describe('importing a Theme', () => {
     expect(paletteShows(core)).toBe(false)
   })
 
-  it('Enter on an Import ready to save does nothing of the palette, as saving is its own request', () => {
-    const { core, effects } = startCore()
-    core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
-    effects.length = 0
-
-    enterInPalette(core)
-
-    expect(effects).toEqual([])
-    expect(paletteShows(core)).toBe(true)
-  })
-
   it("refuses the name of a Theme file's Theme, and the name of any file in the themes folder", () => {
     const { core, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
@@ -4160,24 +4145,27 @@ describe('importing a Theme', () => {
     ])
 
     core.themeImportPicked(sessionId, { fileName: 'nord.conf', text: kittyDracula })
+    const nameTaken = importShown(core, sessionId)
     core.themeImportPicked(sessionId, { fileName: 'broken.conf', text: kittyDracula })
+    const fileTaken = importShown(core, sessionId)
 
-    expect(toldWindows(windowMessages)).toEqual([
-      {
-        sessionId,
-        message: {
-          type: 'showThemeImport',
-          themeImport: expect.objectContaining({ reason: 'nameTaken', takenBy: 'Nord', themeFile: 'nord.jsonc' }),
-        },
+    expect(nameTaken).toEqual({
+      label: 'Import Theme › nord.conf',
+      panel: {
+        type: 'refused',
+        title: "Couldn't import nord.conf",
+        detail: 'The Theme file nord.jsonc already has the name Nord. Rename nord.conf and import it again.',
       },
-      {
-        sessionId,
-        message: {
-          type: 'showThemeImport',
-          themeImport: expect.objectContaining({ reason: 'fileTaken', existingFile: 'broken.jsonc' }),
-        },
+    })
+    expect(fileTaken).toEqual({
+      label: 'Import Theme › broken.conf',
+      panel: {
+        type: 'refused',
+        title: "Couldn't import broken.conf",
+        detail: 'The themes folder already has broken.jsonc. Rename broken.conf and import it again.',
       },
-    ])
+    })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it('saves nothing for a refused Import, nor for the one before it', () => {
@@ -4187,9 +4175,9 @@ describe('importing a Theme', () => {
     core.themeImportPicked(sessionId, { fileName: 'notes.txt', text: 'Buy milk.' })
     effects.length = 0
 
-    saveThemeImport(core)
+    enterInPalette(core)
 
-    expect(effects).toEqual([])
+    expect(effects).toEqual([{ type: 'pickThemeImport', sessionId }])
   })
 })
 
@@ -8332,41 +8320,30 @@ describe('Workflows', () => {
 
       core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
 
-      expect(toldWindows(windowMessages)).toEqual([
-        {
-          sessionId,
-          message: {
-            type: 'showWorkflowImport',
-            workflowImport: {
-              type: 'ready',
-              name: 'PR review',
-              fileName: 'pr_review.jsonc',
-              steps: [
-                { number: 1, kind: 'Type', text: 'claude -n review-pr-{id} "/review pr {id} {extra?}"' },
-                { number: 2, kind: 'Action', text: 'Rename Tab' },
-              ],
-            },
-          },
+      expect(importShown(core, sessionId)).toEqual({
+        label: 'Import Workflow › PR review',
+        panel: {
+          type: 'workflow',
+          fileName: 'pr_review.jsonc',
+          steps: [
+            { number: 1, kind: 'Type', text: 'claude -n review-pr-{id} "/review pr {id} {extra?}"' },
+            { number: 2, kind: 'Action', text: 'Rename Tab' },
+          ],
         },
-      ])
+      })
+      expect(toldWindows(windowMessages)).toEqual([])
       expect(effects).toEqual([])
     })
 
     it("shows an Action Step's text after its action's label", () => {
-      const { core, windowMessages, sessionId } = startWithWorkflows(undefined)
+      const { core, sessionId } = startWithWorkflows(undefined)
       const text = JSON.stringify({ name: 'Label', steps: [{ action: 'renameTab', text: 'review {id}' }] })
 
       core.workflowImportPicked(sessionId, { fileName: 'label.jsonc', text })
 
-      expect(toldWindows(windowMessages)).toEqual([
-        {
-          sessionId,
-          message: {
-            type: 'showWorkflowImport',
-            workflowImport: expect.objectContaining({ steps: [{ number: 1, kind: 'Action', text: 'Rename Tab › review {id}' }] }),
-          },
-        },
-      ])
+      expect(importShown(core, sessionId)?.panel).toEqual(
+        expect.objectContaining({ steps: [{ number: 1, kind: 'Action', text: 'Rename Tab › review {id}' }] })
+      )
     })
 
     it('refuses a Workflow whose name another has, ignoring case, saying why', () => {
@@ -8377,25 +8354,22 @@ describe('Workflows', () => {
 
       core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
 
-      expect(toldWindows(windowMessages)).toEqual([
-        {
-          sessionId,
-          message: {
-            type: 'showWorkflowImport',
-            workflowImport: { type: 'refused', sourceFileName: 'review.jsonc', name: 'PR review', reason: 'nameTaken' },
-          },
-        },
-      ])
+      expect(importShown(core, sessionId)).toEqual({
+        label: 'Import Workflow › review.jsonc',
+        panel: { type: 'refused', title: "Couldn't import review.jsonc", detail: 'A Workflow named PR review exists already.' },
+      })
+      expect(toldWindows(windowMessages)).toEqual([])
     })
 
-    it('saving writes the Workflow file as picked, named after its Workflow', () => {
+    it('saving writes the Workflow file as picked, named after its Workflow, closing the Command Palette', () => {
       const { core, effects, sessionId } = startWithWorkflows(undefined)
       core.workflowImportPicked(sessionId, { fileName: 'review.jsonc', text: prReview })
       effects.length = 0
 
-      saveWorkflowImport(core)
+      enterInPalette(core)
 
       expect(effects).toEqual([{ type: 'writeWorkflowFile', fileName: 'pr_review.jsonc', text: prReview }])
+      expect(paletteShows(core)).toBe(false)
     })
 
     it('dismissing the Command Palette cancels the Import, so nothing is saved', () => {
@@ -8404,9 +8378,20 @@ describe('Workflows', () => {
       effects.length = 0
 
       dismissPalette(core)
-      saveWorkflowImport(core)
+      enterInPalette(core)
 
       expect(effects).toEqual([])
+    })
+
+    it('Enter on a refused Import asks for another file, closing the Command Palette', () => {
+      const { core, effects, sessionId } = startWithWorkflows(undefined)
+      core.workflowImportPicked(sessionId, { fileName: 'notes.txt', text: 'Buy milk.' })
+      effects.length = 0
+
+      enterInPalette(core)
+
+      expect(effects).toEqual([{ type: 'pickWorkflowImport', sessionId }])
+      expect(paletteShows(core)).toBe(false)
     })
 
     it('saves nothing for a refused Import, nor for the one before it', () => {
@@ -8415,9 +8400,9 @@ describe('Workflows', () => {
       core.workflowImportPicked(sessionId, { fileName: 'notes.txt', text: 'Buy milk.' })
       effects.length = 0
 
-      saveWorkflowImport(core)
+      enterInPalette(core)
 
-      expect(effects).toEqual([])
+      expect(effects).toEqual([{ type: 'pickWorkflowImport', sessionId }])
     })
   })
 })

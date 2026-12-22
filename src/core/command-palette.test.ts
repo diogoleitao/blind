@@ -14,6 +14,7 @@ import {
   previewedMenuBarIcon,
   previewedTheme,
 } from './command-palette'
+import { defaultTheme } from './themes'
 
 const session = (sessionId: string, label: string, current = false): Extract<PaletteResult, { type: 'session' }> => ({
   type: 'session',
@@ -606,67 +607,139 @@ describe('the Command Palette', () => {
     })
   })
 
-  describe('an Import, shown the old way', () => {
-    const importing: PaletteInput = { type: 'placeholder', sessionId: 'session-1' }
+  describe('an Import', () => {
+    const readyTheme: PaletteInput = {
+      type: 'showImport',
+      sessionId: 'session-1',
+      of: 'theme',
+      shown: { type: 'ready', name: 'dracula', fileName: 'dracula.jsonc', text: '{ "name": "dracula" }', theme: defaultTheme },
+    }
+    const steps = [
+      { number: 1, kind: 'Type', text: 'claude' },
+      { number: 2, kind: 'Action', text: 'Rename Tab' },
+    ] as const
+    const readyWorkflow: PaletteInput = {
+      type: 'showImport',
+      sessionId: 'session-1',
+      of: 'workflow',
+      shown: {
+        type: 'ready',
+        workflow: { name: 'PR review', steps: [{ type: 'claude' }, { action: 'renameTab' }] },
+        fileName: 'pr_review.jsonc',
+        text: '{ "name": "PR review" }',
+      },
+    }
+    const refusedTheme: PaletteInput = {
+      type: 'showImport',
+      sessionId: 'session-1',
+      of: 'theme',
+      shown: { type: 'refused', sourceFileName: 'nord.conf', name: 'Nord', reason: 'nameTaken', takenBy: 'Nord' },
+    }
+    const refusedWorkflow: PaletteInput = {
+      type: 'showImport',
+      sessionId: 'session-1',
+      of: 'workflow',
+      shown: { type: 'refused', sourceFileName: 'notes.txt', reason: 'unreadable' },
+    }
 
-    it('shows, in a new entry, without rows or an input of its own', () => {
+    it("shows a ready Theme in a new entry under its name, read-only, with no rows, its colours and file's name in the panel", () => {
       const opened = after([toggle]).view
 
-      const { view } = after([toggle, importing])
+      const { view } = after([toggle, readyTheme])
 
-      expect(view).toEqual({ shown: true, entry: opened.entry + 1, rows: [], selected: 0 })
+      expect(view).toEqual({
+        shown: true,
+        entry: opened.entry + 1,
+        input: { text: 'Import Theme › dracula', placeholder: '', readOnly: true },
+        rows: [],
+        selected: 0,
+        panel: { type: 'theme', theme: defaultTheme, fileName: 'dracula.jsonc' },
+      })
     })
 
-    it('closes on Escape, on its window closing it, by core, or by the toggle, dropping what it waited for', () => {
-      const closing = [escaped, { type: 'paletteClosed', sessionId: 'session-1' }, close, toggle] as PaletteInput[]
+    it("shows a ready Workflow under its name, its numbered Steps and file's name in the panel", () => {
+      const { view } = after([readyWorkflow])
 
-      for (const input of closing) {
-        const { view, actions } = after([importing, input])
-        expect(view.shown).toBe(false)
-        expect(actions).toEqual([{ type: 'dropPending' }])
+      expect(view.input).toEqual({ text: 'Import Workflow › PR review', placeholder: '', readOnly: true })
+      expect(view.rows).toEqual([])
+      expect(view.panel).toEqual({ type: 'workflow', steps, fileName: 'pr_review.jsonc' })
+    })
+
+    it("shows a refused Theme or Workflow under the picked file's name, saying why in the panel", () => {
+      const theme = after([refusedTheme]).view
+      const workflow = after([refusedWorkflow]).view
+
+      expect(theme.input?.text).toBe('Import Theme › nord.conf')
+      expect(theme.panel).toEqual({
+        type: 'refused',
+        title: "Couldn't import nord.conf",
+        detail: 'Nord is a built-in Theme. Rename nord.conf and import it again.',
+      })
+      expect(workflow.input?.text).toBe('Import Workflow › notes.txt')
+      expect(workflow.panel).toEqual({
+        type: 'refused',
+        title: "Couldn't import notes.txt",
+        detail: "It couldn't be read, or is larger than 1 MB.",
+      })
+    })
+
+    it('closes on Enter on a ready Import, saving its file', () => {
+      const theme = after([readyTheme, entered])
+      const workflow = after([readyWorkflow, entered])
+
+      expect(theme.view.shown).toBe(false)
+      expect(theme.actions).toEqual([
+        { type: 'saveFile', of: 'theme', fileName: 'dracula.jsonc', text: '{ "name": "dracula" }' },
+      ])
+      expect(workflow.view.shown).toBe(false)
+      expect(workflow.actions).toEqual([
+        { type: 'saveFile', of: 'workflow', fileName: 'pr_review.jsonc', text: '{ "name": "PR review" }' },
+      ])
+    })
+
+    it('closes on Enter on a refused Import, running its Import App Action to pick another file', () => {
+      const theme = after([refusedTheme, entered])
+      const workflow = after([refusedWorkflow, entered])
+
+      expect(theme.view.shown).toBe(false)
+      expect(theme.actions).toEqual([{ type: 'runAppAction', action: 'importTheme' }])
+      expect(workflow.view.shown).toBe(false)
+      expect(workflow.actions).toEqual([{ type: 'runAppAction', action: 'importWorkflow' }])
+    })
+
+    it('closes on Escape, or as its window closes it, dropping a ready or refused Import', () => {
+      const closing = [escaped, { type: 'paletteClosed', sessionId: 'session-1' }] as PaletteInput[]
+
+      for (const importing of [readyTheme, readyWorkflow, refusedTheme, refusedWorkflow]) {
+        for (const input of closing) {
+          const { view, actions, palette } = after([importing, input])
+          expect(view.shown).toBe(false)
+          expect(actions).toEqual([])
+          expect(after([entered], { palette }).actions).toEqual([])
+        }
       }
     })
 
-    it("closes as it opens in another Session's window, dropping what it waited for", () => {
-      const { view, actions, palette } = after([importing, { type: 'toggle', sessionId: 'session-2' }])
+    it("closes by core, by the toggle, or as the palette opens in another Session's window, saving nothing", () => {
+      const closing = [close, toggle, { type: 'toggle', sessionId: 'session-2' }] as PaletteInput[]
 
-      expect(view.shown).toBe(true)
-      expect(palette.sessionId).toBe('session-2')
-      expect(actions).toEqual([{ type: 'dropPending' }])
+      for (const input of closing) {
+        const { actions, palette } = after([readyTheme, input])
+        expect(actions).toEqual([])
+        const enteredThere: PaletteInput = { type: 'paletteEntered', sessionId: palette.sessionId! }
+        expect(after([enteredThere], { palette }).actions).not.toContainEqual(
+          expect.objectContaining({ type: 'saveFile' })
+        )
+      }
     })
 
-    it('drops what it waited for as a list or a prompt replaces it in its window, but not as another Import does', () => {
-      const askingName: PaletteInput = { type: 'askSessionName', sessionId: 'session-1', suggestion: 'web' }
+    it('ignores typing, moving and clicks', () => {
+      const shown = after([readyTheme]).view
 
-      expect(after([importing, pick({ type: 'themes' })]).actions).toEqual([{ type: 'dropPending' }])
-      expect(after([importing, toggle]).actions).toEqual([{ type: 'dropPending' }])
-      expect(after([importing, askingName]).actions).toEqual([{ type: 'dropPending' }])
-      expect(after([importing, importing]).actions).toEqual([])
-    })
+      const { view, actions } = after([readyTheme, typed('x'), moved(1), clicked(0)])
 
-    it('closes once answered, keeping what it waited for', () => {
-      const { view, actions } = after([importing, { type: 'placeholderDone' }])
-
-      expect(view.shown).toBe(false)
+      expect(view).toEqual(shown)
       expect(actions).toEqual([])
-    })
-
-    it('ignores typing, moving, Enter and clicks', () => {
-      const { view, actions } = after([importing, typed('x'), moved(1), entered, clicked(0)])
-
-      expect(view.shown).toBe(true)
-      expect(actions).toEqual([])
-    })
-
-    it('runs its App Action on Enter, when it has one, closing', () => {
-      const { view, actions } = after([{ ...importing, enterRuns: 'importTheme' }, entered])
-
-      expect(view.shown).toBe(false)
-      expect(actions).toEqual([{ type: 'runAppAction', action: 'importTheme' }])
-    })
-
-    it('leaves the answered palette alone in any other mode', () => {
-      expect(after([toggle, { type: 'placeholderDone' }]).view.shown).toBe(true)
     })
   })
 

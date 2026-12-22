@@ -5,9 +5,7 @@ import type { Settings } from './config'
 import { type PaneRect, paneRects } from './layout'
 import type { OverviewRow } from './overview'
 import type { PaneId, Session, Tab, TabId } from './state'
-import type { ThemeImport } from './theme-import'
 import type { Theme } from './themes'
-import type { RefusedWorkflowImport } from './workflows'
 
 // What a Session's window draws: the Session's label, marked while the Session has Activity, followed by the chips
 // naming the other Sessions with Activity, its Tabs, in order, each with where its Panes sit and whether it has
@@ -47,20 +45,6 @@ export interface SessionSwitcherView {
   highlighted: number;
 }
 
-// A Step as an Import shows it: numbered from 1, its kind, and its text, or its action's label with any text after `›`,
-// placeholders as written.
-export interface ShownStep {
-  number: number;
-  kind: 'Type' | 'Action';
-  text: string;
-}
-
-// The Workflow an Import makes, as the Command Palette shows it before it's saved: its name, the file it will be saved
-// as and its Steps; or why the Import was refused.
-export type ShownWorkflowImport =
-  | { type: 'ready'; name: string; fileName: string; steps: ShownStep[] }
-  | RefusedWorkflowImport
-
 // What the core tells one Session's window: what it draws, the settings it follows, the Theme in effect, and where the
 // Command Palette sits; and what to do or show over it.
 export type CoreWindowMessage =
@@ -88,10 +72,6 @@ export type CoreWindowMessage =
   | { type: 'showCopyBanner' }
   // Shows a Banner with the text, e.g. naming a Workflow that stopped.
   | { type: 'showBanner'; text: string }
-  // Has the Command Palette show the Theme file a picked file makes, to be saved, or why the Import was refused.
-  | { type: 'showThemeImport'; themeImport: ThemeImport }
-  // Has the Command Palette show the Workflow a picked file makes, to be saved, or why the Import was refused.
-  | { type: 'showWorkflowImport'; workflowImport: ShownWorkflowImport }
 
 // What a Session's window asks of the core, always for its own Session, which the core is given beside the request.
 export type CoreWindowRequest =
@@ -103,18 +83,14 @@ export type CoreWindowRequest =
   | { type: 'paletteTyped'; text: string }
   // The Command Palette's selection moved by the step: +1 for ArrowDown, -1 for ArrowUp.
   | { type: 'paletteMoved'; step: number }
-  // Enter was pressed in the Command Palette, or a refused Import's `⏎` hint clicked.
+  // Enter was pressed in the Command Palette, or an Import's `⏎` hint clicked.
   | { type: 'paletteEntered' }
-  // Escape was pressed in the Command Palette.
+  // Escape was pressed in the Command Palette, or an Import's `esc` hint clicked.
   | { type: 'paletteEscaped' }
   // The window closed the Command Palette: it lost the keyboard, or the Activity Sidebar or the Overview opened over it.
   | { type: 'paletteClosed' }
   // A row the Command Palette draws was pressed, by its position.
   | { type: 'paletteRowClicked'; row: number }
-  // Saves the Theme file the Command Palette showed.
-  | { type: 'saveThemeImport' }
-  // Saves the Workflow file the Command Palette showed.
-  | { type: 'saveWorkflowImport' }
   // A row of the Activity Sidebar was chosen, standing for the Pane.
   | { type: 'chooseActivitySidebarPane'; paneId: PaneId }
   // The Pane's terminal serialized, for Restore.

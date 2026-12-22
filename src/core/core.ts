@@ -87,7 +87,6 @@ import { defaultPalettePosition } from './palette-position'
 import { capScrollback } from './scrollback'
 import {
   importTheme,
-  type ReadyThemeImport,
   type ThemeImportTarget,
   themeImportTargetFor,
   type ThemeSource,
@@ -98,8 +97,6 @@ import {
   type CoreWindowRequest,
   type SessionSwitcherRow,
   sessionViewOf,
-  type ShownStep,
-  type ShownWorkflowImport,
   windowSettingsOf,
 } from './window-messages'
 import {
@@ -110,9 +107,6 @@ import {
   newWorkflowFileFor,
   newWorkflowRefusalBannerText,
   placeholdersOf,
-  type ReadyWorkflowImport,
-  type RefusedWorkflowImport,
-  type Step,
   type Workflow,
   type WorkflowFile,
   type WorkflowSource,
@@ -424,21 +418,6 @@ export interface Core {
   onWindowMessage(listener: (sessionId: SessionId, message: CoreWindowMessage) => void): void;
 }
 
-// A Step as an Import shows it, by its number from 1.
-function shownStep (step: Step, index: number): ShownStep {
-  const number = index + 1
-  if ('type' in step) return { number, kind: 'Type', text: step.type }
-  const label = paletteActionLabels[step.action]
-  return { number, kind: 'Action', text: 'text' in step && step.text !== undefined ? `${label} › ${step.text}` : label }
-}
-
-// The Import as the Command Palette shows it.
-function shownWorkflowImport (workflowImport: ReadyWorkflowImport | RefusedWorkflowImport): ShownWorkflowImport {
-  if (workflowImport.type === 'refused') return workflowImport
-  const { workflow, fileName } = workflowImport
-  return { type: 'ready', name: workflow.name, fileName, steps: workflow.steps.map(shownStep) }
-}
-
 export function createCore ({
   shellHost,
   stateStore,
@@ -491,8 +470,6 @@ export function createCore ({
   // How many palette changes are being carried out, one inside another's actions, e.g. an App Action chosen that opens a
   // picker; only the outermost builds the rows and sends the view.
   let paletteChangeDepth = 0
-  // The Theme file an Import shows in the Command Palette, to be saved; absent otherwise.
-  let themeImportToSave: ReadyThemeImport | undefined
   // The icon the menu bar was last told to show.
   let appliedMenuBarIcon = defaultSettings.menuBarIcon
   // The Workflows the workflows folder holds, by name, as last read.
@@ -501,8 +478,6 @@ export function createCore ({
   let workflowFileNames: Record<string, string> = {}
   // Every file the workflows folder holds, valid or not, as last read, which a new Workflow file is checked against.
   let workflowFiles: WorkflowFile[] = []
-  // The Workflow file the Command Palette shows an Import making, to be saved.
-  let workflowImportToSave: ReadyWorkflowImport | undefined
   // The Workflows running, each in its own Tab.
   let workflowRuns: WorkflowRun[] = []
   // The Workflow waiting for the user to confirm it runs in the Current Tab, in that Tab, with its values; absent
@@ -2212,23 +2187,6 @@ export function createCore ({
     paletteEscaped: command((sessionId) => changePalette({ type: 'paletteEscaped', sessionId })),
     paletteClosed: command((sessionId) => changePalette({ type: 'paletteClosed', sessionId })),
     paletteRowClicked: command((sessionId, { row }) => changePalette({ type: 'paletteRowClicked', sessionId, row })),
-    // The Theme file joins the Themes once the themes folder is read again, and changes neither the Theme in effect nor
-    // the theme setting.
-    saveThemeImport: command(() => {
-      changePalette({ type: 'placeholderDone' })
-      if (!themeImportToSave) return
-      const { fileName, text } = themeImportToSave
-      themeImportToSave = undefined
-      emit({ type: 'writeThemeFile', fileName, text })
-    }),
-    // The Workflow file joins the Workflows once the workflows folder is read again.
-    saveWorkflowImport: command(() => {
-      changePalette({ type: 'placeholderDone' })
-      if (!workflowImportToSave) return
-      const { fileName, text } = workflowImportToSave
-      workflowImportToSave = undefined
-      emit({ type: 'writeWorkflowFile', fileName, text })
-    }),
     // Jumps to the Pane, as the Command Palette does, clearing its Activity.
     chooseActivitySidebarPane: command((_sessionId, { paneId }) => jumpToPaneReopening(paneId)),
     reportScrollback: (_sessionId, { paneId, scrollback }) => scrollbackReported(paneId, scrollback),
@@ -2274,22 +2232,13 @@ export function createCore ({
     changePalette({ type: 'pick', sessionId: sessionIdOf(tab), search })
   }
 
-  // Shows an Import in the Command Palette over the Session's window, through its own message, Enter running the App
-  // Action given, if any.
-  function showInPalette (
-    sessionId: SessionId,
-    message: Extract<CoreWindowMessage, { type: 'showThemeImport' | 'showWorkflowImport' }>,
-    enterRuns?: PaletteAction
-  ) {
-    changePalette({ type: 'placeholder', sessionId, enterRuns })
-    sendToWindow(sessionId, message)
-  }
-
   // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused; runs an App
   // Action on the Current Session; chooses a Theme, menu bar icon, Activity sound or setting's value; starts a Workflow,
   // runs it with its values, or opens its file; copies what a part of the Build holds, telling the palette's window;
   // plays a sound the palette previews, whatever the activity.ring setting says; renames a Session or a Tab with the
-  // answer typed; makes a new Workflow of the name typed; or drops what an Import closed unanswered waited for.
+  // answer typed; makes a new Workflow of the name typed; or saves the file an Import makes. A Theme file saved joins
+  // the Themes once the themes folder is read again, and changes neither the Theme in effect nor the theme setting; a
+  // Workflow file saved joins the Workflows once the workflows folder is.
   function carryOutPaletteAction (action: CommandPaletteAction) {
     switch (action.type) {
       case 'jumpToSession':
@@ -2325,10 +2274,10 @@ export function createCore ({
         return newWorkflowNamed(action.sessionId, action.name)
       case 'runWorkflow':
         return runWorkflowNamed(action.name, action.values)
-      case 'dropPending':
-        workflowImportToSave = undefined
-        themeImportToSave = undefined
-        return
+      case 'saveFile': {
+        const { fileName, text } = action
+        return emit({ type: action.of === 'theme' ? 'writeThemeFile' : 'writeWorkflowFile', fileName, text })
+      }
       default:
         return action satisfies never
     }
@@ -2514,18 +2463,11 @@ export function createCore ({
       const tab = confirmed && findTab(confirmed.tabId)
       if (tab) runWorkflowIn(tab, confirmed.workflow, confirmed.values, false)
     }),
-    // Enter on a refused Import picks another file, as Import Workflow does.
     workflowImportPicked: command((sessionId, source) => {
-      const workflowImport = importWorkflow(source, workflowFiles)
-      const shown = { type: 'showWorkflowImport', workflowImport: shownWorkflowImport(workflowImport) } as const
-      showInPalette(sessionId, shown, workflowImport.type === 'refused' ? 'importWorkflow' : undefined)
-      workflowImportToSave = workflowImport.type === 'ready' ? workflowImport : undefined
+      changePalette({ type: 'showImport', sessionId, of: 'workflow', shown: importWorkflow(source, workflowFiles) })
     }),
-    // Enter on a refused Import picks another file, as Import Theme does.
     themeImportPicked: command((sessionId, source) => {
-      const themeImport = importTheme(source, themeImportTarget)
-      showInPalette(sessionId, { type: 'showThemeImport', themeImport }, themeImport.type === 'refused' ? 'importTheme' : undefined)
-      themeImportToSave = themeImport.type === 'ready' ? themeImport : undefined
+      changePalette({ type: 'showImport', sessionId, of: 'theme', shown: importTheme(source, themeImportTarget) })
     }),
     reopenSession: command(reopenSession),
     menuBarSessionChosen: command((sessionId) => {

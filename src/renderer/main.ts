@@ -13,7 +13,7 @@ import { type ActivitySidebarRow, movedSelection, selectionAfter } from '../core
 import { isNotification, notificationOscs, programStatus, programStatusSupported } from '../core/attention'
 import { clearScreen } from '../core/clear-screen'
 import { mixColours, withOpacity } from '../core/colours'
-import type { KindMarker, PaletteRow, PaletteView } from '../core/command-palette'
+import type { KindMarker, PalettePanel, PaletteRow, PaletteView } from '../core/command-palette'
 import { defaultSettings } from '../core/config'
 import type { QuitSession } from '../core/core'
 import { matchCountText } from '../core/find-in-pane'
@@ -25,10 +25,9 @@ import { defaultPalettePosition, palettePositionWithinWindow } from '../core/pal
 import { type ScrollRegion, watchScrollRegion } from '../core/scroll-region'
 import type { PaneId } from '../core/state'
 import { terminalInput } from '../core/terminal-keys'
-import { ansiColourNames, type ReadyThemeImport, type ThemeImport, themeImportRefusalMessage } from '../core/theme-import'
+import { ansiColourNames } from '../core/theme-import'
 import { type Colour, defaultTheme, type Theme } from '../core/themes'
-import type { SessionSwitcherView, SessionView, ShownWorkflowImport, WindowSettings } from '../core/window-messages'
-import { workflowImportRefusalMessage } from '../core/workflows'
+import type { SessionSwitcherView, SessionView, WindowSettings } from '../core/window-messages'
 import type { BlindApi, WindowMessage } from '../shared/ipc'
 import { programLabel, type QuitPrompt, quitPromptText, quitSessionSummary } from '../shared/quit-prompt'
 
@@ -632,9 +631,6 @@ let selectedRow = 0
 // The entry of the core's last palette view: the input's text, placeholder and read-only flag are written only for a
 // new one, so a view arriving after newer typing leaves the input as typed.
 let paletteEntry: number | undefined
-// Set while the palette shows the Theme file or the Workflow an Import makes, to be saved, or why the Import was
-// refused.
-let shownImport: { of: 'theme'; shown: ThemeImport } | { of: 'workflow'; shown: ShownWorkflowImport } | undefined
 
 // The mark before a Session's, Tab's or Pane's name, e.g. `Ⓣ`, under the commandPalette.kindMarkers setting.
 function kindMarkerElement (marker: KindMarker) {
@@ -698,9 +694,9 @@ function scrollToSelectedRow () {
   paletteList.children[selectedRow]?.scrollIntoView({ block: 'nearest' })
 }
 
-// Draws what the core says the palette shows. A new entry writes the input's text, placeholder and read-only flag,
-// selecting the text, so typing replaces a prompt's suggestion and Enter accepts it; an Import, which comes with its own
-// message, has none for it and shows itself. Opening the palette closes the Activity Sidebar and the Overview.
+// Draws what the core says the palette shows. A new entry writes the input's text, placeholder and read-only flag, and
+// draws the Import's panel, if any. It selects a writable input's text, so typing replaces a prompt's suggestion and
+// Enter accepts it. Opening the palette closes the Activity Sidebar and the Overview.
 function showPaletteView (view: PaletteView) {
   if (!view.shown) return closePalette()
   paletteRows = view.rows
@@ -708,19 +704,18 @@ function showPaletteView (view: PaletteView) {
   renderPalette()
   const newEntry = view.entry !== paletteEntry
   paletteEntry = view.entry
-  if (!view.input) return
   if (newEntry) {
-    leaveImport()
-    paletteInput.value = view.input.text
-    paletteInput.placeholder = view.input.placeholder
-    paletteInput.readOnly = view.input.readOnly
+    paletteInput.value = view.input?.text ?? ''
+    paletteInput.placeholder = view.input?.placeholder ?? ''
+    paletteInput.readOnly = view.input?.readOnly ?? false
+    drawPanel(view.panel)
   }
   if (palette.hidden) {
     closeActivitySidebar()
     closeOverview()
     showPalette()
   }
-  if (newEntry) paletteInput.select()
+  if (newEntry && !paletteInput.readOnly) paletteInput.select()
 }
 
 // The Command Palette's position, as the main process last sent it, which may lie past the window's limits; and the
@@ -781,12 +776,23 @@ function showPalette () {
   paletteInput.focus()
 }
 
-// The input takes typing again, and the Import's panel goes.
-function leaveImport () {
-  shownImport = undefined
-  paletteInput.readOnly = false
-  paletteImport.hidden = true
-  paletteImport.replaceChildren()
+// Draws the panel under the input, for an Import; with none, the panel goes.
+function drawPanel (panel: PalettePanel | undefined) {
+  paletteImport.hidden = panel === undefined
+  paletteImport.replaceChildren(...(panel ? panelContents(panel) : []))
+}
+
+// What the panel shows: a ready Theme or Workflow, Enter saving it, or why the Import was refused, Enter picking another
+// file. Escape cancels either.
+function panelContents (panel: PalettePanel) {
+  switch (panel.type) {
+    case 'theme':
+      return themeImportPreview(panel)
+    case 'workflow':
+      return workflowImportPreview(panel)
+    case 'refused':
+      return importRefusal(panel)
+  }
 }
 
 // A run of text in a colour, e.g. a prompt's folder in the Theme's blue.
@@ -802,7 +808,7 @@ function importKeys (enterLabel: string, escapeLabel: string) {
   const keys = document.createElement('div')
   keys.className = 'import-keys'
   for (const [key, label, answer] of [
-    ['⏎', enterLabel, () => answerImport()],
+    ['⏎', enterLabel, () => blind.send({ type: 'paletteEntered' })],
     ['esc', escapeLabel, () => blind.send({ type: 'paletteEscaped' })],
   ] as const) {
     const button = document.createElement('span')
@@ -818,7 +824,7 @@ function importKeys (enterLabel: string, escapeLabel: string) {
 
 // A small sample of the Theme in its own colours, its 16 ANSI colours, and its main chrome colours, then the name of
 // the file it will be saved as.
-function themeImportPreview ({ theme, fileName }: ReadyThemeImport) {
+function themeImportPreview ({ theme, fileName }: Extract<PalettePanel, { type: 'theme' }>) {
   const { terminal, chrome } = theme
   const sample = document.createElement('div')
   sample.className = 'import-sample'
@@ -879,7 +885,7 @@ function savedAs (fileName: string) {
 
 // The Workflow's Steps, numbered from 1, each with its kind and its text or action, placeholders as written, then the
 // name of the file it will be saved as.
-function workflowImportPreview ({ steps, fileName }: Extract<ShownWorkflowImport, { type: 'ready' }>) {
+function workflowImportPreview ({ steps, fileName }: Extract<PalettePanel, { type: 'workflow' }>) {
   const list = document.createElement('ol')
   list.className = 'import-steps'
   for (const { number, kind, text } of steps) {
@@ -910,50 +916,10 @@ function importRefusal ({ title, detail }: { title: string; detail: string }) {
   return [titleElement, detailElement, importKeys('Pick another file', 'Close')]
 }
 
-// Shows what an Import makes under its label, e.g. `Import Theme › name`, Enter saving it; or why the Import was
-// refused, Enter picking another file. Escape cancels either.
-function openImport (opened: NonNullable<typeof shownImport>, label: string, panel: (string | Node)[]) {
-  shownImport = opened
-  paletteRows = []
-  renderPalette()
-  paletteInput.readOnly = true
-  paletteInput.placeholder = ''
-  paletteInput.value = label
-  paletteImport.replaceChildren(...panel)
-  paletteImport.hidden = false
-  showPalette()
-}
-
-// Shows the Theme file an Import makes under `Import Theme › name`, or why the Import was refused.
-function openThemeImport (shown: ThemeImport) {
-  const label = `Import Theme › ${shown.type === 'ready' ? shown.name : shown.sourceFileName}`
-  const panel = shown.type === 'ready' ? themeImportPreview(shown) : importRefusal(themeImportRefusalMessage(shown))
-  openImport({ of: 'theme', shown }, label, panel)
-}
-
-// Shows the Workflow an Import makes under `Import Workflow › name`, or why the Import was refused.
-function openWorkflowImport (shown: ShownWorkflowImport) {
-  const label = `Import Workflow › ${shown.type === 'ready' ? shown.name : shown.sourceFileName}`
-  const panel =
-    shown.type === 'ready' ? workflowImportPreview(shown) : importRefusal(workflowImportRefusalMessage(shown))
-  openImport({ of: 'workflow', shown }, label, panel)
-}
-
-// Enter on the Import's panel: saves the file, closing the palette, or, after a refusal, leaves the core to pick another
-// file.
-function answerImport () {
-  const answered = shownImport
-  if (!answered) return
-  if (answered.shown.type === 'refused') return blind.send({ type: 'paletteEntered' })
-  closePalette()
-  blind.send({ type: answered.of === 'theme' ? 'saveThemeImport' : 'saveWorkflowImport' })
-}
-
 // The focused Pane's terminal takes the keyboard back. A drag under way ends without moving the palette.
 function closePalette () {
   if (palette.hidden) return
   palette.hidden = true
-  leaveImport()
   paletteDrag = undefined
   if (focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
 }
@@ -967,15 +933,11 @@ function dismissPalette () {
 }
 
 // Every edit is sent as typed, in a prompt too; the core's view brings the rows for it.
-paletteInput.addEventListener('input', () => {
-  if (!shownImport) blind.send({ type: 'paletteTyped', text: paletteInput.value })
-})
+paletteInput.addEventListener('input', () => blind.send({ type: 'paletteTyped', text: paletteInput.value }))
 // The arrow keys are caught only while rows are listed, so in a prompt they move the input's caret. Enter and Escape go
-// to the core, which decides what they do, but for a ready Import's Enter, which saves it.
+// to the core, which decides what they do.
 paletteInput.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') blind.send({ type: 'paletteEscaped' })
-  else if (event.key === 'Enter' && shownImport) answerImport()
-  else if (shownImport) return
   else if (event.key === 'ArrowDown' && paletteRows.length > 0) blind.send({ type: 'paletteMoved', step: 1 })
   else if (event.key === 'ArrowUp' && paletteRows.length > 0) blind.send({ type: 'paletteMoved', step: -1 })
   else if (event.key === 'Enter') blind.send({ type: 'paletteEntered' })
@@ -1352,10 +1314,6 @@ function handleWindowMessage (message: WindowMessage) {
       return showBanner('Copied!', { overPalette: true })
     case 'showBanner':
       return showBanner(message.text)
-    case 'showThemeImport':
-      return openThemeImport(message.themeImport)
-    case 'showWorkflowImport':
-      return openWorkflowImport(message.workflowImport)
     case 'paneData':
       return writeToTerminal(message.paneId, message.data)
     case 'paste':
