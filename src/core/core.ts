@@ -99,8 +99,13 @@ import {
   windowSettingsOf,
 } from './window-messages'
 import {
-  type ActionStep,
-  fillIn,
+  noRunningWorkflows,
+  type RunningWorkflowAction,
+  type RunningWorkflowInput,
+  runningWorkflowsAfter,
+  type RunningWorkflowSource,
+} from './running-workflows'
+import {
   importWorkflow,
   loadWorkflows,
   newWorkflowFileFor,
@@ -266,29 +271,6 @@ function withoutStatusGlyph (title: string) {
 // Whether Claude Code's title says it's Thinking: it starts with `◐` or `◑` then, and with `✳` once it waits for the user.
 function saysThinking (title: string) {
   return /^[◐◑]/u.test(title)
-}
-
-// How long a Pane's output must have been quiet before a Type Step types into it.
-const quietBeforeTypingMilliseconds = 500
-
-// How long a Step waits at most before its Workflow stops.
-const workflowWaitLimitMilliseconds = 30_000
-
-// A Workflow running in the Tab it started in, on the Step at `step`, counting from 0. While a Step waits: the Pane it
-// waits on, when that Pane last printed, whether it has printed since the wait began, whether the wait also needs the
-// Shell idle at its prompt, and how to cancel the wait's timers. `acting` while an Action Step's action runs.
-interface WorkflowRun {
-  workflow: Workflow;
-  values: Record<string, string>;
-  tabId: TabId;
-  inNewTab: boolean;
-  step: number;
-  paneId: PaneId;
-  lastOutputAt: number;
-  printed: boolean;
-  cancelQuietTimer?: () => void;
-  cancelLimitTimer?: () => void;
-  acting?: boolean;
 }
 
 // A commit's SHA as git abbreviates it, e.g. `45e9d74`.
@@ -476,7 +458,21 @@ export function createCore ({
   // Every file the workflows folder holds, valid or not, as last read, which a new Workflow file is checked against.
   let workflowFiles: WorkflowFile[] = []
   // The Workflows running, each in its own Tab.
-  let workflowRuns: WorkflowRun[] = []
+  let runningWorkflows = noRunningWorkflows
+  // Cancels the timer that feeds the running Workflows `timePassed` at their wake time; absent while none is set.
+  let cancelRunningWorkflowsWake: (() => void) | undefined
+  // What the running Workflows read: a Tab of an Open Session, and a Pane with what Rename Tab would suggest from it.
+  const runningWorkflowSource: RunningWorkflowSource = {
+    now: () => clock.now(),
+    tab (tabId) {
+      const tab = findTab(tabId)
+      return tab && sessionOfTab(tabId)?.status === 'open' ? { focusedPaneId: tab.focusedPaneId } : undefined
+    },
+    pane (paneId) {
+      const pane = findPane(paneId)
+      return pane && { runningProgram: pane.runningProgram, suggestedProgramTitle: programTitleSuggestedFrom(pane) }
+    },
+  }
   // The Workflow waiting for the user to confirm it runs in the Current Tab, in that Tab, with its values; absent
   // otherwise.
   let workflowToConfirm: { workflow: Workflow; tabId: TabId; values: Record<string, string> } | undefined
@@ -678,7 +674,7 @@ export function createCore ({
   function setState (next: CoreState) {
     state = next
     dropSettledActivity()
-    stopWorkflowsWithNoPane()
+    changeRunningWorkflows({ type: 'stateChanged' })
     save()
     announceState()
   }
@@ -1832,7 +1828,7 @@ export function createCore ({
     if (event.type === 'programStatus') return programStatusReported(event.paneId, event.report)
     if (event.type === 'scrollback') return scrollbackReported(event.paneId, event.scrollback)
     if (!runningShells.has(event.paneId)) return
-    if (event.type === 'output') return workflowPaneOutput(event.paneId)
+    if (event.type === 'output') return changeRunningWorkflows({ type: 'output', paneId: event.paneId })
     if (event.type === 'workingDirectoryChanged') {
       updatePane(event.paneId, (pane) => ({ ...pane, workingDirectory: event.workingDirectory }))
     }
@@ -1843,7 +1839,7 @@ export function createCore ({
         ...pane,
         runningProgram: event.runningProgram,
       }))
-      workflowRuns.filter((run) => run.paneId === event.paneId).forEach(checkWorkflowWait)
+      changeRunningWorkflows({ type: 'programChanged', paneId: event.paneId })
     }
     // A title set while the Shell is idle is the Shell's own, such as a prompt theme's, not a program's. Claude Code
     // sets its title again each time its status glyph turns, which changes nothing here.
@@ -1855,7 +1851,7 @@ export function createCore ({
       updatePane(event.paneId, ({ programTitle: _replaced, ...unchanged }) =>
         programTitle === undefined ? unchanged : { ...unchanged, programTitle }
       )
-      workflowRuns.filter((run) => run.paneId === event.paneId).forEach(checkWorkflowWait)
+      changeRunningWorkflows({ type: 'programChanged', paneId: event.paneId })
     }
   }
 
@@ -1896,115 +1892,46 @@ export function createCore ({
     if (inNewTab) openNewTab(sessionId)
     const tab = focusedTabOf(sessionId)
     if (!tab) return
-    if (inNewTab) return runWorkflowIn(tab, workflow, values, true)
-    const program = programRunningIn(focusedPane(tab))
-    if (program === undefined) return runWorkflowIn(tab, workflow, values, false)
+    const program = inNewTab ? undefined : programRunningIn(focusedPane(tab))
+    if (program === undefined) return changeRunningWorkflows({ type: 'start', workflow, values, tabId: tab.id, inNewTab })
     workflowToConfirm = { workflow, tabId: tab.id, values }
     emit({ type: 'confirmWorkflow', workflow: workflow.name, program })
   }
 
-  function runWorkflowIn (tab: Tab, workflow: Workflow, values: Record<string, string>, inNewTab: boolean) {
-    const run: WorkflowRun = {
-      workflow,
-      values,
-      tabId: tab.id,
-      inNewTab,
-      step: 0,
-      paneId: tab.focusedPaneId,
-      lastOutputAt: clock.now(),
-      printed: false,
+  // Changes the running Workflows, keeps one timer for their wake time, then carries out what the change returns. The
+  // change is stored first, so an input fed while its actions are carried out, such as `stateChanged`, sees it.
+  function changeRunningWorkflows (input: RunningWorkflowInput) {
+    const { workflows: changed, actions, wakeAt } = runningWorkflowsAfter(runningWorkflows, input, runningWorkflowSource)
+    runningWorkflows = changed
+    cancelRunningWorkflowsWake?.()
+    cancelRunningWorkflowsWake =
+      wakeAt === undefined
+        ? undefined
+        : clock.after(Math.max(0, wakeAt - clock.now()), () => {
+          cancelRunningWorkflowsWake = undefined
+          changeRunningWorkflows({ type: 'timePassed' })
+        })
+    actions.forEach(carryOutRunningWorkflowAction)
+  }
+
+  // Types into a Pane; runs an Action Step's App Action on the Workflow's own Tab, unless an earlier action closed it,
+  // then tells the Workflow; or tells the user a Workflow stopped, over the window the user is looking at, wherever the
+  // Workflow's Tab is.
+  function carryOutRunningWorkflowAction (action: RunningWorkflowAction) {
+    switch (action.type) {
+      case 'typeText':
+        return shellHost.write(action.paneId, action.text)
+      case 'runActionStep': {
+        const tab = findTab(action.tabId)
+        if (tab) runActionStep(action.action, tab, action.text)
+        return changeRunningWorkflows({ type: 'actionTaken', id: action.id })
+      }
+      case 'timedOut': {
+        const sessionId = state.currentSessionId
+        if (sessionId === undefined) return
+        return sendToWindow(sessionId, { type: 'showBanner', text: workflowStoppedBannerText(action.workflow, action.step) })
+      }
     }
-    workflowRuns.push(run)
-    beginWorkflowStep(run)
-  }
-
-  // The Step waits on its Tab's focused Pane, for 30 seconds at most. With no Step left, the Workflow is done.
-  function beginWorkflowStep (run: WorkflowRun) {
-    const tab = findTab(run.tabId)
-    if (!tab || run.step >= run.workflow.steps.length) return endWorkflowRun(run)
-    run.paneId = tab.focusedPaneId
-    if (hasLostItsPane(run)) return endWorkflowRun(run)
-    run.lastOutputAt = clock.now()
-    run.printed = false
-    run.cancelLimitTimer = clock.after(workflowWaitLimitMilliseconds, () => workflowTimedOut(run))
-    checkWorkflowWait(run)
-  }
-
-  // A Type Step types once its Pane's output has been quiet for 500 ms; the first in a new Tab also waits for the Shell
-  // to be idle at its prompt: to have printed, and to run no program. An Action Step runs at once, but Rename Tab with
-  // no text waits until it would suggest the Program Title of the Pane waited on, then takes that one.
-  function checkWorkflowWait (run: WorkflowRun) {
-    run.cancelQuietTimer?.()
-    run.cancelQuietTimer = undefined
-    const pane = findPane(run.paneId)
-    const tab = findTab(run.tabId)
-    if (!pane || !tab) return endWorkflowRun(run)
-    const step = run.workflow.steps[run.step]
-    if ('action' in step) {
-      const takesProgramTitle = step.action === 'renameTab' && step.text === undefined
-      const text = takesProgramTitle ? programTitleSuggestedFrom(pane) : filledInTextOf(step, run.values)
-      if (takesProgramTitle && text === undefined) return
-      return takeWorkflowStep(run, () => runActionStep(step.action, tab, text))
-    }
-    const awaitsPrompt = run.inNewTab && run.step === 0
-    if (awaitsPrompt && (!run.printed || pane.runningProgram !== undefined)) return
-    const quietFor = clock.now() - run.lastOutputAt
-    if (quietFor < quietBeforeTypingMilliseconds) {
-      run.cancelQuietTimer = clock.after(quietBeforeTypingMilliseconds - quietFor, () => checkWorkflowWait(run))
-      return
-    }
-    takeWorkflowStep(run, () => shellHost.write(run.paneId, `${fillIn(step.type, run.values)}\r`))
-  }
-
-  // Takes the Step, then begins the next. A Pane the Step's action closes stops nothing while the action runs: the next
-  // Step waits on the Tab's focused Pane then.
-  function takeWorkflowStep (run: WorkflowRun, take: () => void) {
-    run.cancelLimitTimer?.()
-    run.acting = true
-    take()
-    run.acting = false
-    run.step += 1
-    beginWorkflowStep(run)
-  }
-
-  // The Action Step's text, values filled in; undefined when it gives none.
-  function filledInTextOf (step: ActionStep, values: Record<string, string>) {
-    return 'text' in step && step.text !== undefined ? fillIn(step.text, values) : undefined
-  }
-
-  function workflowPaneOutput (paneId: PaneId) {
-    for (const run of workflowRuns.filter((candidate) => candidate.paneId === paneId)) {
-      run.lastOutputAt = clock.now()
-      run.printed = true
-      checkWorkflowWait(run)
-    }
-  }
-
-  // Told over the window the user is looking at, wherever the Workflow's Tab is.
-  function workflowTimedOut (run: WorkflowRun) {
-    endWorkflowRun(run)
-    const sessionId = state.currentSessionId
-    if (sessionId !== undefined) {
-      sendToWindow(sessionId, { type: 'showBanner', text: workflowStoppedBannerText(run.workflow.name, run.step + 1) })
-    }
-  }
-
-  function endWorkflowRun (run: WorkflowRun) {
-    run.cancelQuietTimer?.()
-    run.cancelLimitTimer?.()
-    workflowRuns = workflowRuns.filter((candidate) => candidate !== run)
-  }
-
-  // A Workflow whose Tab, or the Pane it waits on, has closed stops, as does one whose Session has closed: no window
-  // shows its Panes then, so they report no output to wait on.
-  function stopWorkflowsWithNoPane () {
-    for (const run of workflowRuns) {
-      if (!run.acting && hasLostItsPane(run)) endWorkflowRun(run)
-    }
-  }
-
-  function hasLostItsPane (run: WorkflowRun) {
-    return !findPane(run.paneId) || findSessionWithPane(run.paneId)?.status !== 'open' || !findTab(run.tabId)
   }
 
   // The Session the Tab is in, which every Tab an App Action runs on has.
@@ -2451,8 +2378,8 @@ export function createCore ({
     workflowConfirmed: command(() => {
       const confirmed = workflowToConfirm
       workflowToConfirm = undefined
-      const tab = confirmed && findTab(confirmed.tabId)
-      if (tab) runWorkflowIn(tab, confirmed.workflow, confirmed.values, false)
+      if (!confirmed || !findTab(confirmed.tabId)) return
+      changeRunningWorkflows({ type: 'start', ...confirmed, inNewTab: false })
     }),
     workflowImportPicked: command((sessionId, source) => {
       changePalette({ type: 'showImport', sessionId, of: 'workflow', shown: importWorkflow(source, workflowFiles) })

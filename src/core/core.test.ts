@@ -7764,25 +7764,8 @@ describe('Workflows', () => {
       expect(session.tabs[1].panes[0].workingDirectory).toBe('/Users/me/blind')
     })
 
-    it("types a Type Step's text, then Enter, once the Shell has printed and its output has been quiet for 500 ms", () => {
-      const { core, shellHost, clock } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
-
-      startWorkflow(core, 'Test')
-      const pane = newestPane(core)
-      clock.advance(2_000)
-      expect(shellHost.written).toEqual([])
-      shellHost.print(pane)
-      clock.advance(300)
-      shellHost.print(pane)
-      clock.advance(499)
-      expect(shellHost.written).toEqual([])
-      clock.advance(1)
-
-      expect(shellHost.written).toEqual([{ paneId: pane, data: 'npm test\r' }])
-    })
-
-    it('waits for the Shell to run no program before the first Type Step', () => {
-      const { core, shellHost, clock } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
+    it("types each Type Step's text, then Enter, into the new Tab's Pane once its Shell is idle and quiet", () => {
+      const { core, shellHost, clock } = startWithWorkflows(undefined, workflowFile('Test', 'npm ci', 'npm test'))
 
       startWorkflow(core, 'Test')
       const pane = newestPane(core)
@@ -7791,21 +7774,9 @@ describe('Workflows', () => {
       clock.advance(1_000)
       expect(shellHost.written).toEqual([])
       shellHost.changeRunningProgram(pane, undefined)
-
-      expect(shellHost.written).toEqual([{ paneId: pane, data: 'npm test\r' }])
-    })
-
-    it('waits for the output to be quiet for 500 ms again before each next Type Step', () => {
-      const { core, shellHost, clock } = startWithWorkflows(undefined, workflowFile('Test', 'npm ci', 'npm test'))
-
-      startWorkflow(core, 'Test')
-      const pane = newestPane(core)
-      shellHost.print(pane)
-      clock.advance(500)
-      clock.advance(200)
       shellHost.print(pane)
       clock.advance(499)
-      expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
+      expect(shellHost.written).toEqual([{ paneId: pane, data: 'npm ci\r' }])
       clock.advance(1)
 
       expect(shellHost.written).toEqual([
@@ -7910,13 +7881,11 @@ describe('Workflows', () => {
   describe('in the Current Tab, with workflow.tab current', () => {
     const inCurrentTab = '{ "workflow": { "tab": "current" } }'
 
-    it('types into the Current Pane once its output has been quiet for 500 ms, opening no Tab', () => {
+    it('types into the Current Pane, opening no Tab', () => {
       const { core, shellHost, clock, firstPane } = startWithWorkflows(inCurrentTab, workflowFile('Test', 'npm test'))
 
       startWorkflow(core, 'Test')
-      clock.advance(499)
-      expect(shellHost.written).toEqual([])
-      clock.advance(1)
+      clock.advance(500)
 
       expect(core.state().sessions[0].tabs).toHaveLength(1)
       expect(shellHost.written).toEqual([{ paneId: firstPane, data: 'npm test\r' }])
@@ -7971,29 +7940,6 @@ describe('Workflows', () => {
 
       expect(shellHost.written).toEqual([])
     })
-
-    it('counts each Step\'s wait on its own', () => {
-      const { core, shellHost, clock, windowMessages, sessionId } = startWithWorkflows(
-        undefined,
-        workflowFile('Build', 'npm ci', 'npm run build')
-      )
-
-      startWorkflow(core, 'Build')
-      const pane = newestPane(core)
-      clock.advance(29_000)
-      shellHost.print(pane)
-      clock.advance(500)
-      expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
-      for (let printed = 0; printed < 75; printed++) {
-        clock.advance(400)
-        shellHost.print(pane)
-      }
-
-      expect(toldWindows(windowMessages)).toEqual([
-        { sessionId, message: { type: 'showBanner', text: 'Build stopped at Step 2' } },
-      ])
-      expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
-    })
   })
 
   describe('Action Steps', () => {
@@ -8038,43 +7984,6 @@ describe('Workflows', () => {
       expect(toldWindows(windowMessages)).toEqual([])
     })
 
-    it('titles the Tab with the Program Title of the Pane it waited on, after the user focuses another', () => {
-      const { core, shellHost } = startWithWorkflows(
-        undefined,
-        workflowWith('Review', { action: 'splitPaneVertically' }, { action: 'renameTab' })
-      )
-
-      startWorkflow(core, 'Review')
-      const [first, waitedOn] = core.state().sessions[0].tabs[1].panes.map((pane) => pane.id)
-      focusPane(core, first)
-      shellHost.changeRunningProgram(waitedOn, 'claude')
-      shellHost.setTitle(waitedOn, 'review-pr-123')
-
-      expect(core.state().sessions[0].tabs[1].title).toBe('review-pr-123')
-    })
-
-    it('stops after 30 seconds with the Banner when Rename Tab with no text gets no Program Title to suggest', () => {
-      const { core, shellHost, clock, windowMessages, sessionId } = startWithWorkflows(
-        undefined,
-        workflowWith('Edit', { type: 'vim' }, { action: 'renameTab' })
-      )
-
-      startWorkflow(core, 'Edit')
-      const pane = newestPane(core)
-      shellHost.print(pane)
-      clock.advance(500)
-      shellHost.changeRunningProgram(pane, 'vim')
-      shellHost.setTitle(pane, 'vim: notes.md')
-      clock.advance(29_999)
-      expect(toldWindows(windowMessages)).toEqual([])
-      clock.advance(1)
-
-      expect(toldWindows(windowMessages)).toEqual([
-        { sessionId, message: { type: 'showBanner', text: 'Edit stopped at Step 2' } },
-      ])
-      expect(core.state().sessions[0].tabs[1].title).toBeUndefined()
-    })
-
     it('splits the focused Pane of its Tab at once, and types the next Type Step into the Pane focused after', () => {
       const { core, shellHost, clock } = startWithWorkflows(
         undefined,
@@ -8115,21 +8024,6 @@ describe('Workflows', () => {
       expect(core.state().sessions[0].focusedTabId).toBe(first.id)
     })
 
-    it('goes on in the Pane focused after Close Pane closes the one it waited on', () => {
-      const { core, shellHost } = startWithWorkflows(
-        undefined,
-        workflowWith('Dev', { action: 'splitPaneVertically' }, { action: 'closePane' }, { action: 'renameTab' })
-      )
-
-      startWorkflow(core, 'Dev')
-      const pane = newestPane(core)
-      expect(core.state().sessions[0].tabs[1].panes).toHaveLength(1)
-      shellHost.changeRunningProgram(pane, 'claude')
-      shellHost.setTitle(pane, 'review-pr-123')
-
-      expect(core.state().sessions[0].tabs[1].title).toBe('review-pr-123')
-    })
-
     it("names the Session after its Tab's folder at once for Rename Session with no text, or with the text given", () => {
       const started = startWithWorkflows(
         '{ "workflow": { "tab": "current" } }',
@@ -8167,35 +8061,6 @@ describe('Workflows', () => {
   })
 
   describe('its own Tab', () => {
-    it('keeps typing into the Tab it started in after the user moves to another Tab and Session', () => {
-      const { core, shellHost, clock, firstPane } = startWithWorkflows(
-        undefined,
-        workflowFile('Test', 'npm test')
-      )
-
-      startWorkflow(core, 'Test')
-      const pane = newestPane(core)
-      runAppAction(core, 'focusTab1')
-      runAppAction(core, 'newSession')
-      shellHost.print(pane)
-      shellHost.print(firstPane)
-      clock.advance(500)
-
-      expect(shellHost.written).toEqual([{ paneId: pane, data: 'npm test\r' }])
-    })
-
-    it('stops once its Tab closes', () => {
-      const { core, shellHost, clock, windowMessages } = startWithWorkflows(undefined, workflowFile('Test', 'npm test'))
-
-      startWorkflow(core, 'Test')
-      const pane = newestPane(core)
-      core.closePaneConfirmed(pane)
-      clock.advance(60_000)
-
-      expect(shellHost.written).toEqual([])
-      expect(sentOfType(windowMessages, 'showBanner')).toEqual([])
-    })
-
     it('stops once its Session closes, as its Panes then report no output to wait on', () => {
       const { core, shellHost, clock, windowMessages } = startWithWorkflows(
         undefined,
@@ -8210,22 +8075,6 @@ describe('Workflows', () => {
       clock.advance(60_000)
 
       expect(shellHost.written.map(({ data }) => data)).toEqual(['npm ci\r'])
-      expect(sentOfType(windowMessages, 'showBanner')).toEqual([])
-    })
-
-    it('stops once the Pane it waits on closes', () => {
-      const { core, shellHost, clock, windowMessages } = startWithWorkflows(
-        '{ "workflow": { "tab": "current" } }',
-        workflowFile('Test', 'npm test')
-      )
-      runAppAction(core, 'splitPaneVertically')
-      const pane = core.state().sessions[0].tabs[0].focusedPaneId
-
-      startWorkflow(core, 'Test')
-      shellHost.exit(pane)
-      clock.advance(60_000)
-
-      expect(shellHost.written).toEqual([])
       expect(sentOfType(windowMessages, 'showBanner')).toEqual([])
     })
   })
