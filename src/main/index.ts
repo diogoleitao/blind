@@ -20,6 +20,7 @@ import { blurDismissal, blurIssueUrl, shouldWarnBlurUnavailable } from '../core/
 import { minimumBlurRadius } from '../core/config'
 import { createCore, type Effect } from '../core/core'
 import { isSessionCycleKey } from '../core/key-bindings'
+import type { Clock } from '../core/ports'
 import type { PaneId, SessionId } from '../core/state'
 import type { ThemeSource } from '../core/theme-import'
 import { build } from '../shared/build'
@@ -42,6 +43,7 @@ import { loadKeyboard } from './keyboard'
 import { createMenuBarIcon } from './menu-bar-icon'
 import { createBlindSpotShellHost, type ShellWindow } from './blind-spot-shell-host'
 import { createPalettePositionFile } from './palette-position-file'
+import { createQuit } from './quit'
 import { createThemeFiles, readThemeSource } from './theme-files'
 import { createWorkflowFiles } from './workflow-files'
 import { loadWindowEffects } from './window-effects'
@@ -64,9 +66,6 @@ if (!holdsSingleCopyLock) app.quit()
 // installed or run from the repo, has its own.
 const blindSpotSocket = join(dataDirectory, 'blind-spot.sock')
 const blindSpotKept = join(dataDirectory, 'blind-spot-kept.json')
-
-// How long quitting waits for the windows' terminals to report their scrollback.
-const scrollbackFlushTimeoutMilliseconds = 1_000
 
 // Written in full in one fixed form, e.g. `10 Nov 2026, 17:21`, whatever the system's locale.
 const savedAtFormat = new Intl.DateTimeFormat('en-GB', {
@@ -128,16 +127,17 @@ app.whenReady().then(async () => {
     lostShellsMarker: () => `\x1b[0m\r\n${restoredMarker(Date.now())}\r\n`,
   })
   const palettePositionFile = createPalettePositionFile(dataDirectory)
+  const clock: Clock = {
+    now: () => Date.now(),
+    after: (milliseconds, callback) => {
+      const timer = setTimeout(callback, milliseconds)
+      return () => clearTimeout(timer)
+    },
+  }
   const core = createCore({
     shellHost,
     stateStore: createFileStateStore(dataDirectory),
-    clock: {
-      now: () => Date.now(),
-      after: (milliseconds, callback) => {
-        const timer = setTimeout(callback, milliseconds)
-        return () => clearTimeout(timer)
-      },
-    },
+    clock,
     homeDirectory: homedir(),
     build,
     palettePosition: palettePositionFile.read(),
@@ -285,8 +285,8 @@ app.whenReady().then(async () => {
     if (effect.type === 'hideApp') hideApp()
     if (effect.type === 'showSession') swapToWindow(effect.sessionId)
     if (effect.type === 'showSessionBanner') showSessionBanner(effect.sessionId, effect.label)
-    if (effect.type === 'confirmQuit') confirmQuit(effect)
-    if (effect.type === 'saveForQuit') quitUnasked(effect)
+    if (effect.type === 'confirmQuit') quit.confirm(effect)
+    if (effect.type === 'saveForQuit') quit.saveUnasked(effect)
     if (effect.type === 'shellsLost') shellsLost()
     if (effect.type === 'confirmDelete') confirmDelete(effect)
     if (effect.type === 'confirmClosePane') confirmClosePane(effect)
@@ -328,10 +328,7 @@ app.whenReady().then(async () => {
       const rejected = effect.rejected.join(', ')
       notify('Some Themes were rejected', `Files skipped or fields given the Default Theme's values: ${rejected}.`)
     }
-    if (effect.type === 'quit') {
-      savedForQuit = true
-      app.quit()
-    }
+    if (effect.type === 'quit') quit.saved()
     // The clipboard is read asynchronously; a window that closed meanwhile gets nothing.
     if (effect.type === 'paste') {
       clipboard.readText().then((text) => {
@@ -426,34 +423,32 @@ app.whenReady().then(async () => {
     if (failure) shell.showItemInFolder(path)
   }
 
-  // Set once everything is saved, letting the next quit through.
-  let savedForQuit = false
-  // Set from the confirmation dialog appearing until the quit is cancelled or saved, so a second quit doesn't ask again.
-  let quitInProgress = false
-  // Set while the dialog is up for a restart, or for a quit that a restart was asked for during, so that confirming it
-  // starts Blind again.
-  let restartOnQuit = false
-  // Set once saving for a quit has begun, so that ways of quitting that meet, e.g. SIGTERM while the dialog is up, save
-  // and quit once.
-  let saving = false
+  const quit = createQuit({
+    ask: askQuit,
+    flushScrollback: async () => {
+      await Promise.all([flushWindowsScrollback(), shellHost.reportWindowlessScrollback()])
+    },
+    clock,
+    requestQuit: () => core.quitRequested(),
+    quitConfirmed: (options) => core.quitConfirmed(options),
+    relaunch: () => app.relaunch(),
+    exit: () => app.quit(),
+  })
   // Each window waiting to report its scrollback, by its page.
   const scrollbackFlushes = new Map<WebContents, () => void>()
 
-  // Asks the windows' terminals, every window's by default, for their latest scrollback, waiting a bounded time for the
-  // answers.
-  function flushScrollback (targets = [...windows.values()]) {
-    const pages = targets.filter((window) => !window.isDestroyed()).map((window) => window.webContents)
+  // Asks every window's terminals for their latest scrollback, answering once all have reported. How long quitting
+  // waits for that is bounded in quit.ts.
+  function flushWindowsScrollback () {
+    const pages = [...windows.values()].filter((window) => !window.isDestroyed()).map((window) => window.webContents)
     return Promise.all(
       pages.map(
         (page) =>
           new Promise<void>((resolve) => {
-            const timer = setTimeout(done, scrollbackFlushTimeoutMilliseconds)
-            function done () {
-              clearTimeout(timer)
+            scrollbackFlushes.set(page, () => {
               scrollbackFlushes.delete(page)
               resolve()
-            }
-            scrollbackFlushes.set(page, done)
+            })
             tell(page, { type: 'flushScrollback' })
           })
       )
@@ -467,15 +462,6 @@ app.whenReady().then(async () => {
     const parent = [...windows.values()].find((window) => window.isVisible())
     if (!parent) app.focus({ steal: true })
     return parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-  }
-
-  // Saves and quits, taking the terminals' latest scrollback first unless told not to wait for it. The Shells end as
-  // `endShells` says, or else as the shell.onQuit setting does.
-  async function saveAndQuit ({ waitForScrollback, endShells }: { waitForScrollback: boolean; endShells?: boolean }) {
-    if (savedForQuit || saving) return
-    saving = true
-    if (waitForScrollback) await Promise.all([flushScrollback(), shellHost.reportWindowlessScrollback()])
-    core.quitConfirmed(endShells === undefined ? undefined : { endShells })
   }
 
   // The page asking whether to quit, and how its answer is taken.
@@ -518,31 +504,6 @@ app.whenReady().then(async () => {
       cancelId: 1,
     })
     return response === 0
-  }
-
-  // A quit that needs no confirmation, unless one is up already, which answers for it.
-  function quitUnasked ({ endShells }: Extract<Effect, { type: 'saveForQuit' }>) {
-    if (quitInProgress) return
-    quitInProgress = true
-    saveAndQuit({ waitForScrollback: true, endShells: endShells === true })
-  }
-
-  // A restart starts Blind again once it has quit, from the copy now in its place, e.g. one just installed; cancelled,
-  // nothing of it is left to happen later.
-  async function confirmQuit (effect: Extract<Effect, { type: 'confirmQuit' }>) {
-    if (quitInProgress) {
-      restartOnQuit ||= effect.restart === true
-      return
-    }
-    quitInProgress = true
-    restartOnQuit = effect.restart === true
-    if (!(await askQuit(effect))) {
-      quitInProgress = false
-      restartOnQuit = false
-      return
-    }
-    if (restartOnQuit) app.relaunch()
-    await saveAndQuit({ waitForScrollback: true, endShells: effect.endShells === true })
   }
 
   // Like the quit confirmation, Return accepts and Escape cancels.
@@ -633,17 +594,10 @@ app.whenReady().then(async () => {
   })
   // Every way of quitting, Cmd+Q included, goes through the core's confirmation.
   app.on('before-quit', (event) => {
-    if (savedForQuit) return
-    event.preventDefault()
-    core.quitRequested()
+    if (!quit.appQuitting()) event.preventDefault()
   })
-  // An OS restart or shutdown isn't the user quitting, so it saves and quits without asking. It skips waiting for the
-  // terminals, whose scrollback is at most a moment old, so that the system's own quit request finds the app quitting
-  // rather than cancelling the OS restart.
-  powerMonitor.on('shutdown', () => saveAndQuit({ waitForScrollback: false }))
-  // Being told to stop, e.g. by `blind install --force` or `kill`, saves and quits without asking, as an OS restart or
-  // shutdown does, though with time to take the terminals' latest scrollback first.
-  process.on('SIGTERM', () => saveAndQuit({ waitForScrollback: true }))
+  powerMonitor.on('shutdown', () => quit.shutdown())
+  process.on('SIGTERM', () => quit.terminated())
   // `blind install` asks for a restart into the copy it has just installed. Only the installed app takes `blind:` URLs,
   // and any app or web page can open one, so a restart this way is always confirmed.
   app.on('open-url', (event, url) => {
