@@ -1,15 +1,7 @@
-import { SerializeAddon } from '@xterm/addon-serialize'
 // A CommonJS bundle whose exports Node can't name when the main process loads it as an ES module, so it comes in whole.
-import headless, { type Terminal } from '@xterm/headless'
-import {
-  isNotification,
-  notificationOscs,
-  programStatus,
-  programStatusSupported,
-  type ProgramStatusReport,
-} from '../core/attention'
-import { clearScreen } from '../core/clear-screen'
-import { watchScrollRegion } from '../core/scroll-region'
+import headless from '@xterm/headless'
+import type { ProgramStatusReport } from '../core/attention'
+import { watchPaneTerminal } from '../shared/pane-terminal'
 
 const { Terminal: HeadlessTerminal } = headless
 
@@ -59,12 +51,15 @@ export function createHeadlessPane (options: HeadlessPaneOptions): HeadlessPane 
     scrollback: options.scrollbackLines,
     allowProposedApi: true,
   })
-  const serialize = new SerializeAddon()
-  terminal.loadAddon(serialize as unknown as Parameters<Terminal['loadAddon']>[0])
   let watching = false
+  const paneTerminal = watchPaneTerminal(terminal, {
+    onInput: (data) => watching && options.onReply(data),
+    onNotification: () => watching && options.onNotification(),
+    onProgramStatus: (report) => watching && options.onProgramStatus(report),
+    onTitle: (title) => watching && options.onTitle(title),
+  })
   // Each mode's last state, set or reset, by its number.
   const modes = new Map<number, boolean>()
-  const scrollRegion = watchScrollRegion(terminal)
   let lineDrawing = false
 
   function forget () {
@@ -99,36 +94,11 @@ export function createHeadlessPane (options: HeadlessPaneOptions): HeadlessPane 
     return false
   })
 
-  terminal.onData((data) => {
-    if (watching) options.onReply(data)
-  })
-  terminal.onTitleChange((title) => {
-    if (watching) options.onTitle(title)
-  })
-  terminal.parser.registerOscHandler(7501, (payload) => {
-    if (!watching) return true
-    const status = programStatus(payload)
-    if (status?.type === 'query') options.onReply(programStatusSupported)
-    if (status?.type === 'report') options.onProgramStatus({ id: status.id, state: status.state })
-    return true
-  })
-  for (const osc of notificationOscs) {
-    terminal.parser.registerOscHandler(osc, (payload) => {
-      if (watching && isNotification(osc, payload)) options.onNotification()
-      return true
-    })
-  }
-
-  // Resolves once the terminal has taken in everything written to it so far.
-  function parsed () {
-    return new Promise<void>((resolve) => terminal.write('', resolve))
-  }
-
   // Setting the scroll region homes the cursor, so the cursor's place goes last, counted from the region's top in
   // origin mode.
   function trackedStateSequences () {
     let sequences = [...modes].map(([mode, set]) => `\x1b[?${mode}${set ? 'h' : 'l'}`).join('')
-    const region = scrollRegion()
+    const region = paneTerminal.scrollRegion()
     if (region) sequences += `\x1b[${region.top};${region.bottom}r`
     if (lineDrawing) sequences += '\x1b(0'
     const { cursorX, cursorY } = terminal.buffer.active
@@ -150,15 +120,13 @@ export function createHeadlessPane (options: HeadlessPaneOptions): HeadlessPane 
       terminal.options.scrollback = lines
     },
     clearScreen () {
-      clearScreen(terminal, scrollRegion)
+      paneTerminal.clearScreen()
     },
     async replay () {
-      await parsed()
-      return serialize.serialize({ scrollback: terminal.options.scrollback }) + trackedStateSequences()
+      return (await paneTerminal.serialized()) + trackedStateSequences()
     },
-    async scrollback () {
-      await parsed()
-      return serialize.serialize({ scrollback: terminal.options.scrollback, excludeAltBuffer: true, excludeModes: true })
+    scrollback () {
+      return paneTerminal.scrollback()
     },
     dispose () {
       terminal.dispose()

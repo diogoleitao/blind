@@ -1,6 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { type ISearchOptions, SearchAddon } from '@xterm/addon-search'
-import { SerializeAddon } from '@xterm/addon-serialize'
 import {
   type IBufferCellPosition,
   type ILink,
@@ -10,8 +9,6 @@ import {
 } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { type ActivitySidebarRow, movedSelection, selectionAfter } from '../core/activity-sidebar'
-import { isNotification, notificationOscs, programStatus, programStatusSupported } from '../core/attention'
-import { clearScreen } from '../core/clear-screen'
 import { mixColours, withOpacity } from '../core/colours'
 import type { KindMarker, PalettePanel, PaletteRow, PaletteView } from '../core/command-palette'
 import { defaultSettings } from '../core/config'
@@ -22,13 +19,13 @@ import type { PaneRect } from '../core/layout'
 import { findLinks } from '../core/links'
 import type { OverviewRow } from '../core/overview'
 import { defaultPalettePosition, palettePositionWithinWindow } from '../core/palette-position'
-import { type ScrollRegion, watchScrollRegion } from '../core/scroll-region'
 import type { PaneId } from '../core/state'
 import { terminalInput } from '../core/terminal-keys'
 import { ansiColourNames } from '../core/theme-import'
 import { type Colour, defaultTheme, type Theme } from '../core/themes'
 import type { SessionSwitcherView, SessionView, WindowSettings } from '../core/window-messages'
 import type { BlindApi, WindowMessage } from '../shared/ipc'
+import { type PaneTerminal, watchPaneTerminal } from '../shared/pane-terminal'
 import { programLabel, type QuitPrompt, quitPromptText, quitSessionSummary } from '../shared/quit-prompt'
 
 declare global {
@@ -40,13 +37,14 @@ declare global {
 // How long after output starts a Pane's scrollback is reported, so a burst of output is reported once.
 const reportDelayMilliseconds = 1_000
 
-interface PaneTerminal {
+// A Pane as the window shows it.
+interface WindowPane {
   element: HTMLDivElement;
   terminal: Terminal;
   fit: FitAddon;
-  serialize: SerializeAddon;
   search: SearchAddon;
-  scrollRegion: () => ScrollRegion | undefined;
+  // The rules every Pane's terminal follows, a window's or Blind Spot's headless one.
+  paneTerminal: PaneTerminal;
   // Pending while output waits to be reported.
   reportTimer?: ReturnType<typeof setTimeout>;
 }
@@ -57,7 +55,7 @@ const tabBar = document.getElementById('tab-bar')!
 const tabsElement = document.getElementById('tabs')!
 const sessionLabelRow = document.getElementById('session-label')!
 const sessionLabelPill = sessionLabelRow.querySelector('.pill')!
-const terminals = new Map<PaneId, PaneTerminal>()
+const terminals = new Map<PaneId, WindowPane>()
 let focusedPaneId: PaneId | undefined
 // Both replaced by the main process's before any terminal opens.
 let windowSettings: WindowSettings = {
@@ -140,7 +138,7 @@ function place (element: HTMLDivElement, rect: PaneRect) {
 
 // The terminal sits inside the Pane's element, so the fit leaves room for the Pane's dividers. The element is placed
 // before the terminal opens, so the Shell starts at the Pane's size.
-function openPane (rect: PaneRect): PaneTerminal {
+function openPane (rect: PaneRect): WindowPane {
   const { paneId } = rect
   const element = document.createElement('div')
   element.className = 'pane'
@@ -161,13 +159,16 @@ function openPane (rect: PaneRect): PaneTerminal {
     linkHandler: { activate: (event, uri) => openLinkOnCmdClick(paneId, event, uri) },
   })
   const fit = new FitAddon()
-  const serialize = new SerializeAddon()
   const search = new SearchAddon()
   terminal.loadAddon(fit)
-  terminal.loadAddon(serialize)
   terminal.loadAddon(search)
   terminal.registerLinkProvider(linkProvider(paneId, terminal))
-  watchForActivity(paneId, terminal)
+  const paneTerminal = watchPaneTerminal(terminal, {
+    onInput: (data) => blind.send({ type: 'writeToPane', paneId, data }),
+    onNotification: () => blind.send({ type: 'reportPane', report: { type: 'notification', paneId } }),
+    onProgramStatus: (report) => blind.send({ type: 'reportPane', report: { type: 'programStatus', paneId, report } }),
+    onTitle: (title) => blind.send({ type: 'reportPane', report: { type: 'title', paneId, title } }),
+  })
   terminal.attachCustomKeyEventHandler((event) => {
     const input = terminalInput(keyPress(event))
     if (input === undefined) return true
@@ -177,35 +178,12 @@ function openPane (rect: PaneRect): PaneTerminal {
   search.onDidChangeResults(({ resultIndex, resultCount }) => {
     if (findingPaneId === paneId) showFindResults(resultIndex, resultCount)
   })
-  const scrollRegion = watchScrollRegion(terminal)
   terminal.open(terminalElement)
   fit.fit()
-  terminal.onData((data) => blind.send({ type: 'writeToPane', paneId, data }))
   terminal.onResize((size) => blind.send({ type: 'resizePane', paneId, size }))
-  terminal.onTitleChange((title) => blind.send({ type: 'reportPane', report: { type: 'title', paneId, title } }))
   element.addEventListener('mousedown', () => blind.send({ type: 'focusPane', paneId }))
   blind.ask({ type: 'attachPane', paneId, size: { cols: terminal.cols, rows: terminal.rows } })
-  return { element, terminal, fit, serialize, search, scrollRegion }
-}
-
-// Passes on what asks for the user's attention: a program's OSC 7501 status reports, its query answered so it sends
-// them, and its desktop notifications. The terminal shows none of them.
-function watchForActivity (paneId: PaneId, terminal: Terminal) {
-  terminal.parser.registerOscHandler(7501, (payload) => {
-    const status = programStatus(payload)
-    if (status?.type === 'query') blind.send({ type: 'writeToPane', paneId, data: programStatusSupported })
-    if (status?.type === 'report') {
-      const report = { id: status.id, state: status.state }
-      blind.send({ type: 'reportPane', report: { type: 'programStatus', paneId, report } })
-    }
-    return true
-  })
-  for (const osc of notificationOscs) {
-    terminal.parser.registerOscHandler(osc, (payload) => {
-      if (isNotification(osc, payload)) blind.send({ type: 'reportPane', report: { type: 'notification', paneId } })
-      return true
-    })
-  }
+  return { element, terminal, fit, search, paneTerminal }
 }
 
 // A browser key event as the `KeyPress` core decides on.
@@ -298,7 +276,7 @@ window.addEventListener('blur', () => holdCmd(false))
 function clearPaneScreen (paneId: PaneId) {
   const pane = terminals.get(paneId)
   if (!pane) return
-  clearScreen(pane.terminal, pane.scrollRegion, () => {
+  pane.paneTerminal.clearScreen(() => {
     pane.terminal.scrollToBottom()
     reportScrollback(paneId, pane)
   })
@@ -421,16 +399,20 @@ findInput.addEventListener('keydown', (event) => {
   event.preventDefault()
 })
 
-// A full-screen program's screen and the modes it set belong to a process that won't be there after Restore.
-function reportScrollback (paneId: PaneId, pane: PaneTerminal) {
+// Once the terminal has taken in everything written to it so far, reports what it holds for Restore, unless the Pane
+// has closed by then.
+async function reportScrollback (paneId: PaneId, pane: WindowPane) {
   clearTimeout(pane.reportTimer)
   pane.reportTimer = undefined
-  const scrollback = pane.serialize.serialize({
-    scrollback: windowSettings.pane.scrollbackLines,
-    excludeAltBuffer: true,
-    excludeModes: true,
-  })
+  const scrollback = await pane.paneTerminal.scrollback()
+  if (terminals.get(paneId) !== pane) return
   blind.send({ type: 'reportPane', report: { type: 'scrollback', paneId, scrollback } })
+}
+
+// Says so once every Pane's scrollback is reported.
+async function flushScrollback () {
+  await Promise.all([...terminals].map(([paneId, pane]) => reportScrollback(paneId, pane)))
+  blind.send({ type: 'scrollbackFlushed' })
 }
 
 // Open terminals keep their scrollback up to the new number of lines from now on. The background takes the new
@@ -1320,8 +1302,7 @@ function handleWindowMessage (message: WindowMessage) {
     case 'paste':
       return paste(message.text)
     case 'flushScrollback':
-      terminals.forEach((pane, paneId) => reportScrollback(paneId, pane))
-      return blind.send({ type: 'scrollbackFlushed' })
+      return flushScrollback()
     case 'askQuit':
       return openQuitDialog(message.asked)
     case 'showSessionBanner':
