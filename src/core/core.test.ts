@@ -154,6 +154,14 @@ function chooseSession (core: Core, sessionId: SessionId) {
   choosePaletteResult(core, result)
 }
 
+// Reopens the Closed Session as the user does: chosen in the Menu Bar Icon's Closed Sessions submenu.
+function reopenSession (core: Core, sessionId: SessionId) {
+  if (!core.menuBar().closed.some((row) => row.sessionId === sessionId)) {
+    throw new Error(`The Closed Sessions submenu doesn't list ${sessionId}`)
+  }
+  core.menuBarSessionChosen(sessionId)
+}
+
 // The Session's row among the rows, by its label.
 function sessionRow (rows: PaletteRow[], label: string) {
   return rows.find((row) => typeOfRow(row) === 'session' && row.label === label)
@@ -185,8 +193,14 @@ function focusedTabId (core: Core) {
   return focusedTabOfCurrentSession(core)?.id
 }
 
+// The Open Sessions in cycle order, as the Menu Bar Icon's menu lists them.
 function openSessionsInCycleOrder (core: Core) {
-  return core.sessionsInCycleOrder().filter((session) => session.status === 'open')
+  return core.menuBar().open.map((row) => core.state().sessions.find((session) => session.id === row.sessionId)!)
+}
+
+// The Open Sessions' labels in cycle order, as the Menu Bar Icon's menu lists them.
+function openSessionLabelsInCycleOrder (core: Core) {
+  return core.menuBar().open.map((row) => row.label)
 }
 
 // The Current Session, whose window the Command Palette, the Session Switcher and the Activity Sidebar show over.
@@ -724,10 +738,6 @@ describe("the Tab bar's Session label", () => {
 })
 
 describe('cycling the Current Session', () => {
-  function labelsInCycleOrder (core: ReturnType<typeof startCore>['core']) {
-    return core.sessionsInCycleOrder().map((session) => core.sessionLabel(session.id))
-  }
-
   function currentLabel (core: ReturnType<typeof startCore>['core']) {
     return core.sessionLabel(core.state().currentSessionId!)
   }
@@ -752,7 +762,7 @@ describe('cycling the Current Session', () => {
   it('sorts alphabetically by name, then Unnamed Sessions by label number', () => {
     const { core } = startWithFiveSessions()
 
-    expect(labelsInCycleOrder(core)).toEqual(['api', 'web', 'zed', 'Session 1 (~)', 'Session 2 (~)'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['api', 'web', 'zed', 'Session 1 (~)', 'Session 2 (~)'])
   })
 
   it('moves forwards and backwards through that order, wrapping around, swapping each Session in', () => {
@@ -778,7 +788,7 @@ describe('cycling the Current Session', () => {
 
     core.settingsChanged('{ "session": { "cycleOrder": "created" } }')
 
-    expect(labelsInCycleOrder(core)).toEqual(['zed', 'api', 'web', 'Session 2 (~)', 'Session 1 (~)'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['zed', 'api', 'web', 'Session 2 (~)', 'Session 1 (~)'])
   })
 
   it('goes back to alphabetical once the settings file is gone', () => {
@@ -787,7 +797,7 @@ describe('cycling the Current Session', () => {
 
     core.settingsChanged(undefined)
 
-    expect(labelsInCycleOrder(core)).toEqual(['api', 'web', 'zed', 'Session 1 (~)', 'Session 2 (~)'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['api', 'web', 'zed', 'Session 1 (~)', 'Session 2 (~)'])
   })
 
   // Sessions `a`, `b` and `c`, created a second apart in that order, then an Unnamed Session; `c` is the Current
@@ -822,7 +832,7 @@ describe('cycling the Current Session', () => {
   it('sorts by most recent use, with Unnamed Sessions last, in the recent order', () => {
     const { core } = startWithRecentSessions()
 
-    expect(labelsInCycleOrder(core)).toEqual(['c', 'b', 'a', 'Session 1 (~)'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['c', 'b', 'a', 'Session 1 (~)'])
   })
 
   // Cmd and the key left of 1 swap in the next Session at each press while session.cycleMode is none, which is how a
@@ -845,7 +855,7 @@ describe('cycling the Current Session', () => {
     }
 
     runAppAction(core, 'newTab')
-    expect(labelsInCycleOrder(core)).toEqual(['c', 'a', 'b', 'Session 1 (~)'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['c', 'a', 'b', 'Session 1 (~)'])
     pressCycleKeyOnce()
     expect(currentLabel(core)).toBe('a')
   })
@@ -1268,7 +1278,7 @@ describe('cycling the Current Session', () => {
       choosePaletteResult(core, searchPalette(core, 'ss ').find((result) => result.label === 'zed')!)
       core.menuBarSessionChosen(api.id)
       core.keyPressed(sessionTwo.id, closeSessionKey)
-      core.reopenSession(sessionTwo.id)
+      chooseSession(core, sessionTwo.id)
       expect(swaps()).toBe(3)
 
       runAppAction(core, 'newSession')
@@ -3243,7 +3253,7 @@ describe('launching with Shells still running from before the app quit', () => {
     const { core, shellHost, web, paneIds } = relaunch([2])
     shellHost.started.length = 0
 
-    core.reopenSession(web)
+    reopenSession(core, web)
 
     expect(shellHost.started).toEqual([])
     expect(paneIdsIn(core, web)).toEqual([paneIds[2]])
@@ -3339,7 +3349,7 @@ describe('launching with Shells still running from before the app quit', () => {
       shellHost.lose()
       shellHost.started.length = 0
 
-      core.reopenSession(web)
+      reopenSession(core, web)
 
       expect(shellHost.started.map((started) => started.paneId)).toEqual([paneIds[2]])
     })
@@ -3368,10 +3378,6 @@ describe('the settings file', () => {
     return started
   }
 
-  function names (core: ReturnType<typeof startCore>['core']) {
-    return core.sessionsInCycleOrder().map((session) => session.name)
-  }
-
   it('accepts comments and trailing commas, leaving comment markers inside strings alone', () => {
     const { core, effects } = startWithTwoSessions()
 
@@ -3381,7 +3387,7 @@ describe('the settings file', () => {
       "shell": { "program": "/opt/homebrew/bin/fish // not a comment" },
     }`)
 
-    expect(names(core)).toEqual(['b', 'a'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['b', 'a'])
     expect(effects).toEqual([])
   })
 
@@ -3390,7 +3396,7 @@ describe('the settings file', () => {
 
     core.settingsChanged('{ "session": { "cycleOrder": "random" }, "colour": "blue" }')
 
-    expect(names(core)).toEqual(['a', 'b'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['a', 'b'])
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['session.cycleOrder', 'colour'] }])
   })
 
@@ -3410,7 +3416,7 @@ describe('the settings file', () => {
     core.settingsChanged('{ "pane": "x", "session": { "cycleOrder": "created" } }')
 
     expect(core.settings().pane).toEqual(defaultSettings.pane)
-    expect(names(core)).toEqual(['b', 'a'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['b', 'a'])
     expect(effects).toEqual([{ type: 'settingsRejected', settings: ['pane'] }])
   })
 
@@ -3441,7 +3447,7 @@ describe('the settings file', () => {
 
       core.settingsChanged(config)
 
-      expect(names(core)).toEqual(['b', 'a'])
+      expect(openSessionLabelsInCycleOrder(core)).toEqual(['b', 'a'])
       expect(core.settings().pane.scrollbackLines).toBe(1_000_000)
       expect(effects).toEqual([{ type: 'settingsUnreadable' }])
     }
@@ -3460,7 +3466,7 @@ describe('the settings file', () => {
 
     core.settingsUnreadable()
 
-    expect(names(core)).toEqual(['b', 'a'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['b', 'a'])
     expect(effects).toEqual([{ type: 'settingsUnreadable' }])
   })
 })
@@ -4223,7 +4229,7 @@ describe('reopening a Closed Session', () => {
     expect(shellHost.started).toHaveLength(1)
     clock.advance(1_000)
 
-    core.reopenSession(api)
+    reopenSession(core, api)
 
     expect(core.state().sessions[0]).toEqual({ ...saved, lastUsedAt: 2_000 })
     expect(core.state().currentSessionId).toBe(api)
@@ -4238,7 +4244,7 @@ describe('reopening a Closed Session', () => {
   it('brings back its scrollback', () => {
     const { core, api, firstPaneId } = startWithClosedApi()
 
-    core.reopenSession(api)
+    reopenSession(core, api)
 
     expect(core.scrollback(firstPaneId)).toEqual({ text: '$ ls\r\nsrc', savedAt: 1_000 })
   })
@@ -4250,7 +4256,7 @@ describe('reopening a Closed Session', () => {
     runAppAction(core, 'newSession')
     shellHost.exit(closed.tabs[0].panes[0].id)
 
-    core.reopenSession(closed.id)
+    reopenSession(core, closed.id)
 
     const session = core.state().sessions[0]
     expect(session.status).toBe('open')
@@ -4270,24 +4276,11 @@ describe('reopening a Closed Session', () => {
       session.id === closed.id ? { ...session, rootDirectory: '/Users/me/code/api' } : session
     )
 
-    after.core.reopenSession(closed.id)
+    reopenSession(after.core, closed.id)
 
     const session = after.core.state().sessions[0]
     expect(session.tabs[0].panes[0].workingDirectory).toBe('/Users/me/code/api')
     expect(after.shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api')
-  })
-
-  it('leaves an Open Session alone', () => {
-    const { core, shellHost, effects } = startCore()
-    const sessionId = core.state().sessions[0].id
-    const announced: unknown[] = []
-    core.onStateChange((state) => announced.push(state))
-
-    core.reopenSession(sessionId)
-
-    expect(shellHost.started).toHaveLength(1)
-    expect(announced).toEqual([])
-    expect(effects).toEqual([])
   })
 })
 
@@ -4488,7 +4481,7 @@ describe("a Session's Root directory", () => {
 
     chooseAction(core, 'Set Session Root')
 
-    expect(core.sessionsInCycleOrder().map((session) => session.name)).toEqual(['api', 'zed'])
+    expect(openSessionLabelsInCycleOrder(core)).toEqual(['api', 'zed'])
   })
 
   it('keeps the name it gave when cleared, or when set somewhere else', () => {
@@ -4594,7 +4587,7 @@ describe('closing a Session', () => {
     expect(core.state().sessions[0]).toEqual({ ...saved, status: 'closed' })
     expect(core.scrollback(left)).toEqual({ text: '$ ls\r\nsrc', savedAt: 1_000 })
 
-    core.reopenSession(sessionId)
+    reopenSession(core, sessionId)
 
     expect(shellHost.started.slice(startedBefore)).toEqual([{ paneId: left, workingDirectory: '/Users/me' }])
   })
@@ -4605,7 +4598,7 @@ describe('closing a Session', () => {
     const startedBefore = shellHost.started.length
     clock.advance(1_000)
 
-    core.reopenSession(sessionId)
+    reopenSession(core, sessionId)
 
     expect(core.state().sessions[0]).toEqual({ ...saved, lastUsedAt: 4_000 })
     expect(shellHost.started).toHaveLength(startedBefore)
@@ -4781,7 +4774,7 @@ describe('the new Tab directory setting', () => {
     runAppAction(core, 'newSession')
     shellHost.exit(paneId)
 
-    core.reopenSession(sessionId)
+    reopenSession(core, sessionId)
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me')
   })
@@ -4792,19 +4785,22 @@ describe('the new Tab directory setting', () => {
     runAppAction(core, 'newSession')
     shellHost.exit(paneId)
 
-    core.reopenSession(sessionId)
+    reopenSession(core, sessionId)
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me/code/api')
   })
 
   it('set to current, starts the fresh Tab of a Session without a Root directory, reopened after closing through its last Tab, at the home directory', () => {
-    const { core, shellHost } = startCore(undefined, '{ "tab": { "startDirectory": "current" } }')
+    const { core, shellHost } = startCore(
+      undefined,
+      '{ "tab": { "startDirectory": "current" }, "session": { "withoutNameOrRootOnClose": "keep" } }'
+    )
     const closed = core.state().sessions[0]
     shellHost.changeWorkingDirectory(closed.tabs[0].panes[0].id, '/Users/me/code/api')
     runAppAction(core, 'newSession')
     shellHost.exit(closed.tabs[0].panes[0].id)
 
-    core.reopenSession(closed.id)
+    reopenSession(core, closed.id)
 
     expect(shellHost.started.at(-1)?.workingDirectory).toBe('/Users/me')
   })
@@ -6351,7 +6347,7 @@ describe('Activity', () => {
     runAppAction(core, 'closeSession')
     expect(activitySidebar(core)).toContainEqual(expect.objectContaining({ paneId: left }))
 
-    core.reopenSession(sessionId)
+    reopenSession(core, sessionId)
     expect(tabView(core, tabId).activity).toBe(true)
   })
 

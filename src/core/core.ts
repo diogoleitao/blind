@@ -359,10 +359,6 @@ export interface Core {
   // The file picked to Import a Workflow from, over the Session's window. Shows its Workflow, to be saved, or why the
   // Import was refused.
   workflowImportPicked(sessionId: SessionId, source: WorkflowSource): void;
-  // Opens a Closed Session again as the Current Session, restoring it as Restore does. One closed through its last Tab
-  // gets a fresh Tab at the home directory when the tab.startDirectory setting is home, and otherwise at its Root
-  // directory, or the home directory without one.
-  reopenSession(sessionId: SessionId): void;
   // Shows the app with the Session chosen from the menu bar icon's menu as the Current Session, reopening a Closed
   // Session first.
   menuBarSessionChosen(sessionId: SessionId): void;
@@ -380,8 +376,6 @@ export interface Core {
   sessionCycleKeyPressed(options: { backwards: boolean }): void;
   // The Session's name, or for an Unnamed Session `Session N (<dir>)` with the focused Pane's working directory.
   sessionLabel(sessionId: SessionId): string | undefined;
-  // Every Session, Open or Closed, in the order cycling follows: Unnamed Sessions after the named ones.
-  sessionsInCycleOrder(): Session[];
   menuBar(): MenuBar;
   // The Pane's saved scrollback, for its terminal to replay when it opens.
   scrollback(paneId: PaneId): SavedScrollback | undefined;
@@ -1373,6 +1367,7 @@ export function createCore ({
     return a.labelNumber! - b.labelNumber!
   }
 
+  // Every Session, Open or Closed, in the order cycling follows: Unnamed Sessions after the named ones.
   function sessionsInCycleOrder () {
     return state.sessions.toSorted(compareInCycleOrder)
   }
@@ -1705,8 +1700,10 @@ export function createCore ({
     )
   }
 
+  // Opens the Closed Session again as the Current Session, restoring it as Restore does. One closed through its last Tab
+  // gets a fresh Tab at the home directory when the tab.startDirectory setting is home, and otherwise at its Root
+  // directory, or the home directory without one.
   function reopenSession (sessionId: SessionId) {
-    if (findSession(sessionId)?.status !== 'closed') return
     updateSession(sessionId, (session) => {
       if (session.tabs.length > 0) return { ...restartShells(session), status: 'open' }
       // With no Pane to open from, a Tab that would start in its working directory starts at the Root directory or home.
@@ -2387,7 +2384,6 @@ export function createCore ({
     themeImportPicked: command((sessionId, source) => {
       changePalette({ type: 'showImport', sessionId, of: 'theme', shown: importTheme(source, themeImportTarget) })
     }),
-    reopenSession: command(reopenSession),
     menuBarSessionChosen: command((sessionId) => {
       if (!findSession(sessionId)) return
       jumpToSession(sessionId)
@@ -2435,7 +2431,6 @@ export function createCore ({
       const session = findSession(sessionId)
       return session && labelOf(session)
     },
-    sessionsInCycleOrder,
     menuBar () {
       const sessions = sessionsInCycleOrder()
       const withStatus = (status: Session['status']) =>
