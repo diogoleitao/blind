@@ -111,27 +111,24 @@ function createWorld () {
     })
   }
 
-  // An app's ShellHost, with what it heard.
-  function app ({ onQuit = 'keepRunning' }: { onQuit?: ShellOnQuit } = {}) {
+  // An app's ShellHost, with what it heard. `restored` is each restored Pane's saved output.
+  function app ({ onQuit = 'keepRunning', restored = {} }: { onQuit?: ShellOnQuit; restored?: Record<string, string> } = {}) {
     const events: ShellEvent[] = []
-    const notifications: string[] = []
-    const scrollback = new Map<string, string>()
     const host = createBlindSpotShellHost({
       socketPath,
       launch,
       loginShell: '/bin/zsh',
       scrollbackLines: () => 1_000,
       onQuit: () => onQuit,
-      restoredOutput: () => undefined,
+      restoredOutput: (paneId) => restored[paneId],
+      lostShellsMarker: () => '-- lost --',
       launchTimeoutMilliseconds: 200,
-      windowlessReports: {
-        notification: (paneId) => notifications.push(paneId),
-        programStatus: () => {},
-        scrollback: (paneId, text) => scrollback.set(paneId, text),
-      },
     })
     host.subscribe((event) => events.push(event))
-    return { host, events, notifications, scrollback }
+    // What the Pane's terminal read, as the host reported it, leaving out its output.
+    const reported = (paneId: string) =>
+      events.filter((event) => event.type !== 'output' && 'paneId' in event && event.paneId === paneId)
+    return { host, events, reported }
   }
 
   // Ends Blind Spot as though it crashed: its connections close with no word.
@@ -161,12 +158,23 @@ function createWorld () {
   return world
 }
 
-// Attaches a window to the Pane, answering what it was sent.
-async function attachWindow (host: ReturnType<ReturnType<typeof createWorld>['app']>['host'], paneId: string) {
-  const received: string[] = []
-  const onData = (data: string) => received.push(data)
-  await host.attach(paneId, onData)
-  return { received, onData }
+type Host = ReturnType<ReturnType<typeof createWorld>['app']>['host']
+
+// A window's page, with what it was sent for each Pane.
+function createWindow () {
+  const sent = new Map<string, string[]>()
+  return {
+    paneData (paneId: string, data: string) {
+      sent.set(paneId, [...(sent.get(paneId) ?? []), data])
+    },
+    received: (paneId: string) => sent.get(paneId) ?? [],
+  }
+}
+
+// Attaches a window, a new one unless given, to the Pane, answering it once it has everything before the live output.
+async function attachWindow (host: Host, paneId: string, window = createWindow()) {
+  await host.attach(window, paneId, { cols: 80, rows: 24 })
+  return window
 }
 
 // What a terminal shows after being written the data, line by line, trailing spaces trimmed.
@@ -205,7 +213,7 @@ describe('Blind Spot', () => {
     const window = await attachWindow(host, 'pane-1')
     world.ptys[0].output('ls')
 
-    await vi.waitFor(() => expect(window.received).toEqual(['$ ', 'ls']))
+    await vi.waitFor(() => expect(window.received('pane-1')).toEqual(['$ ', 'ls']))
     host.write('pane-1', 'x')
     await vi.waitFor(() => expect(world.ptys[0].written).toEqual(['x']))
   })
@@ -220,15 +228,15 @@ describe('Blind Spot', () => {
     world.ptys[0].output('$ vim\r\n\x1b[?1049h\x1b[?1hediting')
 
     first.host.close()
-    const next = world.app()
+    const next = world.app({ restored: { 'pane-1': 'saved before' } })
     await next.host.connect()
 
     expect(world.launched).toHaveLength(1)
     expect(world.ptys[0].killed).toBe(false)
     expect(next.host.shellsFromBefore()).toEqual([{ paneId: 'pane-1', missed: [] }])
-    expect(next.host.isWindowless('pane-1')).toBe(true)
     const window = await attachWindow(next.host, 'pane-1')
-    const replay = window.received.join('')
+    const replay = window.received('pane-1').join('')
+    expect(replay).not.toContain('saved before')
     expect(replay).toContain('\x1b[?1049h')
     expect(replay).toContain('\x1b[?1h')
     // The alternate screen keeps the cursor's row, below the prompt.
@@ -251,7 +259,7 @@ describe('Blind Spot', () => {
 
     const window = await attachWindow(next.host, 'pane-1')
     const terminal = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
-    await new Promise<void>((resolve) => terminal.write(window.received.join(''), resolve))
+    await new Promise<void>((resolve) => terminal.write(window.received('pane-1').join(''), resolve))
     const buffer = terminal.buffer.active
     expect([buffer.baseY, buffer.cursorY, buffer.cursorX]).toEqual([2, 0, 2])
     expect(buffer.getLine(buffer.baseY)!.translateToString(true)).toBe('$ ')
@@ -321,7 +329,7 @@ describe('Blind Spot', () => {
 
     await vi.waitFor(() => expect(world.launched[0].ended).toBe(true))
     await vi.waitFor(() => expect(world.launched[0].saved.at(-1)?.['pane-1']?.text).toContain('last words'))
-    const next = world.app()
+    const next = world.app({ restored: { 'pane-1': 'last words' } })
     await next.host.connect()
     expect(world.launched).toHaveLength(2)
     expect(next.host.shellsFromBefore()).toEqual([
@@ -331,8 +339,11 @@ describe('Blind Spot', () => {
         exited: true,
       },
     ])
-    expect(next.host.isWindowless('pane-1')).toBe(false)
     expect(next.host.savedScrollback()['pane-1']?.text).toContain('last words')
+    // Its Pane has no Shell left to replay, so a window shows its saved output above a fresh Shell's.
+    next.host.start('pane-1', { workingDirectory: '/Users/me/api' })
+    const window = await attachWindow(next.host, 'pane-1')
+    expect(window.received('pane-1')[0]).toBe('last words')
   })
 
   it('ends the Shells as the app goes, however it goes, while the app would end them on quitting', async () => {
@@ -348,21 +359,88 @@ describe('Blind Spot', () => {
     await vi.waitFor(() => expect(world.launched[0].ended).toBe(true))
   })
 
-  it('reports a windowless Pane\'s Activity and scrollback to the app, once its window closed', async () => {
+  it("reports every Pane's Activity and scrollback from its headless terminal once their window closed", async () => {
     const world = createWorld()
-    const { host, notifications, scrollback } = world.app()
+    const { host, reported } = world.app()
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    host.start('pane-2', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+    const window = await attachWindow(host, 'pane-1')
+    await attachWindow(host, 'pane-2', window)
+
+    host.windowClosed(window)
+    // Each headless terminal reports the Pane's scrollback as it takes over.
+    await vi.waitFor(() => expect(reported('pane-1').map(({ type }) => type)).toEqual(['scrollback']))
+    await vi.waitFor(() => expect(reported('pane-2').map(({ type }) => type)).toEqual(['scrollback']))
+    world.ptys[0].output('tests passed\x1b]9;Done\x07')
+    world.ptys[1].output('\x1b]9;Done\x07')
+
+    await vi.waitFor(() => expect(reported('pane-1')).toContainEqual({ type: 'notification', paneId: 'pane-1' }))
+    await vi.waitFor(() => expect(reported('pane-2')).toContainEqual({ type: 'notification', paneId: 'pane-2' }))
+    await vi.waitFor(() =>
+      expect(reported('pane-1')).toContainEqual({
+        type: 'scrollback',
+        paneId: 'pane-1',
+        scrollback: expect.stringContaining('tests passed'),
+      })
+    )
+    expect(window.received('pane-1')).toEqual([])
+  })
+
+  it("reports what a window's terminal read for a Pane it shows, and drops what a window not showing it reports", async () => {
+    const world = createWorld()
+    const { host, reported } = world.app()
     await host.connect()
     host.start('pane-1', { workingDirectory: '/Users/me' })
     await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
     const window = await attachWindow(host, 'pane-1')
+    const other = createWindow()
 
-    host.windowClosed('pane-1', window.onData)
-    await vi.waitFor(() => expect(scrollback.has('pane-1')).toBe(true))
-    world.ptys[0].output('tests passed\x1b]9;Done\x07')
+    host.report(other, { type: 'notification', paneId: 'pane-1' })
+    host.report(window, { type: 'notification', paneId: 'pane-1' })
+    host.report(window, { type: 'programStatus', paneId: 'pane-1', report: { id: 'a', state: 'done' } })
+    host.report(window, { type: 'scrollback', paneId: 'pane-1', scrollback: '$ ls' })
+    host.report(window, { type: 'title', paneId: 'pane-1', title: 'vim' })
+    host.report(other, { type: 'title', paneId: 'pane-1', title: 'other' })
 
-    await vi.waitFor(() => expect(notifications).toEqual(['pane-1']))
-    await vi.waitFor(() => expect(scrollback.get('pane-1')).toContain('tests passed'))
-    expect(host.isWindowless('pane-1')).toBe(true)
+    await vi.waitFor(() => expect(reported('pane-1')).toHaveLength(4))
+    expect(reported('pane-1')).toEqual([
+      { type: 'notification', paneId: 'pane-1' },
+      { type: 'programStatus', paneId: 'pane-1', report: { id: 'a', state: 'done' } },
+      { type: 'scrollback', paneId: 'pane-1', scrollback: '$ ls' },
+      { type: 'titleChanged', paneId: 'pane-1', title: 'vim' },
+    ])
+  })
+
+  it('drops what a window reports for a Pane once it has closed, its scrollback coming from the headless terminal', async () => {
+    const world = createWorld()
+    const { host, reported } = world.app()
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    world.ptys[0].output('$ ')
+    const window = await attachWindow(host, 'pane-1')
+
+    host.windowClosed(window)
+    host.report(window, { type: 'scrollback', paneId: 'pane-1', scrollback: 'late' })
+    host.report(window, { type: 'notification', paneId: 'pane-1' })
+
+    await vi.waitFor(() => expect(reported('pane-1')).toHaveLength(1))
+    expect(reported('pane-1')).toEqual([{ type: 'scrollback', paneId: 'pane-1', scrollback: expect.stringContaining('$') }])
+  })
+
+  it("sends a restored Pane's window its restored output, then the output its fresh Shell held for it", async () => {
+    const world = createWorld()
+    const { host } = world.app({ restored: { 'pane-1': 'saved before\r\n' } })
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    world.ptys[0].output('$ ')
+
+    const window = await attachWindow(host, 'pane-1')
+
+    expect(window.received('pane-1')).toEqual(['saved before\r\n', '$ '])
   })
 
   it('tells the app when it is lost, and is started again for the fresh Shells, until one is reached', async () => {
@@ -379,6 +457,34 @@ describe('Blind Spot', () => {
 
     await vi.waitFor(() => expect(world.ptys).toHaveLength(2), { timeout: 5_000 })
     expect(world.launched).toHaveLength(2)
+  })
+
+  it("marks each window's Panes when the Shells are lost, then shows it the fresh Shells' output", async () => {
+    const world = createWorld()
+    const { host } = world.app()
+    await host.connect()
+    // As the core does, a fresh Shell for each Pane once the Shells are lost.
+    host.subscribe((event) => {
+      if (event.type !== 'shellsLost') return
+      host.start('pane-1', { workingDirectory: '/Users/me' })
+      host.start('pane-2', { workingDirectory: '/Users/me' })
+    })
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    host.start('pane-2', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+    const first = await attachWindow(host, 'pane-1')
+    const second = await attachWindow(host, 'pane-2')
+    world.ptys[0].output('one')
+    world.ptys[1].output('two')
+    await vi.waitFor(() => expect(second.received('pane-2')).toEqual(['two']))
+
+    world.crash()
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(4))
+    world.ptys[2].output('fresh one')
+    world.ptys[3].output('fresh two')
+
+    await vi.waitFor(() => expect(first.received('pane-1')).toEqual(['one', '-- lost --', 'fresh one']))
+    await vi.waitFor(() => expect(second.received('pane-2')).toEqual(['two', '-- lost --', 'fresh two']))
   })
 
   it('tries again when a Blind Spot closes before it welcomes, e.g. as it ends, rather than taking it for another version', async () => {

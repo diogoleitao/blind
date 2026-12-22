@@ -75,7 +75,6 @@ import { compareInOverviewOrder, type OverviewRow } from './overview'
 import type {
   Build,
   Clock,
-  PaneReport,
   SavedScrollback,
   ShellEvent,
   ShellFromBefore,
@@ -202,8 +201,6 @@ export type Effect =
   | { type: 'writeThemeFile'; fileName: string; text: string }
   // Tells the user the Theme files, or their fields, that were rejected, as `loadThemes` names them.
   | { type: 'themesRejected'; rejected: string[] }
-  // Moves the screen of the Pane's headless terminal in Blind Spot into its scrollback, up to the cursor's line.
-  | { type: 'clearHeadlessScreen'; paneId: PaneId }
   // Pastes the clipboard's text where the Session's window takes typing.
   | { type: 'paste'; sessionId: SessionId }
   // Puts the text on the clipboard.
@@ -1008,7 +1005,7 @@ export function createCore ({
     const session = sessionOfTab(tab.id)
     if (!session) return
     sendToWindow(session.id, { type: 'clearScreen', paneId: tab.focusedPaneId })
-    emit({ type: 'clearHeadlessScreen', paneId: tab.focusedPaneId })
+    shellHost.clearScreen(tab.focusedPaneId)
   }
 
   // The Tabs the Tab bar shows: every Tab but the Hidden Tabs, in order.
@@ -1098,7 +1095,7 @@ export function createCore ({
   // In order, Activity raised with no sound.
   function takeMissedReports (fromBefore: ShellFromBefore[]) {
     takingMissedReports = true
-    for (const { missed } of fromBefore) missed.forEach(paneReported)
+    for (const { missed } of fromBefore) missed.forEach(shellEventReceived)
     takingMissedReports = false
   }
 
@@ -1107,12 +1104,6 @@ export function createCore ({
     for (const { paneId, exited } of shellHost.shellsFromBefore()) {
       if (!exited && !runningShells.has(paneId)) shellHost.stop(paneId)
     }
-  }
-
-  function paneReported (report: PaneReport) {
-    if (report.type === 'notification') return notificationReceived(report.paneId)
-    if (report.type === 'programStatus') return programStatusReported(report.paneId, report.report)
-    shellEventReceived(report)
   }
 
   // Whatever held the Shells is gone, and every Shell with it. Every Pane stays: the Open Sessions' get fresh Shells,
@@ -1837,6 +1828,9 @@ export function createCore ({
   function shellEventReceived (event: ShellEvent) {
     if (event.type === 'shellsLost') return shellsLost()
     if (event.type === 'shellExited') return shellExited(event.paneId)
+    if (event.type === 'notification') return notificationReceived(event.paneId)
+    if (event.type === 'programStatus') return programStatusReported(event.paneId, event.report)
+    if (event.type === 'scrollback') return scrollbackReported(event.paneId, event.scrollback)
     if (!runningShells.has(event.paneId)) return
     if (event.type === 'output') return workflowPaneOutput(event.paneId)
     if (event.type === 'workingDirectoryChanged') {
@@ -2189,9 +2183,6 @@ export function createCore ({
     paletteRowClicked: command((sessionId, { row }) => changePalette({ type: 'paletteRowClicked', sessionId, row })),
     // Jumps to the Pane, as the Command Palette does, clearing its Activity.
     chooseActivitySidebarPane: command((_sessionId, { paneId }) => jumpToPaneReopening(paneId)),
-    reportScrollback: (_sessionId, { paneId, scrollback }) => scrollbackReported(paneId, scrollback),
-    reportNotification: (_sessionId, { paneId }) => notificationReceived(paneId),
-    reportProgramStatus: (_sessionId, { paneId, report }) => programStatusReported(paneId, report),
     // Every Open Session's window takes the position, which is saved.
     movePalette: (_sessionId, { position }) => {
       movePalette(position)

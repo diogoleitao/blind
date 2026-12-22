@@ -182,7 +182,7 @@ function openPane (rect: PaneRect): PaneTerminal {
   fit.fit()
   terminal.onData((data) => blind.send({ type: 'writeToPane', paneId, data }))
   terminal.onResize((size) => blind.send({ type: 'resizePane', paneId, size }))
-  terminal.onTitleChange((title) => blind.send({ type: 'reportTitle', paneId, title }))
+  terminal.onTitleChange((title) => blind.send({ type: 'reportPane', report: { type: 'title', paneId, title } }))
   element.addEventListener('mousedown', () => blind.send({ type: 'focusPane', paneId }))
   blind.ask({ type: 'attachPane', paneId, size: { cols: terminal.cols, rows: terminal.rows } })
   return { element, terminal, fit, serialize, search, scrollRegion }
@@ -195,13 +195,14 @@ function watchForActivity (paneId: PaneId, terminal: Terminal) {
     const status = programStatus(payload)
     if (status?.type === 'query') blind.send({ type: 'writeToPane', paneId, data: programStatusSupported })
     if (status?.type === 'report') {
-      blind.send({ type: 'reportProgramStatus', paneId, report: { id: status.id, state: status.state } })
+      const report = { id: status.id, state: status.state }
+      blind.send({ type: 'reportPane', report: { type: 'programStatus', paneId, report } })
     }
     return true
   })
   for (const osc of notificationOscs) {
     terminal.parser.registerOscHandler(osc, (payload) => {
-      if (isNotification(osc, payload)) blind.send({ type: 'reportNotification', paneId })
+      if (isNotification(osc, payload)) blind.send({ type: 'reportPane', report: { type: 'notification', paneId } })
       return true
     })
   }
@@ -429,7 +430,7 @@ function reportScrollback (paneId: PaneId, pane: PaneTerminal) {
     excludeAltBuffer: true,
     excludeModes: true,
   })
-  blind.send({ type: 'reportScrollback', paneId, scrollback })
+  blind.send({ type: 'reportPane', report: { type: 'scrollback', paneId, scrollback } })
 }
 
 // Open terminals keep their scrollback up to the new number of lines from now on. The background takes the new

@@ -1,5 +1,4 @@
 import type { ActivitySidebarRow } from './activity-sidebar'
-import type { ProgramStatusReport } from './attention'
 import type { PaletteView } from './command-palette'
 import type { Settings } from './config'
 import { type PaneRect, paneRects } from './layout'
@@ -93,12 +92,6 @@ export type CoreWindowRequest =
   | { type: 'paletteRowClicked'; row: number }
   // A row of the Activity Sidebar was chosen, standing for the Pane.
   | { type: 'chooseActivitySidebarPane'; paneId: PaneId }
-  // The Pane's terminal serialized, for Restore.
-  | { type: 'reportScrollback'; paneId: PaneId; scrollback: string }
-  // A program in the Pane sent a desktop notification.
-  | { type: 'reportNotification'; paneId: PaneId }
-  // A program in the Pane reported one of its status records.
-  | { type: 'reportProgramStatus'; paneId: PaneId; report: ProgramStatusReport }
   // The user dragged the Command Palette to the position.
   | { type: 'movePalette'; position: number }
 

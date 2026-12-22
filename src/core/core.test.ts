@@ -31,12 +31,20 @@ function startCore (
   const shellHost = createFakeShellHost({ blindSpotBuild: build, ...shells })
   const clock = createControllableClock(1_000)
   const core = createCore({ shellHost, stateStore, clock, homeDirectory: '/Users/me', build })
+  shellHosts.set(core, shellHost)
   const effects: unknown[] = []
   core.onEffect((effect) => effects.push(effect))
   const windowMessages = recordWindowMessages(core)
   if (config !== undefined) core.settingsChanged(config)
   const { shown } = core.start({ atLogin })
   return { core, shellHost, clock, effects, windowMessages, stateStore, shown }
+}
+
+// Each test core's ShellHost, through which a Pane's terminal reports what its program asks for and its scrollback.
+const shellHosts = new WeakMap<Core, ReturnType<typeof createFakeShellHost>>()
+
+function shellHostOf (core: Core) {
+  return shellHosts.get(core)!
 }
 
 type RecordedWindowMessage = { sessionId: SessionId; message: CoreWindowMessage }
@@ -325,15 +333,15 @@ function chooseActivitySidebarPane (core: Core, paneId: PaneId) {
 }
 
 function reportScrollback (core: Core, paneId: PaneId, scrollback: string) {
-  core.windowRequested(sessionOfPane(core, paneId), { type: 'reportScrollback', paneId, scrollback })
+  shellHostOf(core).reportScrollback(paneId, scrollback)
 }
 
 function reportNotification (core: Core, paneId: PaneId) {
-  core.windowRequested(sessionOfPane(core, paneId), { type: 'reportNotification', paneId })
+  shellHostOf(core).notify(paneId)
 }
 
 function reportProgramStatus (core: Core, paneId: PaneId, report: ProgramStatusReport) {
-  core.windowRequested(sessionOfPane(core, paneId), { type: 'reportProgramStatus', paneId, report })
+  shellHostOf(core).reportProgramStatus(paneId, report)
 }
 
 function movePalette (core: Core, position: number) {
@@ -1681,7 +1689,7 @@ describe('keyboard shortcuts', () => {
   })
 
   it('bind Clear Screen and reject Clear Scrollback, which it replaced', () => {
-    const { core, effects, windowMessages } = startWithKeyboardShortcuts(
+    const { core, effects, windowMessages, shellHost } = startWithKeyboardShortcuts(
       '{ "clearScreen": "Cmd+L", "clearScrollback": "Cmd+Shift+L" }'
     )
     const sessionId = core.state().sessions[0].id
@@ -1689,11 +1697,9 @@ describe('keyboard shortcuts', () => {
 
     core.keyPressed(sessionId, press('l', 'KeyL', 'meta'))
 
-    expect(effects).toEqual([
-      { type: 'keyboardShortcutsRejected', actions: ['clearScrollback'] },
-      { type: 'clearHeadlessScreen', paneId },
-    ])
+    expect(effects).toEqual([{ type: 'keyboardShortcutsRejected', actions: ['clearScrollback'] }])
     expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'clearScreen', paneId } }])
+    expect(shellHost.cleared).toEqual([paneId])
   })
 
   it("reject shortcuts without Cmd or Ctrl, which would take typed characters from the Pane's terminal", () => {
@@ -1727,13 +1733,14 @@ describe('terminal input', () => {
   })
 
   it("clears the focused Pane's screen with Cmd+Shift+K, in its window's terminal and in its headless terminal", () => {
-    const { core, effects, windowMessages, sessionId, left } = startWithThreePanes()
+    const { core, effects, windowMessages, shellHost, sessionId, left } = startWithThreePanes()
     focusPane(core, left)
 
     expect(core.keyPressed(sessionId, press('K', 'KeyK', 'meta', 'shift'))).toBe(true)
 
     expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'clearScreen', paneId: left } }])
-    expect(effects).toEqual([{ type: 'clearHeadlessScreen', paneId: left }])
+    expect(shellHost.cleared).toEqual([left])
+    expect(effects).toEqual([])
   })
 
   it("keeps a Pane's scrollback for Restore after Clear Screen", () => {

@@ -1,3 +1,4 @@
+import type { ProgramStatusReport } from './attention'
 import type { KeyPress } from './key-bindings'
 import type { Build, Clock, SavedScrollback, ShellEvent, ShellFromBefore, ShellHost } from './ports'
 import type { PaneId } from './state'
@@ -25,6 +26,7 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
   const started: { paneId: PaneId; workingDirectory: string; shell?: string }[] = []
   const stopped: PaneId[] = []
   const written: { paneId: PaneId; data: string }[] = []
+  const cleared: PaneId[] = []
   const listeners: ((event: ShellEvent) => void)[] = []
   const host: ShellHost = {
     start: (paneId, { workingDirectory, shell }) => {
@@ -35,6 +37,9 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
     },
     write: (paneId, data) => {
       written.push({ paneId, data })
+    },
+    clearScreen: (paneId) => {
+      cleared.push(paneId)
     },
     subscribe: (listener) => {
       listeners.push(listener)
@@ -51,7 +56,12 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
     started,
     stopped,
     written,
+    cleared,
     print: (paneId: PaneId) => emit({ type: 'output', paneId }),
+    notify: (paneId: PaneId) => emit({ type: 'notification', paneId }),
+    reportProgramStatus: (paneId: PaneId, report: ProgramStatusReport) =>
+      emit({ type: 'programStatus', paneId, report }),
+    reportScrollback: (paneId: PaneId, scrollback: string) => emit({ type: 'scrollback', paneId, scrollback }),
     exit: (paneId: PaneId) => emit({ type: 'shellExited', paneId }),
     changeWorkingDirectory: (paneId: PaneId, workingDirectory: string) =>
       emit({ type: 'workingDirectoryChanged', paneId, workingDirectory }),

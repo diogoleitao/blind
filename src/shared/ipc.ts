@@ -1,3 +1,4 @@
+import type { ShellEvent } from '../core/ports'
 import type { PaneId } from '../core/state'
 import type { CoreWindowMessage, CoreWindowRequest } from '../core/window-messages'
 import type { QuitPrompt } from './quit-prompt'
@@ -6,6 +7,12 @@ export interface TerminalSize {
   cols: number;
   rows: number;
 }
+
+// What a window's terminal reads from a Pane's output, or makes of it, for the Pane's ShellHost: the reports it passes
+// on as they are, and a title the Pane's program, or its Shell, set with OSC 0 or 2.
+export type PaneWindowReport =
+  | Extract<ShellEvent, { type: 'notification' | 'programStatus' | 'scrollback' }>
+  | { type: 'title'; paneId: PaneId; title: string }
 
 // What the main process tells a Session's window on its own, beside what the core tells it.
 export type MainWindowMessage =
@@ -28,8 +35,8 @@ export type MainWindowRequest =
   // What was typed into the Pane's terminal, for its Shell.
   | { type: 'writeToPane'; paneId: PaneId; data: string }
   | { type: 'resizePane'; paneId: PaneId; size: TerminalSize }
-  // The Pane's program, or its Shell, set a title with OSC 0 or 2.
-  | { type: 'reportTitle'; paneId: PaneId; title: string }
+  // What the Pane's terminal read from its output, or its serialized scrollback.
+  | { type: 'reportPane'; report: PaneWindowReport }
   // Puts the text on the clipboard.
   | { type: 'copyText'; text: string }
   // Opens a URL in the default browser, or a path with its default app.
@@ -46,7 +53,7 @@ export type WindowRequest = CoreWindowRequest | MainWindowRequest
 const mainWindowRequestTypes: Record<MainWindowRequest['type'], true> = {
   writeToPane: true,
   resizePane: true,
-  reportTitle: true,
+  reportPane: true,
   copyText: true,
   openLink: true,
   scrollbackFlushed: true,

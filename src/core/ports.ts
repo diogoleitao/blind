@@ -13,13 +13,17 @@ export type ShellEvent =
   | { type: 'shellsLost' }
   // The Pane's Shell printed something a window shows. A Pane no window shows reports none.
   | { type: 'output'; paneId: PaneId }
-
-// What a Pane whose Shell runs on reports besides its output: how its Shell changed, and what of its program's asks
-// for the user's attention while no window shows it, as a window's terminal would report it.
-export type PaneReport =
-  | Exclude<ShellEvent, { type: 'shellExited' | 'shellsLost' | 'output' }>
+  // A program in the Pane sent a desktop notification, as the terminal showing the Pane read it: its window's, or its
+  // headless terminal's while no window shows it.
   | { type: 'notification'; paneId: PaneId }
+  // A program in the Pane reported one of its status records, read as a notification is.
   | { type: 'programStatus'; paneId: PaneId; report: ProgramStatusReport }
+  // The Pane's terminal serialized, for Restore, from the terminal showing the Pane, as a notification is read.
+  | { type: 'scrollback'; paneId: PaneId; scrollback: string }
+
+// What a Pane whose Shell runs on reports besides its output and its scrollback: how its Shell changed, and what of its
+// program's asks for the user's attention. A Shell can miss these while no app is there, for the next to take.
+export type PaneReport = Exclude<ShellEvent, { type: 'shellExited' | 'shellsLost' | 'output' | 'scrollback' }>
 
 // A Shell the app started before it last quit that ran on once it was gone, with what its Pane reported meanwhile, in
 // order. One that has exited since leaves its Pane for a fresh Shell, which follows what it reported, such as its last
@@ -36,6 +40,9 @@ export interface ShellHost {
   stop(paneId: PaneId): void;
   // Writes the text into the Pane's Shell, as typing it would.
   write(paneId: PaneId, data: string): void;
+  // Moves the screen of the Pane's headless terminal into its scrollback, up to the cursor's line, as its window's
+  // terminal does, so a window shown the Pane later shows it so.
+  clearScreen(paneId: PaneId): void;
   subscribe(listener: (event: ShellEvent) => void): void;
   // The Shells from before the app last quit that ran on once it was gone, those still running and those exited since.
   shellsFromBefore(): ShellFromBefore[];

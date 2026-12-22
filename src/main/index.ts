@@ -20,15 +20,13 @@ import { blurDismissal, blurIssueUrl, shouldWarnBlurUnavailable } from '../core/
 import { minimumBlurRadius } from '../core/config'
 import { createCore, type Effect } from '../core/core'
 import { isSessionCycleKey } from '../core/key-bindings'
-import { type PaneId, type SessionId, sessionWithPane } from '../core/state'
+import type { PaneId, SessionId } from '../core/state'
 import type { ThemeSource } from '../core/theme-import'
 import { build } from '../shared/build'
-import type { CoreWindowRequest } from '../core/window-messages'
 import {
   channels,
   isMainWindowRequest,
   type MainWindowRequest,
-  type TerminalSize,
   type WindowMessage,
   type WindowQuery,
   type WindowRequest,
@@ -42,7 +40,7 @@ import { fadeWindow } from './fade'
 import { createFileStateStore } from './file-state-store'
 import { loadKeyboard } from './keyboard'
 import { createMenuBarIcon } from './menu-bar-icon'
-import { createBlindSpotShellHost } from './blind-spot-shell-host'
+import { createBlindSpotShellHost, type ShellWindow } from './blind-spot-shell-host'
 import { createPalettePositionFile } from './palette-position-file'
 import { createThemeFiles, readThemeSource } from './theme-files'
 import { createWorkflowFiles } from './workflow-files'
@@ -117,8 +115,9 @@ app.whenReady().then(async () => {
   // In place of Electron's default menu, whose Reload, zoom, Minimize and full screen keys would otherwise work.
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate({ developerTools: !app.isPackaged })))
 
-  // The Shells run in Blind Spot, so they outlive the app. A windowless Pane's headless terminal reports to the core as
-  // an attached Pane's window does.
+  // The Shells run in Blind Spot, so they outlive the app. Every report a Pane makes reaches the core through it, from
+  // the window showing the Pane or, with none, from the Pane's headless terminal. Lost Shells' output is marked off as a
+  // restored Pane's is.
   const shellHost = createBlindSpotShellHost({
     socketPath: blindSpotSocket,
     launch: launchBlindSpot,
@@ -126,11 +125,7 @@ app.whenReady().then(async () => {
     scrollbackLines: () => core.settings().pane.scrollbackLines,
     onQuit: () => core.settings().shell.onQuit,
     restoredOutput: (paneId) => restoredOutput(paneId),
-    windowlessReports: {
-      notification: (paneId) => windowlessReported({ type: 'reportNotification', paneId }),
-      programStatus: (paneId, report) => windowlessReported({ type: 'reportProgramStatus', paneId, report }),
-      scrollback: (paneId, scrollback) => windowlessReported({ type: 'reportScrollback', paneId, scrollback }),
-    },
+    lostShellsMarker: () => `\x1b[0m\r\n${restoredMarker(Date.now())}\r\n`,
   })
   const palettePositionFile = createPalettePositionFile(dataDirectory)
   const core = createCore({
@@ -239,13 +234,6 @@ app.whenReady().then(async () => {
     visible.forEach(hideWindow)
   }
 
-  // A windowless Pane's headless terminal reports for the Pane's Session, as its window would; a Pane no Session has any
-  // more reports nothing.
-  function windowlessReported (request: CoreWindowRequest & { paneId: PaneId }) {
-    const session = sessionWithPane(core.state(), request.paneId)
-    if (session) core.windowRequested(session.id, request)
-  }
-
   // The Session whose window has the page, if the window is still the Session's.
   function sessionOfPage (page: WebContents) {
     for (const [sessionId, window] of windows) {
@@ -253,19 +241,21 @@ app.whenReady().then(async () => {
     }
   }
 
-  // The Panes each window's terminals are attached to, windowless once the window closes or its page is gone.
-  const attachedPanes = new Map<WebContents, Map<PaneId, (data: string) => void>>()
+  // Each window's page as the ShellHost knows it, made as the page first speaks of a Pane. Its Panes are windowless once
+  // the window closes or its page is gone.
+  const shellWindows = new WeakMap<WebContents, ShellWindow>()
 
-  function attachedTo (page: WebContents) {
-    let panes = attachedPanes.get(page)
-    if (panes) return panes
-    panes = new Map()
-    attachedPanes.set(page, panes)
-    page.once('destroyed', () => {
-      for (const [paneId, onData] of attachedPanes.get(page)!) shellHost.windowClosed(paneId, onData)
-      attachedPanes.delete(page)
-    })
-    return panes
+  function shellWindowOf (page: WebContents) {
+    const existing = shellWindows.get(page)
+    if (existing) return existing
+    const shellWindow: ShellWindow = {
+      paneData: (paneId, data) => {
+        if (!page.isDestroyed()) tell(page, { type: 'paneData', paneId, data })
+      },
+    }
+    shellWindows.set(page, shellWindow)
+    page.once('destroyed', () => shellHost.windowClosed(shellWindow))
+    return shellWindow
   }
 
   // A restored Pane's terminal gets its saved scrollback first, with no colour or style left over from it. The line the
@@ -283,9 +273,8 @@ app.whenReady().then(async () => {
     const window = windows.get(sessionId)
     windows.delete(sessionId)
     if (!window) return
-    const panes = attachedPanes.get(window.webContents)
-    for (const [paneId, onData] of panes ?? []) shellHost.windowClosed(paneId, onData)
-    panes?.clear()
+    const shellWindow = shellWindows.get(window.webContents)
+    if (shellWindow) shellHost.windowClosed(shellWindow)
     window.hide()
     window.close()
   }
@@ -343,7 +332,6 @@ app.whenReady().then(async () => {
       savedForQuit = true
       app.quit()
     }
-    if (effect.type === 'clearHeadlessScreen') shellHost.clearScreen(effect.paneId)
     // The clipboard is read asynchronously; a window that closed meanwhile gets nothing.
     if (effect.type === 'paste') {
       clipboard.readText().then((text) => {
@@ -380,16 +368,9 @@ app.whenReady().then(async () => {
     openForEditing(join(workflowFiles.directory, fileName))
   }
 
-  // Each window's terminals keep what the lost Shells printed, marked off from the fresh Shell's output as a restored
-  // Pane's is, and follow the fresh Shell the core has started.
+  // Seen even while Blind is hidden. Each window's Panes keep their output and follow their fresh Shells.
   function shellsLost () {
     notify('The Shells ended unexpectedly', 'Every Pane keeps its output, and the Open Sessions have fresh Shells.')
-    for (const panes of attachedPanes.values()) {
-      for (const [paneId, onData] of panes) {
-        onData(`\x1b[0m\r\n${restoredMarker(Date.now())}\r\n`)
-        shellHost.attach(paneId, onData)
-      }
-    }
   }
 
   // A system notification, seen even while Blind is hidden behind the editor a file was saved from.
@@ -688,13 +669,11 @@ app.whenReady().then(async () => {
 
   // The main process takes its own requests from any window, e.g. a scrollback flush answered by a window closing
   // meanwhile. The rest speak for the Session whose window sent them; one from a window that is no longer its Session's
-  // is dropped. A windowless Pane's scrollback comes from its headless terminal, not from a closing window's terminal
-  // reporting late.
+  // is dropped.
   ipcMain.on(channels.windowRequest, (event, request: WindowRequest) => {
     if (isMainWindowRequest(request)) return mainWindowRequested(event.sender, request)
     const sessionId = sessionOfPage(event.sender)
     if (sessionId === undefined) return
-    if (request.type === 'reportScrollback' && shellHost.isWindowless(request.paneId)) return
     core.windowRequested(sessionId, request)
   })
 
@@ -704,8 +683,9 @@ app.whenReady().then(async () => {
         return shellHost.write(request.paneId, request.data)
       case 'resizePane':
         return shellHost.resize(request.paneId, request.size)
-      case 'reportTitle':
-        return shellHost.reportTitle(request.paneId, request.title)
+      // A closing window's late report is dropped by the ShellHost.
+      case 'reportPane':
+        return shellHost.report(shellWindowOf(page), request.report)
       case 'copyText':
         return clipboard.writeText(request.text)
       case 'openLink':
@@ -734,7 +714,7 @@ app.whenReady().then(async () => {
       case 'openableLinks':
         return openableLinks(query.paneId, query.texts)
       case 'attachPane':
-        return attachPane(page, query.paneId, query.size)
+        return shellHost.attach(shellWindowOf(page), query.paneId, query.size)
       default:
         return query satisfies never
     }
@@ -745,19 +725,6 @@ app.whenReady().then(async () => {
       const target = core.linkTarget(paneId, text)
       return target?.type === 'url' || (target?.type === 'path' && existsSync(target.path))
     })
-  }
-
-  // A Pane whose Shell ran on while its Session was closed gets its headless terminal's replay instead of the restored
-  // output, at the window's size.
-  async function attachPane (page: WebContents, paneId: PaneId, size: TerminalSize) {
-    const restored = shellHost.isWindowless(paneId) ? undefined : restoredOutput(paneId)
-    if (restored !== undefined) tell(page, { type: 'paneData', paneId, data: restored })
-    shellHost.resize(paneId, size)
-    const onData = (data: string) => {
-      if (!page.isDestroyed()) tell(page, { type: 'paneData', paneId, data })
-    }
-    attachedTo(page).set(paneId, onData)
-    await shellHost.attach(paneId, onData)
   }
 
   // A transparent panel filling the visible area, floating above other apps, fullscreen ones included, on every Space.

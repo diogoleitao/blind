@@ -1,22 +1,31 @@
 import { connect as connectSocket, type Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type AppMessage, type BlindSpotMessage, protocolVersion, receiveMessages, sendMessage } from '../blind-spot/protocol'
-import type { ProgramStatusReport } from '../core/attention'
 import type { ShellOnQuit } from '../core/config'
 import type { Build, SavedScrollback, ShellEvent, ShellFromBefore, ShellHost } from '../core/ports'
 import type { PaneId } from '../core/state'
-import type { TerminalSize } from '../shared/ipc'
+import type { PaneWindowReport, TerminalSize } from '../shared/ipc'
+
+// A window's page, one for each, through which the host sends it the output of the Panes it shows.
+export interface ShellWindow {
+  paneData(paneId: PaneId, data: string): void;
+}
 
 export interface BlindSpotShellHost extends ShellHost {
   // Connects to Blind Spot before the core starts, starting it when none runs. Answers whether a Blind Spot from another
   // version had to be ended first, its Shells with it, e.g. after an update. Rejects when none can be reached.
   connect(): Promise<{ endedOtherVersion: boolean }>;
-  // Output produced before a Pane is first attached is held and sent on attach. A windowless Pane attached to a new
-  // window is first sent its headless terminal's replay. Settles once the window has everything before the live output.
-  attach(paneId: PaneId, onData: (data: string) => void): Promise<void>;
-  // The window showing the Pane through `onData` is closing. The Shell keeps running, watched by its headless terminal.
-  windowClosed(paneId: PaneId, onData: (data: string) => void): void;
-  isWindowless(paneId: PaneId): boolean;
+  // The window shows the Pane from now, at the size. A restored Pane's window is sent its restored output first, and
+  // then the output held since its Shell started; a windowless Pane's is sent its headless terminal's replay instead.
+  // Settles once the window has everything before the live output.
+  attach(window: ShellWindow, paneId: PaneId, size: TerminalSize): Promise<void>;
+  // What the window's terminal read for a Pane it shows; one from a window that doesn't show the Pane, e.g. a closing
+  // window's late report, is dropped. A title goes to Blind Spot, to be reported once the running program is read
+  // after it; the rest are reported at once.
+  report(window: ShellWindow, report: PaneWindowReport): void;
+  // The window is closing, or gone: each Pane it showed is windowless from now, its Shell running on, watched and
+  // reported by its headless terminal.
+  windowClosed(window: ShellWindow): void;
   // Reports every windowless Pane's scrollback, for a save before quitting.
   reportWindowlessScrollback(): Promise<void>;
   // As a window's terminals take a change to the scrollback lines setting.
@@ -24,19 +33,8 @@ export interface BlindSpotShellHost extends ShellHost {
   // What Blind Spot does with the Shells should the app go without ending them.
   setOnQuit(onQuit: ShellOnQuit): void;
   resize(paneId: PaneId, size: TerminalSize): void;
-  // The Pane's window cleared its terminal's screen into the scrollback.
-  clearScreen(paneId: PaneId): void;
-  // A title the Pane's terminal read from its output, passed on once the running program has been read after it.
-  reportTitle(paneId: PaneId, title: string): void;
   // The app is going: Blind Spot keeps the Shells, unless told to end them, and is not started again.
   close(): void;
-}
-
-// What a windowless Pane's headless terminal passes on, as a window's terminal does for an attached one.
-export interface WindowlessPaneReports {
-  notification(paneId: PaneId): void;
-  programStatus(paneId: PaneId, report: ProgramStatusReport): void;
-  scrollback(paneId: PaneId, scrollback: string): void;
 }
 
 export interface BlindSpotShellHostOptions {
@@ -46,15 +44,17 @@ export interface BlindSpotShellHostOptions {
   loginShell: string;
   scrollbackLines(): number;
   onQuit(): ShellOnQuit;
+  // What a restored Pane shows before its fresh Shell's output.
   restoredOutput(paneId: PaneId): string | undefined;
-  windowlessReports: WindowlessPaneReports;
+  // What a window showing a Pane is sent when the Shells are lost, before the fresh Shell's output.
+  lostShellsMarker(): string;
   // How long connecting waits for a Blind Spot just started to listen.
   launchTimeoutMilliseconds?: number;
 }
 
 // Where the app sends a Pane's output: nowhere yet, before a window shows it; to that window; or nowhere, its window
 // closed, or the Pane kept from before the app started.
-type PaneWindow = { state: 'awaited' } | { state: 'attached'; onData: (data: string) => void } | { state: 'windowless' }
+type PaneWindow = { state: 'awaited' } | { state: 'attached'; window: ShellWindow } | { state: 'windowless' }
 
 const retryMilliseconds = 50
 
@@ -111,27 +111,40 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
 
   function received (message: BlindSpotMessage) {
     if (message.type === 'data') {
-      const window = panes.get(message.paneId)
-      if (window?.state !== 'attached') return
-      window.onData(message.data)
+      const pane = panes.get(message.paneId)
+      if (pane?.state !== 'attached') return
+      pane.window.paneData(message.paneId, message.data)
       emit({ type: 'output', paneId: message.paneId })
     }
     if (message.type === 'attached') {
       attaching.get(message.paneId)?.()
       attaching.delete(message.paneId)
     }
-    if (message.type === 'scrollback') options.windowlessReports.scrollback(message.paneId, message.scrollback)
+    if (message.type === 'scrollback') emit({ type: 'scrollback', paneId: message.paneId, scrollback: message.scrollback })
     if (message.type === 'windowlessScrollbackReported') {
       scrollbackReports.get(message.requestId)?.()
       scrollbackReports.delete(message.requestId)
     }
     if (message.type === 'report') {
-      const { report } = message
-      if (report.type === 'notification') return options.windowlessReports.notification(report.paneId)
-      if (report.type === 'programStatus') return options.windowlessReports.programStatus(report.paneId, report.report)
-      if (report.type === 'shellExited') panes.delete(report.paneId)
-      emit(report)
+      if (message.report.type === 'shellExited') panes.delete(message.report.paneId)
+      emit(message.report)
     }
+  }
+
+  // The window shows the Pane from now: Blind Spot sends its output here, held or replayed output first.
+  function attachTo (window: ShellWindow, paneId: PaneId) {
+    if (!panes.has(paneId)) return Promise.resolve()
+    panes.set(paneId, { state: 'attached', window })
+    return new Promise<void>((resolve) => {
+      attaching.get(paneId)?.()
+      attaching.set(paneId, resolve)
+      send({ type: 'attach', paneId })
+    })
+  }
+
+  function shows (window: ShellWindow, paneId: PaneId) {
+    const pane = panes.get(paneId)
+    return pane?.state === 'attached' && pane.window === window
   }
 
   // Says hello, answering with Blind Spot's welcome, or undefined when it closes, or doesn't answer in time, before it
@@ -203,15 +216,23 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   }
 
   // The Shells went with Blind Spot. A window waiting on one has all it will get, and another Blind Spot is started for
-  // the fresh Shells, tried until one is reached; the fresh Shells' messages wait for it. Should the connection alone
-  // have broken, the Blind Spot reached again ends each Shell a fresh one takes the place of.
+  // the fresh Shells, tried until one is reached; the fresh Shells' messages wait for it. Each window keeps what the lost
+  // Shells printed, marked off as a restored Pane's output is, and follows the fresh Shell the core starts in each Pane
+  // it showed. Should the connection alone have broken, the Blind Spot reached again ends each Shell a fresh one takes
+  // the place of.
   async function lost () {
     socket = undefined
+    const attached = [...panes].flatMap(([paneId, pane]) =>
+      pane.state === 'attached' ? [{ paneId, window: pane.window }] : []
+    )
     panes.clear()
     for (const settle of [...attaching.values(), ...scrollbackReports.values()]) settle()
     attaching.clear()
     scrollbackReports.clear()
+    const marker = options.lostShellsMarker()
+    for (const { paneId, window } of attached) window.paneData(paneId, marker)
     emit({ type: 'shellsLost' })
+    for (const { paneId, window } of attached) attachTo(window, paneId)
     const { reached, welcome } = await establish(Infinity)
     connected(reached, welcome)
   }
@@ -245,22 +266,24 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     subscribe (listener) {
       listeners.push(listener)
     },
-    attach (paneId, onData) {
-      if (!panes.has(paneId)) return Promise.resolve()
-      panes.set(paneId, { state: 'attached', onData })
-      return new Promise<void>((resolve) => {
-        attaching.get(paneId)?.()
-        attaching.set(paneId, resolve)
-        send({ type: 'attach', paneId })
-      })
+    attach (window, paneId, { cols, rows }) {
+      const restored = panes.get(paneId)?.state === 'windowless' ? undefined : options.restoredOutput(paneId)
+      if (restored !== undefined) window.paneData(paneId, restored)
+      send({ type: 'resize', paneId, cols, rows })
+      return attachTo(window, paneId)
     },
-    windowClosed (paneId, onData) {
-      const window = panes.get(paneId)
-      if (window?.state !== 'attached' || window.onData !== onData) return
-      panes.set(paneId, { state: 'windowless' })
-      send({ type: 'windowClosed', paneId })
+    report (window, report) {
+      if (!shows(window, report.paneId)) return
+      if (report.type === 'title') send({ type: 'reportTitle', paneId: report.paneId, title: report.title })
+      else emit(report)
     },
-    isWindowless: (paneId) => panes.get(paneId)?.state === 'windowless',
+    windowClosed (window) {
+      for (const [paneId] of panes) {
+        if (!shows(window, paneId)) continue
+        panes.set(paneId, { state: 'windowless' })
+        send({ type: 'windowClosed', paneId })
+      }
+    },
     reportWindowlessScrollback () {
       if (!socket) return Promise.resolve()
       lastRequestId += 1
@@ -284,9 +307,6 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     },
     clearScreen (paneId) {
       send({ type: 'clearScreen', paneId })
-    },
-    reportTitle (paneId, title) {
-      send({ type: 'reportTitle', paneId, title })
     },
     close () {
       socket?.off('close', lost)
