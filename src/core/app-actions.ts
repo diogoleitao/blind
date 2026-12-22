@@ -68,6 +68,7 @@ export const appActions = [
   { name: 'findInPane', label: 'Find in Pane', shortcut: 'Cmd+F', needs: 'tab' },
   { name: 'clearScreen', label: 'Clear Screen', shortcut: 'Cmd+Shift+K', actionStep: true, needs: 'tab' },
   { name: 'runWorkflow', label: 'Run Workflow', shortcut: null, needs: 'tab' },
+  { name: 'editWorkflow', label: 'Edit Workflow', shortcut: null, needs: 'tab' },
   { name: 'newWorkflow', label: 'New Workflow', shortcut: null, needs: 'tab' },
   { name: 'importWorkflow', label: 'Import Workflow', shortcut: null, needs: 'tab' },
   { name: 'copy', shortcut: 'Cmd+C', needs: 'tab' },

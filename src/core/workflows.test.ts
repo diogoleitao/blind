@@ -24,6 +24,7 @@ describe('loading Workflow files', () => {
 
     expect(loaded).toEqual({
       workflows: [{ name: 'PR review', steps: [{ type: 'claude' }, { type: '/review pr {id}' }] }],
+      fileNames: { 'PR review': 'pr_review.jsonc' },
       rejected: [],
     })
   })
@@ -51,6 +52,7 @@ describe('loading Workflow files', () => {
           ],
         },
       ],
+      fileNames: { 'PR review': 'pr_review.jsonc' },
       rejected: [],
     })
   })
@@ -66,6 +68,7 @@ describe('loading Workflow files', () => {
     ['an action Steps cannot run, such as New Tab', '{ "name": "Deploy", "steps": [{ "action": "newTab" }] }'],
     ['an action Steps cannot run, such as Quit', '{ "name": "Deploy", "steps": [{ "action": "quit" }] }'],
     ['an action Steps cannot run, such as Run Workflow', '{ "name": "Deploy", "steps": [{ "action": "runWorkflow" }] }'],
+    ['an action Steps cannot run, such as Edit Workflow', '{ "name": "Deploy", "steps": [{ "action": "editWorkflow" }] }'],
     ['an action no app has', '{ "name": "Deploy", "steps": [{ "action": "deploy" }] }'],
     ['Clear Scrollback, which Clear Screen replaced', '{ "name": "Deploy", "steps": [{ "action": "clearScrollback" }] }'],
     ['text for an action that asks for none', '{ "name": "Deploy", "steps": [{ "action": "hideTab", "text": "x" }] }'],
@@ -105,7 +108,7 @@ describe('loading Workflow files', () => {
       { fileName: 'review.jsonc', text: '{ "name": "PR review", "steps": [{ "type": "claude {id}" }, { "type": "{id?}" }] }' },
     ])
 
-    expect(loaded).toEqual({ workflows: [], rejected: ['review.jsonc'] })
+    expect(loaded).toEqual({ workflows: [], fileNames: {}, rejected: ['review.jsonc'] })
   })
 })
 

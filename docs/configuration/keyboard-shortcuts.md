@@ -57,6 +57,7 @@ Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an IS
 | `findInPane` | Find in Pane | `Cmd+F` |
 | `clearScreen` | Clear Screen | `Cmd+Shift+K` |
 | `runWorkflow` | Run Workflow | unbound |
+| `editWorkflow` | Edit Workflow | unbound |
 | `newWorkflow` | New Workflow | unbound |
 | `importWorkflow` | Import Workflow | unbound |
 | `copy` |  | `Cmd+C` |

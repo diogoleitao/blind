@@ -361,6 +361,7 @@ app.whenReady().then(async () => {
     }
     if (effect.type === 'confirmWorkflow') confirmWorkflow(effect)
     if (effect.type === 'createWorkflowFile') createWorkflowFile(effect)
+    if (effect.type === 'openWorkflowFile') openForEditing(join(workflowFiles.directory, effect.fileName))
     if (effect.type === 'pickWorkflowImport') {
       pickFileToImport(effect.sessionId, 'Import Workflow', (source) =>
         core.workflowImportPicked(effect.sessionId, source)

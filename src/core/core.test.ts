@@ -262,6 +262,10 @@ function searchWorkflows (core: Core, search: string) {
   return core.windowAsked(currentSession(core), { type: 'searchWorkflows', search })
 }
 
+function searchWorkflowsToEdit (core: Core, search: string) {
+  return core.windowAsked(currentSession(core), { type: 'searchWorkflows', search, edit: true })
+}
+
 function searchSettings (core: Core, search: string) {
   return core.windowAsked(currentSession(core), { type: 'searchSettings', search })
 }
@@ -7138,6 +7142,67 @@ describe('Workflows', () => {
       expect(effects).toEqual([])
       expect(summarize(searchWorkflows(core, ''))).toEqual(['workflow Deploy', 'workflow Test'])
       expect(summarize(searchWorkflows(core, 'tst'))).toEqual(['workflow Test'])
+    })
+
+    it('offers no Edit Workflow while no valid Workflow exists', () => {
+      const { core } = startCore()
+
+      core.workflowFilesChanged([{ fileName: 'broken.jsonc', text: '{' }])
+
+      expect(summarize(searchPalette(core, 'edit workflow'))).not.toContain('action Edit Workflow')
+    })
+
+    it('offers Edit Workflow once a Workflow file appears, which lists the Workflows as Run Workflow does', () => {
+      const { core, effects, windowMessages } = startCore()
+      const sessionId = core.state().currentSessionId
+
+      core.workflowFilesChanged([workflowFile('Test', 'npm test'), workflowFile('Deploy', 'make deploy')])
+      chooseAction(core, 'Edit Workflow')
+
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickWorkflow', edit: true } }])
+      expect(effects).toEqual([])
+      expect(summarize(searchWorkflowsToEdit(core, ''))).toEqual(['workflow Deploy', 'workflow Test'])
+      expect(summarize(searchWorkflowsToEdit(core, 'tst'))).toEqual(['workflow Test'])
+    })
+
+    it("opens the chosen Workflow's own file for editing, starting nothing", () => {
+      const { core, effects, shellHost } = startCore()
+      core.workflowFilesChanged([
+        { fileName: 'deploy_prod.jsonc', text: JSON.stringify({ name: 'Deploy', steps: [{ type: 'make deploy' }] }) },
+        workflowFile('Test', 'npm test'),
+      ])
+      effects.length = 0
+      const typed = shellHost.written.length
+
+      const [deploy] = searchWorkflowsToEdit(core, 'deploy')
+      choosePaletteResult(core, deploy)
+
+      expect(effects).toEqual([{ type: 'openWorkflowFile', fileName: 'deploy_prod.jsonc' }])
+      expect(shellHost.written.length).toBe(typed)
+      expect(core.state().sessions[0].tabs).toHaveLength(1)
+    })
+
+    it('leaves Edit Workflow unbound until the keyboard shortcuts file binds it', () => {
+      const { core, windowMessages } = startCore()
+      const sessionId = core.state().currentSessionId!
+      core.workflowFilesChanged([workflowFile('Deploy', 'make deploy')])
+
+      expect(defaultKeyBindings.editWorkflow).toBeNull()
+      core.keyboardShortcutsChanged('{ "editWorkflow": "Cmd+Shift+E" }')
+
+      expect(core.keyPressed(sessionId, press('e', 'KeyE', 'meta', 'shift'))).toBe(true)
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickWorkflow', edit: true } }])
+    })
+
+    it('opens nothing when its list is dismissed', () => {
+      const { core, effects } = startCore()
+      core.workflowFilesChanged([workflowFile('Deploy', 'make deploy')])
+      effects.length = 0
+
+      chooseAction(core, 'Edit Workflow')
+      dismissPalette(core)
+
+      expect(effects).toEqual([])
     })
 
     it('tells the user the files it skipped', () => {

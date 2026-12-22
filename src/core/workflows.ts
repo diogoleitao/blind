@@ -257,9 +257,11 @@ export function workflowImportRefusalMessage (refused: RefusedWorkflowImport) {
   return { title: `Couldn't import ${refused.sourceFileName}`, detail }
 }
 
-// The Workflows loaded, by name, and the names of the Workflow files skipped.
+// The Workflows loaded, by name, each one's Workflow file's name, by the Workflow's name, and the names of the Workflow
+// files skipped.
 export interface LoadedWorkflows {
   workflows: Workflow[];
+  fileNames: Record<string, string>;
   rejected: string[];
 }
 
@@ -396,6 +398,7 @@ export function loadWorkflows (files: WorkflowFile[]): LoadedWorkflows {
   })
   return {
     workflows: unique.map(({ workflow }) => workflow).toSorted((a, b) => a.name.localeCompare(b.name)),
+    fileNames: Object.fromEntries(unique.map(({ workflow, fileName }) => [workflow.name, fileName])),
     rejected: rejected.toSorted((a, b) => a.localeCompare(b)),
   }
 }

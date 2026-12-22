@@ -93,8 +93,9 @@ export type CoreWindowMessage =
   | { type: 'pickActivitySound'; sound: ActivitySound }
   // Has the Command Palette list the Build, like `pickTheme`.
   | { type: 'pickBuild' }
-  // Has the Command Palette list the Workflows, like `pickTheme`.
-  | { type: 'pickWorkflow' }
+  // Has the Command Palette list the Workflows, like `pickTheme`: to start one, or with `edit`, to open one's file for
+  // editing.
+  | { type: 'pickWorkflow'; edit?: true }
   // Opens the Activity Sidebar, or closes it.
   | { type: 'toggleActivitySidebar' }
   // Opens the Overview, or closes it.
@@ -165,8 +166,8 @@ export type CoreWindowQuery =
   // The Build: the app's version and commit, then Blind Spot's when its commit differs. A Blind Spot that reports no
   // Build adds nothing, as there would be nothing to copy.
   | { type: 'searchBuild'; search: string }
-  // The Workflows, by name.
-  | { type: 'searchWorkflows'; search: string }
+  // The Workflows, by name: to start one, or with `edit`, to open one's file for editing.
+  | { type: 'searchWorkflows'; search: string; edit?: true }
   // The settings, by name, in the schema's order.
   | { type: 'searchSettings'; search: string }
   // The values offered for the setting, as it's named in the settings list: those it's picked from, in the schema's

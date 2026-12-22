@@ -213,6 +213,8 @@ export type Effect =
   // Writes a new Workflow file to the workflows folder, never over one already there, then opens it for editing as
   // `openSettingsFile` opens the settings file. Failing to write it is told with why.
   | { type: 'createWorkflowFile'; fileName: string; text: string }
+  // Opens the Workflow file in the workflows folder for editing, as `openSettingsFile` opens the settings file.
+  | { type: 'openWorkflowFile'; fileName: string }
   // Asks for the file to Import a Workflow from, over the Session's window.
   | { type: 'pickWorkflowImport'; sessionId: SessionId }
   // Writes an imported Workflow file to the workflows folder, never over one already there. Failing to write it is told
@@ -274,8 +276,8 @@ export type PaletteResult =
   | { type: 'activitySound'; sound: ActivitySound; label: string; inEffect: boolean }
   // A part of a Build, e.g. `Commit: 45e9d74`, with what choosing it copies.
   | { type: 'build'; label: string; copies: string }
-  // A Workflow, labelled with its name, which choosing starts.
-  | { type: 'workflow'; name: string; label: string; marker?: KindMarker }
+  // A Workflow, labelled with its name, which choosing starts, or, with `edit`, opens its Workflow file for editing.
+  | { type: 'workflow'; name: string; label: string; marker?: KindMarker; edit?: true }
   // A setting, labelled with its name, e.g. `pane.scrollBar`, with its value as shown and its description. `invalid`
   // marks one the settings file gets wrong, whose value is its default.
   | { type: 'setting'; name: string; label: string; value: string; description: string; invalid: boolean }
@@ -550,6 +552,8 @@ export function createCore ({
   let previewedMenuBarIcon: MenuBarIcon | undefined
   // The Workflows the workflows folder holds, by name, as last read.
   let workflows: Workflow[] = []
+  // Each Workflow's Workflow file's name, by the Workflow's name, as last read.
+  let workflowFileNames: Record<string, string> = {}
   // Every file the workflows folder holds, valid or not, as last read, which a new Workflow file is checked against.
   let workflowFiles: WorkflowFile[] = []
   // The Workflow file the Command Palette shows an Import making, to be saved.
@@ -1660,13 +1664,15 @@ export function createCore ({
     }
   }
 
-  // Marked as the commandPalette.kindMarkers setting says, unless listed on their own, as Run Workflow lists them.
-  function workflowResults ({ marked = true } = {}): PaletteResult[] {
+  // Marked as the commandPalette.kindMarkers setting says, unless listed on their own, as Run Workflow and Edit Workflow
+  // list them. Those Edit Workflow lists open their files for editing.
+  function workflowResults ({ marked = true, edit }: { marked?: boolean; edit?: true } = {}): PaletteResult[] {
     return workflows.map((workflow) => ({
       type: 'workflow',
       name: workflow.name,
       label: workflow.name,
       ...(marked ? markerOf('workflow') : {}),
+      ...(edit ? { edit } : {}),
     }))
   }
 
@@ -1893,11 +1899,12 @@ export function createCore ({
     }))
   }
 
-  // Quit and End Shells is left out while quitting ends the Shells anyway, and Run Workflow while there's no Workflow.
+  // Quit and End Shells is left out while quitting ends the Shells anyway, and Run Workflow and Edit Workflow while
+  // there's no Workflow.
   function offeredActions<Action extends PaletteAction> (actions: readonly Action[]) {
     return actions.filter((action) => {
       if (action === 'quitAndEndShells') return settings.shell.onQuit === 'keepRunning'
-      if (action === 'runWorkflow') return workflows.length > 0
+      if (action === 'runWorkflow' || action === 'editWorkflow') return workflows.length > 0
       return true
     })
   }
@@ -1944,6 +1951,12 @@ export function createCore ({
   }
 
   shellHost.subscribe(shellEventReceived)
+
+  // A Workflow whose file went since it was listed opens nothing.
+  function editWorkflow (name: string) {
+    const fileName = workflowFileNames[name]
+    if (fileName !== undefined) emit({ type: 'openWorkflowFile', fileName })
+  }
 
   // A Workflow whose file went since it was listed starts nothing.
   function startWorkflow (name: string) {
@@ -2155,6 +2168,9 @@ export function createCore ({
     runWorkflow: (tab) => {
       if (workflows.length > 0) sendToWindow(sessionIdOf(tab), { type: 'pickWorkflow' })
     },
+    editWorkflow: (tab) => {
+      if (workflows.length > 0) sendToWindow(sessionIdOf(tab), { type: 'pickWorkflow', edit: true })
+    },
     newWorkflow: (tab) => sendToWindow(sessionIdOf(tab), { type: 'askWorkflowName' }),
     importWorkflow: (tab) => emit({ type: 'pickWorkflowImport', sessionId: sessionIdOf(tab) }),
     copy: (tab) => sendToWindow(sessionIdOf(tab), { type: 'copy' }),
@@ -2294,7 +2310,8 @@ export function createCore ({
       if (result.type === 'theme') chooseTheme(result.name)
       if (result.type === 'menuBarIcon') chooseMenuBarIcon(result.icon)
       if (result.type === 'activitySound') chooseActivitySound(result.sound)
-      if (result.type === 'workflow') startWorkflow(result.name)
+      if (result.type === 'workflow' && result.edit) editWorkflow(result.name)
+      if (result.type === 'workflow' && !result.edit) startWorkflow(result.name)
       if (result.type === 'settingValue') chooseSetting(result.setting, result.value)
       if (result.type === 'build' && state.currentSessionId !== undefined) {
         emit({ type: 'copyToClipboard', text: result.copies })
@@ -2387,7 +2404,7 @@ export function createCore ({
       }
       return searchResults(results, search)
     },
-    searchWorkflows: (_sessionId, { search }) => searchResults(workflowResults({ marked: false }), search),
+    searchWorkflows: (_sessionId, { search, edit }) => searchResults(workflowResults({ marked: false, edit }), search),
     searchSettings: (_sessionId, { search }) => {
       if (!settingsReadable) return [{ type: 'settingNotice', label: unreadableSettings(settingsFileFix) }]
       const results = editableSettings.map(
@@ -2506,6 +2523,7 @@ export function createCore ({
     workflowFilesChanged: command((files) => {
       const loaded = loadWorkflows(files)
       workflows = loaded.workflows
+      workflowFileNames = loaded.fileNames
       workflowFiles = files
       if (loaded.rejected.length > 0) emit({ type: 'workflowsRejected', rejected: loaded.rejected })
     }),

@@ -35,6 +35,13 @@ From the terminal: [`blind workflows import <file>`](../blind-command/workflows-
 - Starting the query with `wf` lists only Workflows, searching what follows.
 - A search with no prefix finds Workflows by name too, marked Ⓦ when [`commandPalette.kindMarkers`](../configuration/settings.md#commandpalettekindmarkers) is on.
 
+## Editing one
+
+The Edit Workflow action lists your Workflows by name, as Run Workflow does. Type to search, and Enter opens the highlighted one's Workflow file in the app macOS opens `.jsonc` files with, as Open Settings (JSON) opens the settings file, running nothing. Without such an app, it shows the file in Finder. Escape cancels, opening nothing. Edit Workflow is listed only while you have at least one valid Workflow, and has no shortcut until you give it one in the [keyboard shortcuts file](../configuration/keyboard-shortcuts.md).
+
+- Only valid Workflows are listed. A file blind skipped, such as one that isn't valid JSON, isn't listed: open it from the workflows folder.
+- Saving the file takes effect at once, as blind watches the folder.
+
 ## Values
 
 When a Step's text holds placeholders, such as `{id}`, the Command Palette asks for each one's value in turn, labelled with the Workflow's name and the placeholder's, before anything runs. An optional placeholder, such as `{extra?}`, says `(optional)`: Enter with nothing typed accepts it empty. A required one stays open until you type something. Escape at any of them cancels, and nothing runs.

@@ -641,8 +641,17 @@ let latestSearch = Promise.resolve()
 // Set while the palette asks for a name or title instead of searching.
 let prompt: PalettePrompt | undefined
 // Set while the palette lists the Themes, the menu bar icons or the Activity sounds instead of searching, each selected
-// one previewed, or lists the Build, the Workflows, the settings or a setting's values.
-let picking: 'theme' | 'menuBarIcon' | 'activitySound' | 'build' | 'workflow' | 'setting' | 'settingValue' | undefined
+// one previewed, or lists the Build, the Workflows to start or to edit, the settings or a setting's values.
+let picking:
+  | 'theme'
+  | 'menuBarIcon'
+  | 'activitySound'
+  | 'build'
+  | 'workflow'
+  | 'workflowToEdit'
+  | 'setting'
+  | 'settingValue'
+  | undefined
 // The setting whose values the palette lists, chosen from the settings list, which choosing a value or Escape goes back
 // to; absent otherwise.
 let settingPicked: string | undefined
@@ -808,6 +817,7 @@ const pickerSearches = {
   activitySound: (search: string) => blind.ask({ type: 'searchActivitySounds', search }),
   build: (search: string) => blind.ask({ type: 'searchBuild', search }),
   workflow: (search: string) => blind.ask({ type: 'searchWorkflows', search }),
+  workflowToEdit: (search: string) => blind.ask({ type: 'searchWorkflows', search, edit: true }),
   setting: (search: string) => blind.ask({ type: 'searchSettings', search }),
   settingValue: (search: string) => blind.ask({ type: 'searchSettingValues', setting: settingPicked!, search }),
 }
@@ -936,6 +946,7 @@ const pickerPlaceholders = {
   activitySound: 'Activity sound',
   build: 'Build',
   workflow: 'Workflow',
+  workflowToEdit: 'Workflow',
   setting: 'Setting',
   settingValue: 'Value',
 }
@@ -1603,7 +1614,7 @@ function handleWindowMessage (message: WindowMessage) {
     case 'pickBuild':
       return openPicker('build')
     case 'pickWorkflow':
-      return openPicker('workflow')
+      return openPicker(message.edit ? 'workflowToEdit' : 'workflow')
     case 'toggleActivitySidebar':
       return toggleActivitySidebar()
     case 'toggleOverview':
