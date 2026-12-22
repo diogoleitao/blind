@@ -33,7 +33,8 @@ export interface Quit {
   // rather than cancelling the OS restart.
   shutdown(): void;
   // Core asks the user first. A second quit while the quit confirmation is up doesn't ask again, though a restart asked
-  // for meanwhile makes confirming it a restart. A restart cancelled leaves nothing of it to happen later.
+  // for meanwhile makes confirming it a restart. A restart cancelled leaves nothing of it to happen later, and one
+  // asked for once saving has begun is dropped, since nobody confirmed it.
   confirm(effect: QuitPrompt): void;
   // A quit that needs no confirmation, unless one is up already, which answers for it.
   saveUnasked(effect: Extract<Effect, { type: 'saveForQuit' }>): void;

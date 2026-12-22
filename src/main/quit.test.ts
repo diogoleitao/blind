@@ -203,6 +203,23 @@ describe('restarting', () => {
     expect(log).toContain('relaunched')
   })
 
+  it('drops a restart asked for once saving a quit needing no confirmation has begun, since nobody confirmed it', async () => {
+    const { quit, log, finishFlush } = fakedQuit()
+    quit.saveUnasked({ type: 'saveForQuit' })
+    quit.confirm({ type: 'confirmQuit', restart: true })
+    await finishFlush()
+    expect(log).toEqual(['flushing', 'confirmed {"endShells":false}', 'exited'])
+  })
+
+  it('drops a restart asked for once a confirmed quit has begun saving, since the user confirmed only the quit', async () => {
+    const { quit, log, answer, finishFlush } = fakedQuit()
+    quit.confirm({ type: 'confirmQuit' })
+    await answer(true)
+    quit.confirm({ type: 'confirmQuit', restart: true })
+    await finishFlush()
+    expect(log).toEqual(['asked to quit', 'flushing', 'confirmed {"endShells":false}', 'exited'])
+  })
+
   it('leaves nothing of a cancelled restart for the next quit', async () => {
     const { quit, log, answer, finishFlush } = fakedQuit()
     quit.confirm({ type: 'confirmQuit', restart: true })
