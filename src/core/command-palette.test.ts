@@ -467,13 +467,152 @@ describe('the Command Palette', () => {
     })
   })
 
-  describe('a prompt or an Import, shown the old way', () => {
-    const prompting: PaletteInput = { type: 'placeholder', sessionId: 'session-1' }
+  describe("asking for a Session's name", () => {
+    const asking: PaletteInput = { type: 'askSessionName', sessionId: 'session-1', suggestion: 'web' }
+
+    it('offers the suggestion in a new entry, with no rows', () => {
+      const opened = after([toggle]).view
+
+      const { view } = after([toggle, asking])
+
+      expect(view).toEqual({
+        shown: true,
+        entry: opened.entry + 1,
+        input: { text: 'web', placeholder: 'Session name', readOnly: false },
+        rows: [],
+        selected: 0,
+      })
+    })
+
+    it("closes on Enter, renaming the palette's Session to the text typed", () => {
+      const { view, actions } = after([asking, typed('api'), entered])
+
+      expect(view.shown).toBe(false)
+      expect(actions).toEqual([{ type: 'renameSession', sessionId: 'session-1', name: 'api' }])
+    })
+  })
+
+  describe("asking for a Tab's title", () => {
+    const asking: PaletteInput = { type: 'askTabTitle', sessionId: 'session-1', tabId: 'tab-1', suggestion: 'vim' }
+
+    it('offers the suggestion, with no rows', () => {
+      const { view } = after([asking])
+
+      expect(view.input).toEqual({
+        text: 'vim',
+        placeholder: 'Tab title, or empty to follow the running program',
+        readOnly: false,
+      })
+      expect(view.rows).toEqual([])
+    })
+
+    it('closes on Enter, renaming the Tab to the text typed, even an empty one', () => {
+      expect(after([asking, typed('logs'), entered]).actions).toEqual([{ type: 'renameTab', tabId: 'tab-1', title: 'logs' }])
+
+      const { view, actions } = after([asking, typed(''), entered])
+
+      expect(view.shown).toBe(false)
+      expect(actions).toEqual([{ type: 'renameTab', tabId: 'tab-1', title: '' }])
+    })
+  })
+
+  describe("asking for a new Workflow's name", () => {
+    const asking: PaletteInput = { type: 'askWorkflowName', sessionId: 'session-1' }
+
+    it('starts empty, with no rows', () => {
+      const { view } = after([asking])
+
+      expect(view.input).toEqual({ text: '', placeholder: 'New Workflow name', readOnly: false })
+      expect(view.rows).toEqual([])
+    })
+
+    it("closes on Enter, making a Workflow of the name typed in the palette's Session", () => {
+      const { view, actions } = after([asking, typed('PR review'), entered])
+
+      expect(view.shown).toBe(false)
+      expect(actions).toEqual([{ type: 'newWorkflow', sessionId: 'session-1', name: 'PR review' }])
+    })
+
+    it('stays open in the same entry on Enter with an empty or blank name', () => {
+      const opened = after([asking]).view
+
+      for (const name of ['', '   ']) {
+        const { view, actions } = after([asking, typed(name), entered])
+        expect(view.shown).toBe(true)
+        expect(view.entry).toBe(opened.entry)
+        expect(actions).toEqual([])
+      }
+    })
+  })
+
+  describe("asking for a Workflow's values", () => {
+    const asking: PaletteInput = {
+      type: 'askWorkflowValues',
+      sessionId: 'session-1',
+      workflow: 'PR review',
+      placeholders: [
+        { name: 'pr', optional: false },
+        { name: 'extra', optional: true },
+      ],
+    }
+
+    it('asks for each placeholder in order, each in a new entry starting empty, with no rows', () => {
+      const first = after([asking]).view
+      const second = after([asking, typed('42'), entered]).view
+
+      expect(first.input).toEqual({ text: '', placeholder: 'PR review › pr', readOnly: false })
+      expect(first.rows).toEqual([])
+      expect(second.input).toEqual({ text: '', placeholder: 'PR review › extra (optional)', readOnly: false })
+      expect(second.entry).toBe(first.entry + 1)
+    })
+
+    it('closes after the last value, running the Workflow with every value given', () => {
+      const { view, actions } = after([asking, typed('42'), entered, typed('--draft'), entered])
+
+      expect(view.shown).toBe(false)
+      expect(actions).toEqual([{ type: 'runWorkflow', name: 'PR review', values: { pr: '42', extra: '--draft' } }])
+    })
+
+    it('takes an empty value for an optional placeholder', () => {
+      const { actions } = after([asking, typed('42'), entered, entered])
+
+      expect(actions).toEqual([{ type: 'runWorkflow', name: 'PR review', values: { pr: '42', extra: '' } }])
+    })
+
+    it('keeps asking for a required placeholder in the same entry on Enter with an empty value', () => {
+      const first = after([asking]).view
+
+      const { view, actions } = after([asking, entered])
+
+      expect(view.entry).toBe(first.entry)
+      expect(view.input?.placeholder).toBe('PR review › pr')
+      expect(actions).toEqual([])
+    })
+
+    it('runs a Workflow without placeholders at once, asking nothing', () => {
+      const { view, actions } = after([{ ...asking, placeholders: [] }])
+
+      expect(view.shown).toBe(false)
+      expect(actions).toEqual([{ type: 'runWorkflow', name: 'PR review', values: {} }])
+    })
+
+    it('closes on Escape, or as its window closes it, dropping the values given', () => {
+      for (const closing of [escaped, { type: 'paletteClosed', sessionId: 'session-1' }] as PaletteInput[]) {
+        const { view, actions, palette } = after([asking, typed('42'), entered, closing])
+        expect(view.shown).toBe(false)
+        expect(actions).toEqual([])
+        expect(after([typed('x'), entered], { palette }).actions).toEqual([])
+      }
+    })
+  })
+
+  describe('an Import, shown the old way', () => {
+    const importing: PaletteInput = { type: 'placeholder', sessionId: 'session-1' }
 
     it('shows, in a new entry, without rows or an input of its own', () => {
       const opened = after([toggle]).view
 
-      const { view } = after([toggle, prompting])
+      const { view } = after([toggle, importing])
 
       expect(view).toEqual({ shown: true, entry: opened.entry + 1, rows: [], selected: 0 })
     })
@@ -482,42 +621,45 @@ describe('the Command Palette', () => {
       const closing = [escaped, { type: 'paletteClosed', sessionId: 'session-1' }, close, toggle] as PaletteInput[]
 
       for (const input of closing) {
-        const { view, actions } = after([prompting, input])
+        const { view, actions } = after([importing, input])
         expect(view.shown).toBe(false)
         expect(actions).toEqual([{ type: 'dropPending' }])
       }
     })
 
     it("closes as it opens in another Session's window, dropping what it waited for", () => {
-      const { view, actions, palette } = after([prompting, { type: 'toggle', sessionId: 'session-2' }])
+      const { view, actions, palette } = after([importing, { type: 'toggle', sessionId: 'session-2' }])
 
       expect(view.shown).toBe(true)
       expect(palette.sessionId).toBe('session-2')
       expect(actions).toEqual([{ type: 'dropPending' }])
     })
 
-    it('drops what it waited for as a list replaces it in its window, but not as another prompt does', () => {
-      expect(after([prompting, pick({ type: 'themes' })]).actions).toEqual([{ type: 'dropPending' }])
-      expect(after([prompting, toggle]).actions).toEqual([{ type: 'dropPending' }])
-      expect(after([prompting, prompting]).actions).toEqual([])
+    it('drops what it waited for as a list or a prompt replaces it in its window, but not as another Import does', () => {
+      const askingName: PaletteInput = { type: 'askSessionName', sessionId: 'session-1', suggestion: 'web' }
+
+      expect(after([importing, pick({ type: 'themes' })]).actions).toEqual([{ type: 'dropPending' }])
+      expect(after([importing, toggle]).actions).toEqual([{ type: 'dropPending' }])
+      expect(after([importing, askingName]).actions).toEqual([{ type: 'dropPending' }])
+      expect(after([importing, importing]).actions).toEqual([])
     })
 
     it('closes once answered, keeping what it waited for', () => {
-      const { view, actions } = after([prompting, { type: 'placeholderDone' }])
+      const { view, actions } = after([importing, { type: 'placeholderDone' }])
 
       expect(view.shown).toBe(false)
       expect(actions).toEqual([])
     })
 
     it('ignores typing, moving, Enter and clicks', () => {
-      const { view, actions } = after([prompting, typed('x'), moved(1), entered, clicked(0)])
+      const { view, actions } = after([importing, typed('x'), moved(1), entered, clicked(0)])
 
       expect(view.shown).toBe(true)
       expect(actions).toEqual([])
     })
 
     it('runs its App Action on Enter, when it has one, closing', () => {
-      const { view, actions } = after([{ ...prompting, enterRuns: 'importTheme' }, entered])
+      const { view, actions } = after([{ ...importing, enterRuns: 'importTheme' }, entered])
 
       expect(view.shown).toBe(false)
       expect(actions).toEqual([{ type: 'runAppAction', action: 'importTheme' }])

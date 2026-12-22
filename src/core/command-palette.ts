@@ -2,6 +2,7 @@ import type { PaletteAction as PaletteAppAction } from './app-actions'
 import type { ActivitySound, MenuBarIcon } from './config'
 import { invalidMark } from './editable-settings'
 import type { PaneId, SessionId, TabId } from './state'
+import type { Placeholder as WorkflowPlaceholder } from './workflows'
 
 // How deep a result sits in the Command Palette's nested view: 0 at the top, 1 under a Session, 2 under a Tab.
 export type PaletteLevel = 0 | 1 | 2
@@ -104,14 +105,34 @@ const settingPickers: Record<string, PaletteSearch> = {
 
 const settingsList: Listing = { type: 'listing', search: { type: 'settings' } }
 
-// A prompt or an Import, shown by their own messages until the module holds them, which lists nothing. `enterRuns` is
-// the App Action Enter runs, for an Import refused.
+// What the palette asks for in place of a search, which lists nothing: the name of the palette's Session, the Tab's
+// title, the name of a new Workflow in the palette's Session, or the value of the first of a starting Workflow's
+// placeholders, in order, without one among the values given so far.
+type Asked = { type: 'sessionName' } | { type: 'tabTitle'; tabId: TabId } | { type: 'workflowName' } | WorkflowValue
+
+// A starting Workflow's placeholder value asked for, by the Workflow's name, with its placeholders in order and the
+// values given so far.
+interface WorkflowValue {
+  type: 'workflowValue';
+  workflow: string;
+  placeholders: WorkflowPlaceholder[];
+  values: Record<string, string>;
+}
+
+// A prompt, answered with the text typed.
+interface Prompt {
+  type: 'prompt';
+  asked: Asked;
+}
+
+// An Import, shown by its own message until the module holds it, which lists nothing. `enterRuns` is the App Action
+// Enter runs, for an Import refused.
 interface Placeholder {
   type: 'placeholder';
   enterRuns?: PaletteAppAction;
 }
 
-type PaletteMode = Listing | Placeholder
+type PaletteMode = Listing | Prompt | Placeholder
 
 // The open palette: what it lists, the text typed, the results it lists, the one selected, and whether its results are
 // due to be built from the source, with what to select once they are: the choice in effect, a given choice, or else
@@ -144,9 +165,17 @@ export type PaletteInput =
   | { type: 'pick'; sessionId: SessionId; search: PaletteSearch }
   // Closes it from any mode, as Escape does from all but a setting's values.
   | { type: 'close' }
-  // A prompt or an Import shows in the Session's window, Enter running the App Action given, if any.
+  // Asks for the Session's name in its window, offering the suggestion.
+  | { type: 'askSessionName'; sessionId: SessionId; suggestion: string }
+  // Asks for the title of the Tab, in the Session, in its window, offering the suggestion.
+  | { type: 'askTabTitle'; sessionId: SessionId; tabId: TabId; suggestion: string }
+  // Asks for a new Workflow's name in the Session's window.
+  | { type: 'askWorkflowName'; sessionId: SessionId }
+  // Asks for a value for each of the Workflow's placeholders in turn in the Session's window, then runs it.
+  | { type: 'askWorkflowValues'; sessionId: SessionId; workflow: string; placeholders: WorkflowPlaceholder[] }
+  // An Import shows in the Session's window, Enter running the App Action given, if any.
   | { type: 'placeholder'; sessionId: SessionId; enterRuns?: PaletteAppAction }
-  // The prompt or Import was answered, which closes it keeping what it waited for.
+  // The Import was answered, which closes it keeping what it waited for.
   | { type: 'placeholderDone' }
   | PaletteWindowInput
 
@@ -192,7 +221,13 @@ export type CommandPaletteAction =
   | { type: 'startWorkflow'; name: string }
   | { type: 'editWorkflow'; name: string }
   | { type: 'copy'; text: string }
-  // Drops the Workflow values and the Import a prompt or an Import closed without an answer waited for.
+  | { type: 'renameSession'; sessionId: SessionId; name: string }
+  | { type: 'renameTab'; tabId: TabId; title: string }
+  // Makes a Workflow file for a new Workflow of the name, telling the Session's window when it can't.
+  | { type: 'newWorkflow'; sessionId: SessionId; name: string }
+  // Runs the Workflow with a value for each of its placeholders, by name.
+  | { type: 'runWorkflow'; name: string; values: Record<string, string> }
+  // Drops the Import an Import closed without an answer waited for.
   | { type: 'dropPending' }
 
 // The palette and what core must carry out for it.
@@ -271,18 +306,48 @@ export function paletteAfter (palette: CommandPalette, input: PaletteInput): Pal
       if (palette.open && palette.sessionId === input.sessionId) return closedAsEscaped(palette)
       return opened(palette, input.sessionId, { type: 'listing', search: { type: 'everything' } })
     case 'pick':
-      return opened(palette, input.sessionId, { type: 'listing', search: input.search }, 'inEffect')
+      return opened(palette, input.sessionId, { type: 'listing', search: input.search }, { select: 'inEffect' })
+    case 'askSessionName':
+      return prompting(palette, input.sessionId, { type: 'sessionName' }, input.suggestion)
+    case 'askTabTitle':
+      return prompting(palette, input.sessionId, { type: 'tabTitle', tabId: input.tabId }, input.suggestion)
+    case 'askWorkflowName':
+      return prompting(palette, input.sessionId, { type: 'workflowName' })
+    case 'askWorkflowValues': {
+      const { sessionId, workflow, placeholders } = input
+      return askedForNextValue(palette, sessionId, { type: 'workflowValue', workflow, placeholders, values: {} })
+    }
     case 'placeholder':
       return opened(palette, input.sessionId, { type: 'placeholder', enterRuns: input.enterRuns })
     case 'close':
       return palette.open ? closedAsEscaped(palette) : change(palette)
     case 'placeholderDone':
       return palette.open?.mode.type === 'placeholder' ? change(closedPalette(palette)) : change(palette)
-    default:
-      if (!palette.open || input.sessionId !== palette.sessionId) return change(palette)
-      if (palette.open.mode.type === 'placeholder') return placeholderInputTaken(palette, palette.open.mode, input)
-      return listingInputTaken(palette, palette.open, palette.open.mode, input)
+    default: {
+      const { open } = palette
+      if (!open || input.sessionId !== palette.sessionId) return change(palette)
+      if (open.mode.type === 'placeholder') return placeholderInputTaken(palette, open.mode, input)
+      if (open.mode.type === 'prompt') return promptInputTaken(palette, open, open.mode.asked, input)
+      return listingInputTaken(palette, open, open.mode, input)
+    }
   }
+}
+
+// The prompt in the Session's window, its input starting with the text given.
+function prompting (palette: CommandPalette, sessionId: SessionId, asked: Asked, text = ''): PaletteChange {
+  return opened(palette, sessionId, { type: 'prompt', asked }, { text })
+}
+
+// Asks for the next placeholder's value, or, with every value in, closes the palette and runs the Workflow.
+function askedForNextValue (palette: CommandPalette, sessionId: SessionId, value: WorkflowValue): PaletteChange {
+  if (nextPlaceholder(value)) return prompting(palette, sessionId, value)
+  const { palette: closed, actions } = palette.open ? closedAsEscaped(palette) : change(palette)
+  return change(closed, [...actions, { type: 'runWorkflow', name: value.workflow, values: value.values }])
+}
+
+// The first of the Workflow's placeholders still without a value.
+function nextPlaceholder ({ placeholders, values }: WorkflowValue) {
+  return placeholders.find(({ name }) => !Object.hasOwn(values, name))
 }
 
 // The palette with what core must carry out for it, nothing unless given.
@@ -290,33 +355,74 @@ function change (palette: CommandPalette, actions: CommandPaletteAction[] = []):
   return { palette, actions }
 }
 
-// Opening in another Session's window first closes the palette open in the first, as Escape does. A list taking the
-// place of a prompt or an Import in its own window drops what it waited for too; another prompt or Import doesn't.
+// Opening in another Session's window first closes the palette open in the first, as Escape does. A list or a prompt
+// taking the place of an Import in its own window drops what it waited for too; another Import doesn't. A prompt
+// replaced drops the values it was given.
 function opened (
   palette: CommandPalette,
   sessionId: SessionId,
   mode: PaletteMode,
-  select?: OpenPalette['select']
+  entering: Entering = {}
 ): PaletteChange {
   const elsewhere = palette.open && palette.sessionId !== sessionId
-  const replacesPrompt = palette.open?.mode.type === 'placeholder' && mode.type !== 'placeholder'
-  const { actions } = elsewhere || replacesPrompt ? closedAsEscaped(palette) : change(palette)
-  return change(inMode(palette, sessionId, mode, select), actions)
+  const replacesImport = palette.open?.mode.type === 'placeholder' && mode.type !== 'placeholder'
+  const { actions } = elsewhere || replacesImport ? closedAsEscaped(palette) : change(palette)
+  return change(inMode(palette, sessionId, mode, entering), actions)
 }
 
-// Closing a prompt or an Import without an answer drops what it waited for.
+// Closing an Import without an answer drops what it waited for; a prompt's values go with it.
 function closedAsEscaped (palette: CommandPalette): PaletteChange {
   const dropped: CommandPaletteAction[] = palette.open?.mode.type === 'placeholder' ? [{ type: 'dropPending' }] : []
   return change(closedPalette(palette), dropped)
 }
 
-// A prompt or an Import takes its own typing and Enter, but for a refused Import's Enter, which runs its App Action.
+// An Import takes its own typing and Enter, but for a refused Import's Enter, which runs its App Action.
 function placeholderInputTaken (palette: CommandPalette, mode: Placeholder, input: PaletteWindowInput): PaletteChange {
   if (input.type === 'paletteEscaped' || input.type === 'paletteClosed') return closedAsEscaped(palette)
   if (input.type === 'paletteEntered' && mode.enterRuns) {
     return change(closedPalette(palette), [{ type: 'runAppAction', action: mode.enterRuns }])
   }
   return change(palette)
+}
+
+// What a window input does while the palette asks: typing changes the answer, Enter gives it, and Escape closes the
+// prompt, as the window's closing does. It lists no rows to move through or click.
+function promptInputTaken (
+  palette: CommandPalette,
+  open: OpenPalette,
+  asked: Asked,
+  input: PaletteWindowInput
+): PaletteChange {
+  switch (input.type) {
+    case 'paletteTyped':
+      return change({ ...palette, open: { ...open, text: input.text } })
+    case 'paletteEntered':
+      return answered(palette, asked, open.text)
+    case 'paletteEscaped':
+    case 'paletteClosed':
+      return change(closedPalette(palette))
+    default:
+      return change(palette)
+  }
+}
+
+// What the answer typed does. An empty or blank Workflow name keeps the prompt, as does an empty value for a required
+// placeholder.
+function answered (palette: CommandPalette, asked: Asked, answer: string): PaletteChange {
+  switch (asked.type) {
+    case 'sessionName':
+      return change(closedPalette(palette), [{ type: 'renameSession', sessionId: palette.sessionId!, name: answer }])
+    case 'tabTitle':
+      return change(closedPalette(palette), [{ type: 'renameTab', tabId: asked.tabId, title: answer }])
+    case 'workflowName':
+      if (answer.trim() === '') return change(palette)
+      return change(closedPalette(palette), [{ type: 'newWorkflow', sessionId: palette.sessionId!, name: answer }])
+    case 'workflowValue': {
+      const { name, optional } = nextPlaceholder(asked)!
+      if (answer === '' && !optional) return change(palette)
+      return askedForNextValue(palette, palette.sessionId!, { ...asked, values: { ...asked.values, [name]: answer } })
+    }
+  }
 }
 
 // What a window input does while the palette lists rows: typing makes rows due, moving the selection previews,
@@ -355,7 +461,7 @@ function chosen (palette: CommandPalette, open: OpenPalette, mode: Listing, row:
   const result = open.results.at(row)
   if (row < 0 || !result || isCurrent(result) || result.type === 'settingNotice') return change(palette)
   if (result.type === 'build') return change(palette, [{ type: 'copy', text: result.copies }])
-  if (result.type === 'setting') return change(inMode(palette, palette.sessionId!, valuesOf(result.name), 'inEffect'))
+  if (result.type === 'setting') return change(inMode(palette, palette.sessionId!, valuesOf(result.name), { select: 'inEffect' }))
   const action = choosing(result)
   const actions = action ? [action] : []
   if (mode.setting !== undefined) return change(backToSettingsList(palette, mode.setting), actions)
@@ -369,7 +475,7 @@ function valuesOf (setting: string): Listing {
 
 // The settings list, the setting selected.
 function backToSettingsList (palette: CommandPalette, setting: string) {
-  return inMode(palette, palette.sessionId!, settingsList, { choice: setting })
+  return inMode(palette, palette.sessionId!, settingsList, { select: { choice: setting } })
 }
 
 // What choosing the result does.
@@ -439,18 +545,24 @@ function isCurrent (result: PaletteResult) {
   return 'current' in result && result.current
 }
 
-// The palette in a new mode in the Session's window, with nothing typed and no preview, its rows due, then selecting
-// what `select` says.
+// How a new mode starts: the text its input starts with, nothing unless given, and what to select once its rows are
+// built.
+interface Entering {
+  text?: string;
+  select?: OpenPalette['select'];
+}
+
+// The palette in a new mode in the Session's window, with no preview, its rows due.
 function inMode (
   palette: CommandPalette,
   sessionId: SessionId,
   mode: PaletteMode,
-  select?: OpenPalette['select']
+  { text = '', select }: Entering = {}
 ): CommandPalette {
   return {
     entry: palette.entry + 1,
     sessionId,
-    open: { mode, text: '', results: [], selected: 0, due: true, select, preview: {} },
+    open: { mode, text, results: [], selected: 0, due: true, select, preview: {} },
   }
 }
 
@@ -489,11 +601,30 @@ export function closedView (entry: number): PaletteView {
   return { shown: false, entry, rows: [], selected: 0 }
 }
 
-// The open palette's view. A setting's values are listed under its name, and a prompt or an Import has the input to
-// itself.
+// What the input shows while empty, for what's asked.
+function promptPlaceholder (asked: Asked) {
+  switch (asked.type) {
+    case 'sessionName':
+      return 'Session name'
+    case 'tabTitle':
+      return 'Tab title, or empty to follow the running program'
+    case 'workflowName':
+      return 'New Workflow name'
+    case 'workflowValue': {
+      const { name, optional } = nextPlaceholder(asked)!
+      return `${asked.workflow} › ${name}${optional ? ' (optional)' : ''}`
+    }
+  }
+}
+
+// The open palette's view. A setting's values are listed under its name, and a prompt lists no rows under what it asks.
+// An Import has the input to itself.
 function viewOf (entry: number, open: OpenPalette): PaletteView {
   const { mode, text, results, selected } = open
   if (mode.type === 'placeholder') return { shown: true, entry, rows: [], selected: 0 }
+  if (mode.type === 'prompt') {
+    return { shown: true, entry, input: { text, placeholder: promptPlaceholder(mode.asked), readOnly: false }, rows: [], selected: 0 }
+  }
   const placeholder = mode.setting ?? searchPlaceholders[mode.search.type]
   return {
     shown: true,

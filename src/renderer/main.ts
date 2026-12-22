@@ -27,13 +27,7 @@ import type { PaneId } from '../core/state'
 import { terminalInput } from '../core/terminal-keys'
 import { ansiColourNames, type ReadyThemeImport, type ThemeImport, themeImportRefusalMessage } from '../core/theme-import'
 import { type Colour, defaultTheme, type Theme } from '../core/themes'
-import type {
-  PalettePrompt,
-  SessionSwitcherView,
-  SessionView,
-  ShownWorkflowImport,
-  WindowSettings,
-} from '../core/window-messages'
+import type { SessionSwitcherView, SessionView, ShownWorkflowImport, WindowSettings } from '../core/window-messages'
 import { workflowImportRefusalMessage } from '../core/workflows'
 import type { BlindApi, WindowMessage } from '../shared/ipc'
 import { programLabel, type QuitPrompt, quitPromptText, quitSessionSummary } from '../shared/quit-prompt'
@@ -638,19 +632,9 @@ let selectedRow = 0
 // The entry of the core's last palette view: the input's text, placeholder and read-only flag are written only for a
 // new one, so a view arriving after newer typing leaves the input as typed.
 let paletteEntry: number | undefined
-// Set while the palette asks for a name or title instead of searching.
-let prompt: PalettePrompt | undefined
 // Set while the palette shows the Theme file or the Workflow an Import makes, to be saved, or why the Import was
 // refused.
 let shownImport: { of: 'theme'; shown: ThemeImport } | { of: 'workflow'; shown: ShownWorkflowImport } | undefined
-
-// What the input shows while it's empty, e.g. `PR review › extra (optional)` for a Workflow's optional placeholder.
-function promptPlaceholder (asked: PalettePrompt) {
-  if (asked.type === 'askSessionName') return 'Session name'
-  if (asked.type === 'askTabTitle') return 'Tab title, or empty to follow the running program'
-  if (asked.type === 'askWorkflowName') return 'New Workflow name'
-  return `${asked.workflow} › ${asked.placeholder}${asked.optional ? ' (optional)' : ''}`
-}
 
 // The mark before a Session's, Tab's or Pane's name, e.g. `Ⓣ`, under the commandPalette.kindMarkers setting.
 function kindMarkerElement (marker: KindMarker) {
@@ -714,9 +698,9 @@ function scrollToSelectedRow () {
   paletteList.children[selectedRow]?.scrollIntoView({ block: 'nearest' })
 }
 
-// Draws what the core says the palette shows. A new entry writes the input's text, placeholder and read-only flag; a
-// prompt or an Import, which comes with its own message, has none for it and shows itself. Opening the palette closes
-// the Activity Sidebar and the Overview.
+// Draws what the core says the palette shows. A new entry writes the input's text, placeholder and read-only flag,
+// selecting the text, so typing replaces a prompt's suggestion and Enter accepts it; an Import, which comes with its own
+// message, has none for it and shows itself. Opening the palette closes the Activity Sidebar and the Overview.
 function showPaletteView (view: PaletteView) {
   if (!view.shown) return closePalette()
   paletteRows = view.rows
@@ -726,16 +710,17 @@ function showPaletteView (view: PaletteView) {
   paletteEntry = view.entry
   if (!view.input) return
   if (newEntry) {
-    prompt = undefined
     leaveImport()
     paletteInput.value = view.input.text
     paletteInput.placeholder = view.input.placeholder
     paletteInput.readOnly = view.input.readOnly
   }
-  if (!palette.hidden) return
-  closeActivitySidebar()
-  closeOverview()
-  showPalette()
+  if (palette.hidden) {
+    closeActivitySidebar()
+    closeOverview()
+    showPalette()
+  }
+  if (newEntry) paletteInput.select()
 }
 
 // The Command Palette's position, as the main process last sent it, which may lie past the window's limits; and the
@@ -794,19 +779,6 @@ function showPalette () {
   placePalette()
   scrollToSelectedRow()
   paletteInput.focus()
-}
-
-// Offers the suggestion selected, so typing replaces it and Enter accepts it.
-function openPrompt (asked: PalettePrompt) {
-  prompt = asked
-  leaveImport()
-  paletteRows = []
-  renderPalette()
-  paletteInput.readOnly = false
-  paletteInput.placeholder = promptPlaceholder(asked)
-  paletteInput.value = 'suggestion' in asked ? asked.suggestion : ''
-  showPalette()
-  paletteInput.select()
 }
 
 // The input takes typing again, and the Import's panel goes.
@@ -941,7 +913,6 @@ function importRefusal ({ title, detail }: { title: string; detail: string }) {
 // Shows what an Import makes under its label, e.g. `Import Theme › name`, Enter saving it; or why the Import was
 // refused, Enter picking another file. Escape cancels either.
 function openImport (opened: NonNullable<typeof shownImport>, label: string, panel: (string | Node)[]) {
-  prompt = undefined
   shownImport = opened
   paletteRows = []
   renderPalette()
@@ -982,7 +953,6 @@ function answerImport () {
 function closePalette () {
   if (palette.hidden) return
   palette.hidden = true
-  prompt = undefined
   leaveImport()
   paletteDrag = undefined
   if (focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
@@ -996,26 +966,14 @@ function dismissPalette () {
   blind.send({ type: 'paletteClosed' })
 }
 
-// The typed text answers the prompt that was showing; `closePalette` clears it. A Workflow's required placeholder
-// answered empty, or a new Workflow's name answered blank, keeps its prompt open.
-function answerPrompt (shown: PalettePrompt) {
-  const answer = paletteInput.value
-  if (shown.type === 'askWorkflowValue' && !shown.optional && answer === '') return
-  if (shown.type === 'askWorkflowName' && answer.trim() === '') return
-  closePalette()
-  blind.send({ type: 'answerPalettePrompt', prompt: shown, answer })
-}
-
-// Every edit is sent as typed; the core's view brings the rows for it.
+// Every edit is sent as typed, in a prompt too; the core's view brings the rows for it.
 paletteInput.addEventListener('input', () => {
-  if (!prompt && !shownImport) blind.send({ type: 'paletteTyped', text: paletteInput.value })
+  if (!shownImport) blind.send({ type: 'paletteTyped', text: paletteInput.value })
 })
-// The arrow keys are caught only while rows are listed. Enter and Escape go to the core, which decides what they do,
-// but for a prompt's Enter, which sends the answer typed, and a ready Import's, which saves it.
+// The arrow keys are caught only while rows are listed, so in a prompt they move the input's caret. Enter and Escape go
+// to the core, which decides what they do, but for a ready Import's Enter, which saves it.
 paletteInput.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') blind.send({ type: 'paletteEscaped' })
-  else if (event.key === 'Enter' && prompt) answerPrompt(prompt)
-  else if (prompt) return
   else if (event.key === 'Enter' && shownImport) answerImport()
   else if (shownImport) return
   else if (event.key === 'ArrowDown' && paletteRows.length > 0) blind.send({ type: 'paletteMoved', step: 1 })
@@ -1376,11 +1334,6 @@ function handleWindowMessage (message: WindowMessage) {
       return movePaletteTo(message.position)
     case 'paletteView':
       return showPaletteView(message.view)
-    case 'askSessionName':
-    case 'askTabTitle':
-    case 'askWorkflowValue':
-    case 'askWorkflowName':
-      return openPrompt(message)
     case 'toggleActivitySidebar':
       return toggleActivitySidebar()
     case 'toggleOverview':

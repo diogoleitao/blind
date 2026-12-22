@@ -96,7 +96,6 @@ import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } f
 import {
   type CoreWindowMessage,
   type CoreWindowRequest,
-  type PalettePrompt,
   type SessionSwitcherRow,
   sessionViewOf,
   type ShownStep,
@@ -506,9 +505,6 @@ export function createCore ({
   let workflowImportToSave: ReadyWorkflowImport | undefined
   // The Workflows running, each in its own Tab.
   let workflowRuns: WorkflowRun[] = []
-  // The Workflow starting while the Command Palette asks for its values, in the Session the user started it in, with
-  // the values given so far; absent otherwise.
-  let workflowStart: { workflow: Workflow; sessionId: SessionId; values: Record<string, string> } | undefined
   // The Workflow waiting for the user to confirm it runs in the Current Tab, in that Tab, with its values; absent
   // otherwise.
   let workflowToConfirm: { workflow: Workflow; tabId: TabId; values: Record<string, string> } | undefined
@@ -1902,26 +1898,24 @@ export function createCore ({
     if (fileName !== undefined) emit({ type: 'openWorkflowFile', fileName })
   }
 
-  // A Workflow whose file went since it was listed starts nothing.
+  // The Command Palette asks for the Workflow's values in the Current Session's window, then runs it. A Workflow whose
+  // file went since it was listed starts nothing.
   function startWorkflow (name: string) {
-    const workflow = workflows.find((candidate) => candidate.name === name)
+    const workflow = workflowNamed(name)
     const sessionId = state.currentSessionId
     if (!workflow || sessionId === undefined) return
-    workflowStart = { workflow, sessionId, values: {} }
-    askNextWorkflowValue()
+    changePalette({ type: 'askWorkflowValues', sessionId, workflow: name, placeholders: placeholdersOf(workflow) })
   }
 
-  // Asks for the first placeholder still without a value; with every value in, runs the Workflow.
-  function askNextWorkflowValue () {
-    if (!workflowStart) return
-    const { workflow, sessionId, values } = workflowStart
-    const next = placeholdersOf(workflow).find(({ name }) => !Object.hasOwn(values, name))
-    if (next) {
-      const { name: placeholder, optional } = next
-      return showInPalette(sessionId, { type: 'askWorkflowValue', workflow: workflow.name, placeholder, optional })
-    }
-    workflowStart = undefined
-    runWorkflow(workflow, values)
+  // A Workflow whose file went while its values were asked for runs nothing.
+  function runWorkflowNamed (name: string, values: Record<string, string>) {
+    const workflow = workflowNamed(name)
+    if (workflow) runWorkflow(workflow, values)
+  }
+
+  // The Workflow of the name, as the workflows folder was last read; absent once its file went.
+  function workflowNamed (name: string) {
+    return workflows.find((candidate) => candidate.name === name)
   }
 
   // Starts the Workflow with its values filled in: in a new Tab, opened as New Tab opens one, or in the Current Tab, as
@@ -2079,7 +2073,7 @@ export function createCore ({
     renameSession: (tab, text) => {
       const sessionId = sessionIdOf(tab)
       if (text !== undefined) return renameSessionTo(sessionId, text)
-      showInPalette(sessionId, { type: 'askSessionName', suggestion: appActionSuggestions.renameSession(tab) })
+      changePalette({ type: 'askSessionName', sessionId, suggestion: appActionSuggestions.renameSession(tab) })
     },
     setSessionRoot: setSessionRootFrom,
     clearSessionRoot: (tab) => clearSessionRootOf(sessionIdOf(tab)),
@@ -2088,7 +2082,12 @@ export function createCore ({
     newTab: (tab) => openNewTab(sessionIdOf(tab)),
     renameTab: (tab, text) => {
       if (text !== undefined) return renameTabTo(tab.id, text)
-      showInPalette(sessionIdOf(tab), { type: 'askTabTitle', tabId: tab.id, suggestion: appActionSuggestions.renameTab(tab) })
+      changePalette({
+        type: 'askTabTitle',
+        sessionId: sessionIdOf(tab),
+        tabId: tab.id,
+        suggestion: appActionSuggestions.renameTab(tab),
+      })
     },
     clearTabTitle: (tab) => updateTab(tab.id, clearTitle),
     hideTab: hideTabNow,
@@ -2115,7 +2114,7 @@ export function createCore ({
     editWorkflow: (tab) => {
       if (workflows.length > 0) pickInPalette(tab, { type: 'workflows', edit: true })
     },
-    newWorkflow: (tab) => showInPalette(sessionIdOf(tab), { type: 'askWorkflowName' }),
+    newWorkflow: (tab) => changePalette({ type: 'askWorkflowName', sessionId: sessionIdOf(tab) }),
     importWorkflow: (tab) => emit({ type: 'pickWorkflowImport', sessionId: sessionIdOf(tab) }),
     copy: (tab) => sendToWindow(sessionIdOf(tab), { type: 'copy' }),
     paste: (tab) => emit({ type: 'paste', sessionId: sessionIdOf(tab) }),
@@ -2183,17 +2182,6 @@ export function createCore ({
     updatePaneActivity(paneId, (pane) => (pane.records.includes(id) ? pane : { ...pane, records: [...pane.records, id] }))
   }
 
-  // The value typed for the placeholder the Command Palette asked about. An empty value for a required placeholder asks
-  // again. Once every value is in, the Workflow runs.
-  function workflowValueAnswered (value: string) {
-    if (!workflowStart) return
-    const next = placeholdersOf(workflowStart.workflow).find(({ name }) => !Object.hasOwn(workflowStart!.values, name))
-    if (next && (value !== '' || next.optional)) {
-      workflowStart = { ...workflowStart, values: { ...workflowStart.values, [next.name]: value } }
-    }
-    askNextWorkflowValue()
-  }
-
   // The name typed for a new Workflow, over the Session's window. Creates its Workflow file, named after it in
   // snake_case, from an example, to be opened; a name that makes no file name, or clashes with a Workflow's name or a
   // file's, creates nothing and says why.
@@ -2203,22 +2191,6 @@ export function createCore ({
       return sendToWindow(sessionId, { type: 'showBanner', text: newWorkflowRefusalBannerText(name, made) })
     }
     emit({ type: 'createWorkflowFile', fileName: made.fileName, text: made.text })
-  }
-
-  // The answer typed for the prompt the Command Palette showed over the Session's window.
-  function palettePromptAnswered (sessionId: SessionId, prompt: PalettePrompt, answer: string) {
-    switch (prompt.type) {
-      case 'askSessionName':
-        return renameSessionTo(sessionId, answer)
-      case 'askTabTitle':
-        return renameTabTo(prompt.tabId, answer)
-      case 'askWorkflowName':
-        return newWorkflowNamed(sessionId, answer)
-      case 'askWorkflowValue':
-        return workflowValueAnswered(answer)
-      default:
-        return prompt satisfies never
-    }
   }
 
   const windowRequestHandlers: WindowRequestHandlers = {
@@ -2240,11 +2212,6 @@ export function createCore ({
     paletteEscaped: command((sessionId) => changePalette({ type: 'paletteEscaped', sessionId })),
     paletteClosed: command((sessionId) => changePalette({ type: 'paletteClosed', sessionId })),
     paletteRowClicked: command((sessionId, { row }) => changePalette({ type: 'paletteRowClicked', sessionId, row })),
-    // The prompt closes before its answer is taken, which may ask for another.
-    answerPalettePrompt: command((sessionId, { prompt, answer }) => {
-      changePalette({ type: 'placeholderDone' })
-      palettePromptAnswered(sessionId, prompt, answer)
-    }),
     // The Theme file joins the Themes once the themes folder is read again, and changes neither the Theme in effect nor
     // the theme setting.
     saveThemeImport: command(() => {
@@ -2307,11 +2274,11 @@ export function createCore ({
     changePalette({ type: 'pick', sessionId: sessionIdOf(tab), search })
   }
 
-  // Shows a prompt or an Import in the Command Palette over the Session's window, through its own message, Enter running
-  // the App Action given, if any.
+  // Shows an Import in the Command Palette over the Session's window, through its own message, Enter running the App
+  // Action given, if any.
   function showInPalette (
     sessionId: SessionId,
-    message: PalettePrompt | Extract<CoreWindowMessage, { type: 'showThemeImport' | 'showWorkflowImport' }>,
+    message: Extract<CoreWindowMessage, { type: 'showThemeImport' | 'showWorkflowImport' }>,
     enterRuns?: PaletteAction
   ) {
     changePalette({ type: 'placeholder', sessionId, enterRuns })
@@ -2319,9 +2286,10 @@ export function createCore ({
   }
 
   // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused; runs an App
-  // Action on the Current Session; chooses a Theme, menu bar icon, Activity sound or setting's value; starts a Workflow
-  // or opens its file; copies what a part of the Build holds, telling the palette's window; plays a sound the palette
-  // previews, whatever the activity.ring setting says; or drops what a prompt or an Import closed unanswered waited for.
+  // Action on the Current Session; chooses a Theme, menu bar icon, Activity sound or setting's value; starts a Workflow,
+  // runs it with its values, or opens its file; copies what a part of the Build holds, telling the palette's window;
+  // plays a sound the palette previews, whatever the activity.ring setting says; renames a Session or a Tab with the
+  // answer typed; makes a new Workflow of the name typed; or drops what an Import closed unanswered waited for.
   function carryOutPaletteAction (action: CommandPaletteAction) {
     switch (action.type) {
       case 'jumpToSession':
@@ -2349,8 +2317,15 @@ export function createCore ({
         return sendToWindow(palette.sessionId!, { type: 'showCopyBanner' })
       case 'playActivitySound':
         return emit({ type: 'playActivitySound', sound: action.sound })
+      case 'renameSession':
+        return renameSessionTo(action.sessionId, action.name)
+      case 'renameTab':
+        return renameTabTo(action.tabId, action.title)
+      case 'newWorkflow':
+        return newWorkflowNamed(action.sessionId, action.name)
+      case 'runWorkflow':
+        return runWorkflowNamed(action.name, action.values)
       case 'dropPending':
-        workflowStart = undefined
         workflowImportToSave = undefined
         themeImportToSave = undefined
         return

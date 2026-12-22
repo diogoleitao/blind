@@ -61,15 +61,6 @@ export type ShownWorkflowImport =
   | { type: 'ready'; name: string; fileName: string; steps: ShownStep[] }
   | RefusedWorkflowImport
 
-// What the Command Palette asks for in place of a search, each answered with `answerPalettePrompt`, which echoes it: the
-// Session's name, offering `suggestion`; the title of a Tab in the Session, offering `suggestion`; the value of one of
-// the placeholders of the Workflow starting; or a new Workflow's name.
-export type PalettePrompt =
-  | { type: 'askSessionName'; suggestion: string }
-  | { type: 'askTabTitle'; tabId: TabId; suggestion: string }
-  | { type: 'askWorkflowValue'; workflow: string; placeholder: string; optional: boolean }
-  | { type: 'askWorkflowName' }
-
 // What the core tells one Session's window: what it draws, the settings it follows, the Theme in effect, and where the
 // Command Palette sits; and what to do or show over it.
 export type CoreWindowMessage =
@@ -79,7 +70,6 @@ export type CoreWindowMessage =
   | { type: 'palettePosition'; position: number }
   // What the Command Palette shows in this window, sent after every change to it.
   | { type: 'paletteView'; view: PaletteView }
-  | PalettePrompt
   // Opens the Activity Sidebar, or closes it.
   | { type: 'toggleActivitySidebar' }
   // Opens the Overview, or closes it.
@@ -121,8 +111,6 @@ export type CoreWindowRequest =
   | { type: 'paletteClosed' }
   // A row the Command Palette draws was pressed, by its position.
   | { type: 'paletteRowClicked'; row: number }
-  // The text typed for the prompt the Command Palette showed, echoing the prompt.
-  | { type: 'answerPalettePrompt'; prompt: PalettePrompt; answer: string }
   // Saves the Theme file the Command Palette showed.
   | { type: 'saveThemeImport' }
   // Saves the Workflow file the Command Palette showed.

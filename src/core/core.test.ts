@@ -192,12 +192,6 @@ function sessionOfPane (core: Core, paneId: PaneId) {
   return sessionWithPane(core.state(), paneId)?.id ?? currentSession(core)
 }
 
-// The Session whose window shows the Tab.
-function sessionOfTab (core: Core, tabId: TabId) {
-  const session = core.state().sessions.find((candidate) => candidate.tabs.some((tab) => tab.id === tabId))
-  return session?.id ?? currentSession(core)
-}
-
 // Each of these sends the core what a Session's window sends it, as the window would.
 
 function focusPane (core: Core, paneId: PaneId) {
@@ -236,34 +230,60 @@ function choosePaletteResult (core: Core, row: PaletteRow) {
   core.windowRequested(currentSession(core), { type: 'paletteRowClicked', row: index })
 }
 
-// Answers the prompt for the Session's name in the Session's window.
+// Renames the Session, which must be the Current Session, as the user does: Rename Session from the Command Palette,
+// then the name typed in the prompt and Enter.
 function renameSession (core: Core, sessionId: SessionId, name: string) {
-  core.windowRequested(sessionId, {
-    type: 'answerPalettePrompt',
-    prompt: { type: 'askSessionName', suggestion: '' },
-    answer: name,
-  })
+  if (sessionId !== currentSession(core)) throw new Error(`${sessionId} isn't the Current Session to rename`)
+  runAppAction(core, 'renameSession')
+  answerPrompt(core, name)
 }
 
-// Answers the prompt for the Tab's title in its Session's window.
+// Renames the Tab, which must be the Current Tab, as the user does: Rename Tab from the Command Palette, then the title
+// typed in the prompt and Enter.
 function renameTab (core: Core, tabId: TabId, title: string) {
-  core.windowRequested(sessionOfTab(core, tabId), {
-    type: 'answerPalettePrompt',
-    prompt: { type: 'askTabTitle', tabId, suggestion: '' },
-    answer: title,
-  })
+  if (tabId !== focusedTabId(core)) throw new Error(`${tabId} isn't the Current Tab to rename`)
+  runAppAction(core, 'renameTab')
+  answerPrompt(core, title)
 }
 
-// Answers the prompt for a new Workflow's name in the Session's window.
+// Names a new Workflow in the Session, which must be the Current Session, as the user does: New Workflow from the
+// Command Palette, then the name typed in the prompt and Enter.
 function nameNewWorkflow (core: Core, sessionId: SessionId, name: string) {
-  core.windowRequested(sessionId, { type: 'answerPalettePrompt', prompt: { type: 'askWorkflowName' }, answer: name })
+  if (sessionId !== currentSession(core)) throw new Error(`${sessionId} isn't the Current Session`)
+  runAppAction(core, 'newWorkflow')
+  answerPrompt(core, name)
 }
 
-// Answers the last placeholder prompt the core sent, in the window it sent it to.
+// Types the answer in the prompt the Command Palette shows over the Current Session's window, then presses Enter.
+function answerPrompt (core: Core, answer: string) {
+  typeInPalette(core, answer)
+  enterInPalette(core)
+}
+
+// Types the value in the prompt for a Workflow's placeholder, as `answerPrompt` does.
 function answerWorkflowValue (core: Core, value: string) {
-  const asked = sentOfType(recordedWindowMessages.get(core)!, 'askWorkflowValue').at(-1)
-  if (!asked) throw new Error('The core asked for no placeholder value')
-  core.windowRequested(asked.sessionId, { type: 'answerPalettePrompt', prompt: asked.message, answer: value })
+  answerPrompt(core, value)
+}
+
+// What each prompt's input shows while it's empty.
+const sessionNamePrompt = 'Session name'
+const tabTitlePrompt = 'Tab title, or empty to follow the running program'
+const workflowNamePrompt = 'New Workflow name'
+
+// The prompt the Command Palette shows over the Session's window, the Current Session's unless given, as its view last
+// drew it: what it asks, by its input's placeholder, the text in its input, the suggestion until something is typed,
+// and its entry. Absent while it shows none: a prompt lists no rows.
+function promptShown (core: Core, sessionId?: SessionId) {
+  const view = paletteView(core, sessionId)
+  if (!view?.shown || !view.input || view.rows.length > 0) return undefined
+  return { asks: view.input.placeholder, text: view.input.text, entry: view.entry }
+}
+
+// What the prompt the Command Palette shows asks and the text in its input, as `promptShown` gives them, without its
+// entry; absent while it shows none.
+function prompted (core: Core, sessionId?: SessionId) {
+  const shown = promptShown(core, sessionId)
+  return shown && { asks: shown.asks, text: shown.text }
 }
 
 // Moves the selection of the Command Palette listing the Themes to the Theme, opening it first if it lists none.
@@ -630,6 +650,7 @@ describe("an Unnamed Session's label", () => {
     runAppAction(core, 'newSession')
     const [first, second, third] = core.state().sessions
 
+    chooseSession(core, first.id)
     renameSession(core, first.id, 'api')
     runAppAction(core, 'newSession')
 
@@ -675,10 +696,10 @@ describe("the Tab bar's Session label", () => {
 
   it("shows a Session's name once it's renamed or named by setting its Root directory", () => {
     const { core, shellHost } = startCore()
+    renameSession(core, currentSession(core), 'api')
     runAppAction(core, 'newSession')
     const [first, second] = core.state().sessions
 
-    renameSession(core, first.id, 'api')
     shellHost.changeWorkingDirectory(second.tabs[0].panes[0].id, '/Users/me/code/web')
     runAppAction(core, 'setSessionRoot')
 
@@ -708,7 +729,10 @@ describe('cycling the Current Session', () => {
     const started = startCore()
     const { core } = started
     runAppAction(core, 'newSession')
-    renameSession(core, core.state().sessions[0].id, 'zed')
+    const [zed, second] = core.state().sessions
+    chooseSession(core, zed.id)
+    renameSession(core, zed.id, 'zed')
+    chooseSession(core, second.id)
     for (const name of [undefined, 'api', 'web']) {
       runAppAction(core, 'newSession')
       if (name) renameSession(core, core.state().sessions.at(-1)!.id, name)
@@ -2408,13 +2432,14 @@ describe('renaming a Tab', () => {
     const { core, effects, windowMessages, sessionId, tabId } = startWithVim()
 
     chooseAction(core, 'Rename Tab')
-    renameTab(core, tabId, 'notes')
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'vim' })
+    answerPrompt(core, 'notes')
+    expect(paletteShows(core, sessionId)).toBe(false)
+    expect(tabView(core, tabId).title).toBe('notes')
     chooseAction(core, 'Rename Tab')
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'notes' })
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'vim' } },
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'notes' } },
-    ])
+    expect(toldWindows(windowMessages)).toEqual([])
     expect(effects).toEqual([])
   })
 
@@ -2461,29 +2486,27 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
   }
 
   it("suggests Claude Code's title, without its status glyph", () => {
-    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, paneId } = startRunning('claude')
 
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'triage-39' } },
-    ])
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'triage-39' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it("leaves out any other program's title by default", () => {
-    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('nvim')
+    const { core, shellHost, windowMessages, sessionId, paneId } = startRunning('nvim')
 
     shellHost.setTitle(paneId, 'notes.md')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'nvim' } },
-    ])
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'nvim' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it("set to all, suggests any program's title", () => {
-    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning(
+    const { core, shellHost, windowMessages, sessionId, paneId } = startRunning(
       'nvim',
       '{ "tab": { "renameSuggestion": "all" } }'
     )
@@ -2491,9 +2514,8 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     shellHost.setTitle(paneId, 'notes.md')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'notes.md' } },
-    ])
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'notes.md' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it('is claude by default', () => {
@@ -2518,34 +2540,31 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     shellHost.changeRunningProgram(tab.panes[0].id, 'htop')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId: session.id, message: { type: 'askTabTitle', tabId: tab.id, suggestion: 'htop' } },
-    ])
+    expect(prompted(core, session.id)).toEqual({ asks: tabTitlePrompt, text: 'htop' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it('drops the title once its program stops, even when the same program starts again', () => {
-    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, paneId } = startRunning('claude')
 
     shellHost.setTitle(paneId, '✳ triage-39')
     shellHost.changeRunningProgram(paneId, undefined)
     shellHost.changeRunningProgram(paneId, 'claude')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'claude' } },
-    ])
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'claude' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it('drops the title the program clears', () => {
-    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, paneId } = startRunning('claude')
 
     shellHost.setTitle(paneId, '✳ triage-39')
     shellHost.setTitle(paneId, '')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'claude' } },
-    ])
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'claude' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it("changes no state when only Claude Code's status glyph turns", () => {
@@ -2574,21 +2593,19 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'triage-39' } },
-    ])
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'triage-39' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it("takes the focused Pane's title alone", () => {
-    const { core, shellHost, windowMessages, sessionId, tabId, paneId } = startRunning('claude')
+    const { core, shellHost, windowMessages, sessionId, paneId } = startRunning('claude')
 
     runAppAction(core, 'splitPaneVertically')
     shellHost.setTitle(paneId, '✳ triage-39')
     chooseAction(core, 'Rename Tab')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askTabTitle', tabId, suggestion: 'me' } },
-    ])
+    expect(prompted(core, sessionId)).toEqual({ asks: tabTitlePrompt, text: 'me' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it('brings no title back on Restore', () => {
@@ -2599,12 +2616,8 @@ describe("the Rename Tab suggestion from a Pane's Program Title", () => {
     const after = startCore(before.stateStore, config)
     chooseAction(after.core, 'Rename Tab')
 
-    expect(toldWindows(after.windowMessages)).toEqual([
-      {
-        sessionId: before.sessionId,
-        message: { type: 'askTabTitle', tabId: before.tabId, suggestion: 'me' },
-      },
-    ])
+    expect(prompted(after.core, before.sessionId)).toEqual({ asks: tabTitlePrompt, text: 'me' })
+    expect(toldWindows(after.windowMessages)).toEqual([])
   })
 })
 
@@ -4305,11 +4318,12 @@ describe('renaming a Session', () => {
 
     chooseAction(core, 'Rename Session')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId, message: { type: 'askSessionName', suggestion: 'somewhere' } },
-    ])
-    expect(paletteView(core, sessionId)).toMatchObject({ shown: true, rows: [] })
-    expect(paletteView(core, sessionId)).not.toHaveProperty('input')
+    expect(paletteView(core, sessionId)).toMatchObject({
+      shown: true,
+      input: { text: 'somewhere', placeholder: sessionNamePrompt, readOnly: false },
+      rows: [],
+    })
+    expect(toldWindows(windowMessages)).toEqual([])
     expect(effects).toEqual([])
   })
 
@@ -4334,9 +4348,8 @@ describe('renaming a Session', () => {
 
     chooseAction(core, 'Rename Session')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId: unnamed, message: { type: 'askSessionName', suggestion: 'api 3' } },
-    ])
+    expect(prompted(core, unnamed)).toEqual({ asks: sessionNamePrompt, text: 'api 3' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it("suggests the Session's own name without a number", () => {
@@ -4347,9 +4360,8 @@ describe('renaming a Session', () => {
 
     chooseAction(core, 'Rename Session')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId: session.id, message: { type: 'askSessionName', suggestion: 'api' } },
-    ])
+    expect(prompted(core, session.id)).toEqual({ asks: sessionNamePrompt, text: 'api' })
+    expect(toldWindows(windowMessages)).toEqual([])
   })
 
   it('gives a name another Session holds the next free number, keeping names unique', () => {
@@ -4362,6 +4374,7 @@ describe('renaming a Session', () => {
 
   it("keeps a Session's name when it's renamed to the name it already has", () => {
     const { core } = startWithTakenNames()
+    chooseSession(core, core.state().sessions[1].id)
 
     renameSession(core, core.state().sessions[1].id, 'api 2')
 
@@ -4979,7 +4992,9 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
     it('on quitting, passes the Current Session on to the most recently used Open Session left', () => {
       const before = startDeleting()
       const { core, clock, other } = before
+      chooseSession(core, other)
       renameSession(core, other, 'api')
+      clock.advance(1_000)
       runAppAction(core, 'newSession')
       const web = core.state().sessions[2].id
       renameSession(core, web, 'web')
@@ -5032,7 +5047,9 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
     it('quits without asking when quitting deletes none', () => {
       const { core, effects, sessionId, other } = startDeleting()
       renameSession(core, sessionId, 'api')
+      chooseSession(core, other)
       renameSession(core, other, 'web')
+      effects.length = 0
 
       core.quitRequested()
 
@@ -5041,6 +5058,7 @@ describe('the setting for closing Sessions with neither a name nor a Root direct
 
     it('on quitting, ends the Shells of the Sessions it deletes alone', () => {
       const { core, shellHost, other, paneIds } = startDeleting()
+      chooseSession(core, other)
       renameSession(core, other, 'web')
 
       core.quitConfirmed()
@@ -5190,9 +5208,12 @@ describe('the Command Palette', () => {
   })
 
   it('searches with `ss ` the Open Sessions best match first, keeping cycle order on ties', () => {
-    const { core, web, api } = startWithPaletteSessions()
-    renameSession(core, api, 'docs')
-    renameSession(core, web, 'ops')
+    const { core, web, api, unnamed } = startWithPaletteSessions()
+    for (const [sessionId, name] of [[api, 'docs'], [web, 'ops']]) {
+      chooseSession(core, sessionId)
+      renameSession(core, sessionId, name)
+    }
+    chooseSession(core, unnamed)
 
     expect(summarize(searchPalette(core, 'ss o'))).toEqual([
       'session ops',
@@ -5959,14 +5980,14 @@ describe('the Command Palette', () => {
   })
 
   it('draws no rows anew while it shows, as the app changes under it, until something is typed', () => {
-    const { core, api } = startWithPaletteSessions()
+    const { core, shellHost, unnamed } = startWithPaletteSessions()
     const before = searchPalette(core, 'ss ')
 
-    renameSession(core, api, 'docs')
+    shellHost.changeWorkingDirectory(sessionView(core, unnamed).tabs[0].panes[0].paneId, '/tmp')
 
     expect(paletteRows(core)).toBe(before)
     typeInPalette(core, 'ss ')
-    expect(summarize(paletteRows(core))).toContain('session docs')
+    expect(summarize(paletteRows(core))).toContain('session Session 1 (/tmp)')
   })
 
   describe('one at a time', () => {
@@ -6388,8 +6409,11 @@ describe('Activity', () => {
       const started = startCore()
       for (let count = 1; count < 5; count += 1) runAppAction(started.core, 'newSession')
       const sessions = started.core.state().sessions
-      renameSession(started.core, sessions[0].id, 'web')
-      renameSession(started.core, sessions[2].id, 'api')
+      for (const [session, name] of [[sessions[0], 'web'], [sessions[2], 'api']] as const) {
+        chooseSession(started.core, session.id)
+        renameSession(started.core, session.id, name)
+      }
+      chooseSession(started.core, sessions[4].id)
       const [web, second, api, fourth] = sessions.map((session) => session.tabs[0].panes[0].id)
       return { ...started, web, second, api, fourth, current: sessions[4].id }
     }
@@ -6942,7 +6966,9 @@ describe('the Overview', () => {
     runAppAction(core, 'newTab', blind.sessionId)
     expect(overview(core)).toEqual(['blind', '  editor', '  me', 'infra', '  terraform'])
 
+    choosePaletteResult(core, searchPalette(core, 'tt editor').find((row) => typeOfRow(row) === 'tab')!)
     renameTab(core, blind.tabIds[0], 'vim')
+    runAppAction(core, 'focusTab2', blind.sessionId)
     runAppAction(core, 'hideTab', blind.sessionId)
     expect(overview(core)).toEqual(['blind', '  vim', '  me (hidden)', 'infra', '  terraform'])
 
@@ -6951,6 +6977,7 @@ describe('the Overview', () => {
     runAppAction(core, 'closePane', blind.sessionId)
     expect(overview(core)).toEqual(['blind', '  vim', 'infra', '  terraform'])
 
+    chooseSession(core, infra.sessionId)
     renameSession(core, infra.sessionId, 'api')
     runAppAction(core, 'newSession')
     expect(overview(core)).toEqual(['api', '  terraform', 'blind', '  vim', 'Session 1 (~)', '  me'])
@@ -7808,22 +7835,15 @@ describe('Workflows', () => {
       const { core, effects, windowMessages, sessionId } = started
 
       startWorkflow(core, 'PR review')
-      expect(toldWindows(windowMessages)).toEqual([
-        {
-          sessionId,
-          message: { type: 'askWorkflowValue', workflow: 'PR review', placeholder: 'id', optional: false },
-        },
-      ])
+      expect(prompted(core, sessionId)).toEqual({ asks: 'PR review › id', text: '' })
       expect(core.state().sessions[0].tabs).toHaveLength(1)
       answerWorkflowValue(core, '123')
-      expect(toldWindows(windowMessages).at(-1)).toEqual({
-        sessionId,
-        message: { type: 'askWorkflowValue', workflow: 'PR review', placeholder: 'extra', optional: true },
-      })
+      expect(prompted(core, sessionId)).toEqual({ asks: 'PR review › extra (optional)', text: '' })
       expect(core.state().sessions[0].tabs).toHaveLength(1)
       answerWorkflowValue(core, 'focus on tests')
 
-      expect(toldWindows(windowMessages)).toHaveLength(2)
+      expect(paletteShows(core, sessionId)).toBe(false)
+      expect(toldWindows(windowMessages)).toEqual([])
       expect(effects).toEqual([])
       expect(typeEverything(started)).toEqual(['claude -n review-pr-123 {id}\r', '/review pr 123 focus on tests\r'])
     })
@@ -7842,13 +7862,12 @@ describe('Workflows', () => {
       const { core, windowMessages, sessionId } = startWithWorkflows(undefined, review)
 
       startWorkflow(core, 'PR review')
+      const asked = promptShown(core, sessionId)
       answerWorkflowValue(core, '')
 
-      const asked = {
-        sessionId,
-        message: { type: 'askWorkflowValue', workflow: 'PR review', placeholder: 'id', optional: false },
-      }
-      expect(toldWindows(windowMessages)).toEqual([asked, asked])
+      expect(asked).toMatchObject({ asks: 'PR review › id', text: '' })
+      expect(promptShown(core, sessionId)).toEqual(asked)
+      expect(toldWindows(windowMessages)).toEqual([])
       expect(core.state().sessions[0].tabs).toHaveLength(1)
     })
 
@@ -7993,7 +8012,8 @@ describe('Workflows', () => {
       answerWorkflowValue(core, '123')
 
       expect(core.state().sessions[0].tabs[1].title).toBe('review 123')
-      expect(sentOfType(windowMessages, 'askTabTitle')).toEqual([])
+      expect(paletteShows(core)).toBe(false)
+      expect(toldWindows(windowMessages)).toEqual([])
     })
 
     it("titles the Tab with Claude Code's Program Title once it's set, for Rename Tab with no text", () => {
@@ -8019,7 +8039,8 @@ describe('Workflows', () => {
       shellHost.setTitle(pane, '✳ review-pr-123')
 
       expect(core.state().sessions[0].tabs[1].title).toBe('review-pr-123')
-      expect(sentOfType(windowMessages, 'askTabTitle')).toEqual([])
+      expect(paletteShows(core)).toBe(false)
+      expect(toldWindows(windowMessages)).toEqual([])
     })
 
     it('titles the Tab with the Program Title of the Pane it waited on, after the user focuses another', () => {
@@ -8129,7 +8150,8 @@ describe('Workflows', () => {
       answerWorkflowValue(core, 'review')
 
       expect(core.state().sessions[0].name).toBe('blind review')
-      expect(sentOfType(windowMessages, 'askSessionName')).toEqual([])
+      expect(paletteShows(core)).toBe(false)
+      expect(toldWindows(windowMessages)).toEqual([])
     })
 
     it('takes any program\'s Program Title with tab.renameSuggestion all', () => {
@@ -8220,7 +8242,8 @@ describe('Workflows', () => {
 
       chooseAction(core, 'New Workflow')
 
-      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'askWorkflowName' } }])
+      expect(prompted(core, sessionId)).toEqual({ asks: workflowNamePrompt, text: '' })
+      expect(toldWindows(windowMessages)).toEqual([])
       expect(effects).toEqual([])
     })
 
