@@ -13,9 +13,9 @@ import { type ActivitySidebarRow, movedSelection, selectionAfter } from '../core
 import { isNotification, notificationOscs, programStatus, programStatusSupported } from '../core/attention'
 import { clearScreen } from '../core/clear-screen'
 import { mixColours, withOpacity } from '../core/colours'
+import type { KindMarker, PaletteRow, PaletteView } from '../core/command-palette'
 import { defaultSettings } from '../core/config'
-import type { KindMarker, PaletteResult, QuitSession } from '../core/core'
-import { invalidMark } from '../core/editable-settings'
+import type { QuitSession } from '../core/core'
 import { matchCountText } from '../core/find-in-pane'
 import { isSessionCycleKey, type KeyPress } from '../core/key-bindings'
 import type { PaneRect } from '../core/layout'
@@ -632,36 +632,17 @@ const palette = document.getElementById('palette')!
 const paletteInput = document.getElementById('palette-input') as HTMLInputElement
 const paletteList = document.getElementById('palette-results')!
 const paletteImport = document.getElementById('palette-import')!
-let paletteResults: PaletteResult[] = []
-let selectedResult = 0
-// Counts searches, so that results arriving after a newer search's are dropped.
-let searchCount = 0
-// Settles once the latest search's results are shown, so Enter never chooses from a list typing has outdated.
-let latestSearch = Promise.resolve()
+// The rows the palette draws and the one selected, as the core's palette view last said.
+let paletteRows: PaletteRow[] = []
+let selectedRow = 0
+// The entry of the core's last palette view: the input's text, placeholder and read-only flag are written only for a
+// new one, so a view arriving after newer typing leaves the input as typed.
+let paletteEntry: number | undefined
 // Set while the palette asks for a name or title instead of searching.
 let prompt: PalettePrompt | undefined
-// Set while the palette lists the Themes, the menu bar icons or the Activity sounds instead of searching, each selected
-// one previewed, or lists the Build, the Workflows to start or to edit, the settings or a setting's values.
-let picking:
-  | 'theme'
-  | 'menuBarIcon'
-  | 'activitySound'
-  | 'build'
-  | 'workflow'
-  | 'workflowToEdit'
-  | 'setting'
-  | 'settingValue'
-  | undefined
-// The setting whose values the palette lists, chosen from the settings list, which choosing a value or Escape goes back
-// to; absent otherwise.
-let settingPicked: string | undefined
 // Set while the palette shows the Theme file or the Workflow an Import makes, to be saved, or why the Import was
 // refused.
 let shownImport: { of: 'theme'; shown: ThemeImport } | { of: 'workflow'; shown: ShownWorkflowImport } | undefined
-// The choice the next results select, once: the one in effect when the palette started listing them.
-let choiceToSelect: string | undefined
-// The choice the picker last previewed, starting at the one in effect.
-let previewedChoice: string | undefined
 
 // What the input shows while it's empty, e.g. `PR review › extra (optional)` for a Workflow's optional placeholder.
 function promptPlaceholder (asked: PalettePrompt) {
@@ -669,50 +650,6 @@ function promptPlaceholder (asked: PalettePrompt) {
   if (asked.type === 'askTabTitle') return 'Tab title, or empty to follow the running program'
   if (asked.type === 'askWorkflowName') return 'New Workflow name'
   return `${asked.workflow} › ${asked.placeholder}${asked.optional ? ' (optional)' : ''}`
-}
-
-const resultKinds: Record<PaletteResult['type'], string> = {
-  session: 'Session',
-  tab: 'Tab',
-  pane: 'Pane',
-  action: 'Action',
-  theme: 'Theme',
-  menuBarIcon: 'Menu Bar Icon',
-  activitySound: 'Activity Sound',
-  build: 'Build',
-  workflow: 'Workflow',
-  setting: 'Setting',
-  settingValue: 'Value',
-  settingNotice: '',
-}
-
-// Whether the result is the Current Session, Current Tab or Current Pane, which can be selected but not chosen.
-function isCurrent (result: PaletteResult) {
-  return 'current' in result && result.current
-}
-
-// Whether the result says why nothing can be chosen, which can be selected but not chosen.
-function isNotice (result: PaletteResult) {
-  return result.type === 'settingNotice'
-}
-
-// Whether the result is a Hidden Tab or one of its Panes.
-function isOfHiddenTab (result: PaletteResult) {
-  return 'hiddenTab' in result && result.hiddenTab === true
-}
-
-// What kind of result it is, e.g. `Tab`, or `Current Tab` for the Current Tab.
-function resultKind (result: PaletteResult) {
-  return isCurrent(result) ? `Current ${resultKinds[result.type]}` : resultKinds[result.type]
-}
-
-// What places a result: a Closed Session's mark, a Tab's Session, or a Pane's working directory and Session.
-function resultDetail (result: PaletteResult) {
-  if (result.type === 'session') return result.closed ? 'Closed' : ''
-  if (result.type === 'tab') return result.sessionLabel
-  if (result.type === 'pane') return `${result.workingDirectory} · ${result.sessionLabel}`
-  if (result.type === 'setting') return `${result.value}${result.invalid ? invalidMark : ''}`
-  return ''
 }
 
 // The mark before a Session's, Tab's or Pane's name, e.g. `Ⓣ`, under the commandPalette.kindMarkers setting.
@@ -731,112 +668,74 @@ function inEffectMark () {
   return element
 }
 
-// How deep the result sits in the nested view; undefined outside it.
-function levelOf (result: PaletteResult | undefined) {
-  return result && 'level' in result ? result.level : undefined
-}
-
+// The rows as the core drew them. A press on one chooses it, as the core decides.
 function renderPalette () {
   paletteList.replaceChildren(
-    ...paletteResults.map((result, index) => {
-      const level = levelOf(result)
+    ...paletteRows.map((row, index) => {
+      const { level } = row
       const element = document.createElement('li')
       element.className = 'result'
-      element.classList.toggle('selected', index === selectedResult)
-      element.classList.toggle('current', isCurrent(result))
-      element.classList.toggle('notice', isNotice(result))
-      element.classList.toggle('hidden-tab', isOfHiddenTab(result))
+      element.classList.toggle('selected', index === selectedRow)
+      element.classList.toggle('current', row.current)
+      element.classList.toggle('notice', row.notice)
+      element.classList.toggle('hidden-tab', row.hiddenTab)
       element.classList.toggle('top-level', level === 0)
-      element.classList.toggle('parent', level === 0 && Boolean(levelOf(paletteResults[index + 1])))
+      element.classList.toggle('parent', row.parent)
       if (level) element.classList.add(`level-${level}`)
-      // A nested Tab or Pane shows its title alone under its Session or Tab.
       const label = document.createElement('span')
       if (level) label.append('↳ ')
-      if ('marker' in result && result.marker) label.append(kindMarkerElement(result.marker))
-      if ('activity' in result && result.activity) label.append(activityDot())
-      if ('inEffect' in result && result.inEffect) label.append(inEffectMark())
-      label.append(result.label)
+      if (row.marker) label.append(kindMarkerElement(row.marker))
+      if (row.activity) label.append(activityDot())
+      if (row.inEffect) label.append(inEffectMark())
+      label.append(row.label)
       const detail = document.createElement('span')
       detail.className = 'detail'
-      detail.textContent = level ? '' : resultDetail(result)
+      detail.textContent = row.detail
       const kind = document.createElement('span')
       kind.className = 'kind'
-      kind.textContent = resultKind(result)
+      kind.textContent = row.kind
       element.append(label, detail, kind)
-      if (result.type === 'setting' && index === selectedResult && result.description) {
+      if (row.description !== undefined) {
         const description = document.createElement('span')
         description.className = 'description'
-        description.textContent = result.description
+        description.textContent = row.description
         element.classList.add('described')
         element.append(description)
       }
-      element.addEventListener('mousedown', () => chooseResult(index))
+      element.addEventListener('mousedown', () => blind.send({ type: 'paletteRowClicked', row: index }))
       return element
     })
   )
-  scrollToSelectedResult()
+  scrollToSelectedRow()
 }
 
 // Only scrolls while the palette shows.
-function scrollToSelectedResult () {
-  paletteList.children[selectedResult]?.scrollIntoView({ block: 'nearest' })
+function scrollToSelectedRow () {
+  paletteList.children[selectedRow]?.scrollIntoView({ block: 'nearest' })
 }
 
-// The Theme's name, the menu bar icon, the Activity sound, the setting or the setting's value a result is; absent for
-// any other result.
-function choiceOf (result: PaletteResult) {
-  if (result.type === 'theme') return result.name
-  if (result.type === 'menuBarIcon') return result.icon
-  if (result.type === 'activitySound') return result.sound
-  if (result.type === 'setting') return result.name
-  if (result.type === 'settingValue') return String(result.value)
-  return undefined
-}
-
-// Puts the selected Theme or menu bar icon in effect, or plays the selected Activity sound, while the palette lists them.
-// Only a selection moved to another choice previews it, so opening the picker or typing that leaves the selection where
-// it was plays no sound.
-function previewSelectedChoice () {
-  const result = paletteResults[selectedResult]
-  const choice = result && choiceOf(result)
-  if (choice === undefined || choice === previewedChoice) return
-  previewedChoice = choice
-  if (picking === 'theme' && result?.type === 'theme') blind.send({ type: 'previewTheme', name: result.name })
-  if (picking === 'menuBarIcon' && result?.type === 'menuBarIcon') {
-    blind.send({ type: 'previewMenuBarIcon', icon: result.icon })
+// Draws what the core says the palette shows. A new entry writes the input's text, placeholder and read-only flag; a
+// prompt or an Import, which comes with its own message, has none for it and shows itself. Opening the palette closes
+// the Activity Sidebar and the Overview.
+function showPaletteView (view: PaletteView) {
+  if (!view.shown) return closePalette()
+  paletteRows = view.rows
+  selectedRow = view.selected
+  renderPalette()
+  const newEntry = view.entry !== paletteEntry
+  paletteEntry = view.entry
+  if (!view.input) return
+  if (newEntry) {
+    prompt = undefined
+    leaveImport()
+    paletteInput.value = view.input.text
+    paletteInput.placeholder = view.input.placeholder
+    paletteInput.readOnly = view.input.readOnly
   }
-  if (picking === 'activitySound' && result?.type === 'activitySound') {
-    blind.send({ type: 'previewActivitySound', sound: result.sound })
-  }
-}
-
-// What the Command Palette asks for what was typed in it, as it lists each picker's choices or searches.
-const pickerSearches = {
-  theme: (search: string) => blind.ask({ type: 'searchThemes', search }),
-  menuBarIcon: (search: string) => blind.ask({ type: 'searchMenuBarIcons', search }),
-  activitySound: (search: string) => blind.ask({ type: 'searchActivitySounds', search }),
-  build: (search: string) => blind.ask({ type: 'searchBuild', search }),
-  workflow: (search: string) => blind.ask({ type: 'searchWorkflows', search }),
-  workflowToEdit: (search: string) => blind.ask({ type: 'searchWorkflows', search, edit: true }),
-  setting: (search: string) => blind.ask({ type: 'searchSettings', search }),
-  settingValue: (search: string) => blind.ask({ type: 'searchSettingValues', setting: settingPicked!, search }),
-}
-
-function searchPalette () {
-  searchCount += 1
-  const search = searchCount
-  const searching = picking ? pickerSearches[picking] : (text: string) => blind.ask({ type: 'searchPalette', search: text })
-  latestSearch = searching(paletteInput.value).then((results) => {
-    if (search !== searchCount) return
-    paletteResults = results
-    selectedResult = Math.max(
-      0,
-      results.findIndex((result) => choiceToSelect !== undefined && choiceOf(result) === choiceToSelect)
-    )
-    choiceToSelect = undefined
-    renderPalette()
-    previewSelectedChoice()
-  })
+  if (!palette.hidden) return
+  closeActivitySidebar()
+  closeOverview()
+  showPalette()
 }
 
 // The Command Palette's position, as the main process last sent it, which may lie past the window's limits; and the
@@ -893,102 +792,21 @@ function movePaletteTo (position: number) {
 function showPalette () {
   palette.hidden = false
   placePalette()
-  scrollToSelectedResult()
+  scrollToSelectedRow()
   paletteInput.focus()
 }
 
-// Searches, and shows the palette once the results are in, so it never shows with the results it had before. Until
-// then the keyboard stays with the focused Pane. A newer search, or a prompt, takes over the showing.
-function searchThenShowPalette () {
-  searchPalette()
-  const search = searchCount
-  latestSearch.then(() => {
-    if (search === searchCount) showPalette()
-  })
-}
-
-function openPalette () {
-  closeActivitySidebar()
-  closeOverview()
-  prompt = undefined
-  picking = undefined
-  settingPicked = undefined
-  leaveImport()
-  paletteInput.placeholder = ''
-  paletteInput.value = ''
-  searchThenShowPalette()
-}
-
-// Closes the palette whatever it shows, a prompt, a picker or an Import included.
-function togglePalette () {
-  if (palette.hidden) openPalette()
-  else dismissPalette()
-}
-
-// Offers the suggestion selected, so typing replaces it and Enter accepts it. A search still in flight is dropped.
+// Offers the suggestion selected, so typing replaces it and Enter accepts it.
 function openPrompt (asked: PalettePrompt) {
   prompt = asked
-  picking = undefined
-  settingPicked = undefined
   leaveImport()
-  searchCount += 1
-  paletteResults = []
+  paletteRows = []
   renderPalette()
+  paletteInput.readOnly = false
   paletteInput.placeholder = promptPlaceholder(asked)
   paletteInput.value = 'suggestion' in asked ? asked.suggestion : ''
   showPalette()
   paletteInput.select()
-}
-
-const pickerPlaceholders = {
-  theme: 'Theme',
-  menuBarIcon: 'Menu bar icon',
-  activitySound: 'Activity sound',
-  build: 'Build',
-  workflow: 'Workflow',
-  workflowToEdit: 'Workflow',
-  setting: 'Setting',
-  settingValue: 'Value',
-}
-
-// Lists the Themes, the menu bar icons, the Activity sounds, the Build, the Workflows, the settings or a setting's values
-// with the one in effect selected. Choosing a Theme, icon or sound keeps it; dismissing restores the one from before.
-// The Build has none in effect, so its first part is selected. `setting` names the setting whose values are listed,
-// chosen from the settings list, and a setting's typed value is asked for under its name.
-function openPicker (kind: NonNullable<typeof picking>, inEffect?: string, setting?: string) {
-  prompt = undefined
-  picking = kind
-  settingPicked = setting
-  leaveImport()
-  choiceToSelect = inEffect
-  previewedChoice = inEffect
-  paletteInput.placeholder = kind === 'settingValue' && setting !== undefined ? setting : pickerPlaceholders[kind]
-  paletteInput.value = ''
-  searchThenShowPalette()
-}
-
-// Lists the settings, the one given selected, or else the first.
-function openSettingsList (selected?: string) {
-  openPicker('setting', selected)
-}
-
-// The settings whose values the Theme, menu bar icon and Activity sound pickers list, previewing them as they do.
-const settingPickers: Record<string, 'theme' | 'menuBarIcon' | 'activitySound'> = {
-  theme: 'theme',
-  menuBarIcon: 'menuBarIcon',
-  'activity.sound': 'activitySound',
-}
-
-// Lists the setting's values with the one in effect selected, under its name, as Change Theme, Change Menu Bar Icon and
-// Change Activity Sound do for theirs. A value typed in is asked for under the setting's name.
-function openSettingValues ({ name, value }: Extract<PaletteResult, { type: 'setting' }>) {
-  openPicker(settingPickers[name] ?? 'settingValue', value, name)
-}
-
-// Leaves the setting's values for the settings list, the setting selected, putting back any value previewed.
-function backToSettingsList (setting: string) {
-  blind.send({ type: 'dismissPalette' })
-  openSettingsList(setting)
 }
 
 // The input takes typing again, and the Import's panel goes.
@@ -1013,7 +831,7 @@ function importKeys (enterLabel: string, escapeLabel: string) {
   keys.className = 'import-keys'
   for (const [key, label, answer] of [
     ['⏎', enterLabel, () => answerImport()],
-    ['esc', escapeLabel, dismissPalette],
+    ['esc', escapeLabel, () => blind.send({ type: 'paletteEscaped' })],
   ] as const) {
     const button = document.createElement('span')
     button.className = 'import-key'
@@ -1121,14 +939,11 @@ function importRefusal ({ title, detail }: { title: string; detail: string }) {
 }
 
 // Shows what an Import makes under its label, e.g. `Import Theme › name`, Enter saving it; or why the Import was
-// refused, Enter picking another file. Escape cancels either. A search still in flight is dropped.
+// refused, Enter picking another file. Escape cancels either.
 function openImport (opened: NonNullable<typeof shownImport>, label: string, panel: (string | Node)[]) {
   prompt = undefined
-  picking = undefined
-  settingPicked = undefined
   shownImport = opened
-  searchCount += 1
-  paletteResults = []
+  paletteRows = []
   renderPalette()
   paletteInput.readOnly = true
   paletteInput.placeholder = ''
@@ -1153,39 +968,32 @@ function openWorkflowImport (shown: ShownWorkflowImport) {
   openImport({ of: 'workflow', shown }, label, panel)
 }
 
-// Enter on the Import's panel: saves the file, or picks another file after a refusal.
+// Enter on the Import's panel: saves the file, closing the palette, or, after a refusal, leaves the core to pick another
+// file.
 function answerImport () {
   const answered = shownImport
   if (!answered) return
+  if (answered.shown.type === 'refused') return blind.send({ type: 'paletteEntered' })
   closePalette()
-  if (answered.shown.type === 'refused') {
-    const action = answered.of === 'theme' ? 'importTheme' : 'importWorkflow'
-    const label = answered.of === 'theme' ? 'Import Theme' : 'Import Workflow'
-    blind.send({ type: 'choosePaletteResult', result: { type: 'action', action, label } })
-  } else if (answered.of === 'theme') blind.send({ type: 'saveThemeImport' })
-  else blind.send({ type: 'saveWorkflowImport' })
+  blind.send({ type: answered.of === 'theme' ? 'saveThemeImport' : 'saveWorkflowImport' })
 }
 
-// The focused Pane's terminal takes the keyboard back. A drag under way ends without moving the palette, and a search
-// still in flight is dropped, so it can't show the palette again.
+// The focused Pane's terminal takes the keyboard back. A drag under way ends without moving the palette.
 function closePalette () {
   if (palette.hidden) return
   palette.hidden = true
-  searchCount += 1
   prompt = undefined
-  picking = undefined
-  settingPicked = undefined
   leaveImport()
   paletteDrag = undefined
   if (focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
 }
 
-// Closing without a choice, by Escape, by its shortcut or by clicking away. Choosing closes the palette first, so a blur that follows
-// isn't taken for one.
+// The window closes the palette, as it loses the keyboard or the Activity Sidebar or the Overview opens over it, and
+// tells the core. Closing first means the blur that follows isn't taken for another.
 function dismissPalette () {
   if (palette.hidden) return
   closePalette()
-  blind.send({ type: 'dismissPalette' })
+  blind.send({ type: 'paletteClosed' })
 }
 
 // The typed text answers the prompt that was showing; `closePalette` clears it. A Workflow's required placeholder
@@ -1198,49 +1006,21 @@ function answerPrompt (shown: PalettePrompt) {
   blind.send({ type: 'answerPalettePrompt', prompt: shown, answer })
 }
 
-// Does nothing once the palette has closed, e.g. by Escape while Enter waited for a search. Choosing where the user
-// already is does nothing either, nor does choosing a notice, and leaves the palette open, as copying a part of the
-// Build does. Choosing a setting lists its values, and choosing one of those keeps it and goes back to the settings.
-function chooseResult (index: number) {
-  const result = paletteResults[index]
-  if (palette.hidden || !result || isCurrent(result) || isNotice(result)) return
-  if (result.type === 'build') return blind.send({ type: 'choosePaletteResult', result })
-  if (result.type === 'setting') return openSettingValues(result)
-  const setting = settingPicked
-  if (setting !== undefined) {
-    blind.send({ type: 'choosePaletteResult', result })
-    return openSettingsList(setting)
-  }
-  closePalette()
-  blind.send({ type: 'choosePaletteResult', result })
-}
-
-// Escape goes back from a setting's values to the settings list, and otherwise closes the palette.
-function escapePalette () {
-  if (settingPicked === undefined) return dismissPalette()
-  backToSettingsList(settingPicked)
-}
-
-function moveSelection (offset: number) {
-  const count = paletteResults.length
-  if (count === 0) return
-  selectedResult = (selectedResult + offset + count) % count
-  renderPalette()
-  previewSelectedChoice()
-}
-
+// Every edit is sent as typed; the core's view brings the rows for it.
 paletteInput.addEventListener('input', () => {
-  if (!prompt) searchPalette()
+  if (!prompt && !shownImport) blind.send({ type: 'paletteTyped', text: paletteInput.value })
 })
+// The arrow keys are caught only while rows are listed. Enter and Escape go to the core, which decides what they do,
+// but for a prompt's Enter, which sends the answer typed, and a ready Import's, which saves it.
 paletteInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') escapePalette()
+  if (event.key === 'Escape') blind.send({ type: 'paletteEscaped' })
   else if (event.key === 'Enter' && prompt) answerPrompt(prompt)
   else if (prompt) return
   else if (event.key === 'Enter' && shownImport) answerImport()
   else if (shownImport) return
-  else if (event.key === 'ArrowDown') moveSelection(1)
-  else if (event.key === 'ArrowUp') moveSelection(-1)
-  else if (event.key === 'Enter') latestSearch.then(() => chooseResult(selectedResult))
+  else if (event.key === 'ArrowDown' && paletteRows.length > 0) blind.send({ type: 'paletteMoved', step: 1 })
+  else if (event.key === 'ArrowUp' && paletteRows.length > 0) blind.send({ type: 'paletteMoved', step: -1 })
+  else if (event.key === 'Enter') blind.send({ type: 'paletteEntered' })
   else return
   event.preventDefault()
 })
@@ -1594,27 +1374,13 @@ function handleWindowMessage (message: WindowMessage) {
       return applyTheme(message.theme)
     case 'palettePosition':
       return movePaletteTo(message.position)
-    case 'togglePalette':
-      return togglePalette()
-    case 'closePalette':
-      return dismissPalette()
+    case 'paletteView':
+      return showPaletteView(message.view)
     case 'askSessionName':
     case 'askTabTitle':
     case 'askWorkflowValue':
     case 'askWorkflowName':
       return openPrompt(message)
-    case 'pickSetting':
-      return openSettingsList()
-    case 'pickTheme':
-      return openPicker('theme', theme.name)
-    case 'pickMenuBarIcon':
-      return openPicker('menuBarIcon', message.icon)
-    case 'pickActivitySound':
-      return openPicker('activitySound', message.sound)
-    case 'pickBuild':
-      return openPicker('build')
-    case 'pickWorkflow':
-      return openPicker(message.edit ? 'workflowToEdit' : 'workflow')
     case 'toggleActivitySidebar':
       return toggleActivitySidebar()
     case 'toggleOverview':

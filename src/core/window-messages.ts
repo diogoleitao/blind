@@ -1,7 +1,7 @@
 import type { ActivitySidebarRow } from './activity-sidebar'
 import type { ProgramStatusReport } from './attention'
-import type { ActivitySound, MenuBarIcon, Settings } from './config'
-import type { PaletteResult } from './core'
+import type { PaletteView } from './command-palette'
+import type { Settings } from './config'
 import { type PaneRect, paneRects } from './layout'
 import type { OverviewRow } from './overview'
 import type { PaneId, Session, Tab, TabId } from './state'
@@ -77,25 +77,9 @@ export type CoreWindowMessage =
   | { type: 'windowSettings'; settings: WindowSettings }
   | { type: 'theme'; theme: Theme }
   | { type: 'palettePosition'; position: number }
-  // Opens the Command Palette, or closes it as `closePalette` does.
-  | { type: 'togglePalette' }
-  // Closes the Command Palette, if it's open, as closing it without a choice does.
-  | { type: 'closePalette' }
+  // What the Command Palette shows in this window, sent after every change to it.
+  | { type: 'paletteView'; view: PaletteView }
   | PalettePrompt
-  // Has the Command Palette list the settings instead of searching.
-  | { type: 'pickSetting' }
-  // Has the Command Palette list the Themes instead of searching, like `pickSetting`.
-  | { type: 'pickTheme' }
-  // Has the Command Palette list the menu bar icons, like `pickTheme`, starting at the icon in effect.
-  | { type: 'pickMenuBarIcon'; icon: MenuBarIcon }
-  // Has the Command Palette list the Activity sounds, like `pickTheme`, starting at the sound the activity.sound
-  // setting names.
-  | { type: 'pickActivitySound'; sound: ActivitySound }
-  // Has the Command Palette list the Build, like `pickTheme`.
-  | { type: 'pickBuild' }
-  // Has the Command Palette list the Workflows, like `pickTheme`: to start one, or with `edit`, to open one's file for
-  // editing.
-  | { type: 'pickWorkflow'; edit?: true }
   // Opens the Activity Sidebar, or closes it.
   | { type: 'toggleActivitySidebar' }
   // Opens the Overview, or closes it.
@@ -125,17 +109,20 @@ export type CoreWindowRequest =
   | { type: 'focusPane'; paneId: PaneId }
   // The mouse moved without Cmd held while the Session Switcher showed, so Cmd was let go unseen.
   | { type: 'cmdReleased' }
-  // The Command Palette closed without a choice, ending any preview and cancelling any Import it showed.
-  | { type: 'dismissPalette' }
-  | { type: 'choosePaletteResult'; result: PaletteResult }
+  // The Command Palette's input changed, on every input event, to the text.
+  | { type: 'paletteTyped'; text: string }
+  // The Command Palette's selection moved by the step: +1 for ArrowDown, -1 for ArrowUp.
+  | { type: 'paletteMoved'; step: number }
+  // Enter was pressed in the Command Palette, or a refused Import's `⏎` hint clicked.
+  | { type: 'paletteEntered' }
+  // Escape was pressed in the Command Palette.
+  | { type: 'paletteEscaped' }
+  // The window closed the Command Palette: it lost the keyboard, or the Activity Sidebar or the Overview opened over it.
+  | { type: 'paletteClosed' }
+  // A row the Command Palette draws was pressed, by its position.
+  | { type: 'paletteRowClicked'; row: number }
   // The text typed for the prompt the Command Palette showed, echoing the prompt.
   | { type: 'answerPalettePrompt'; prompt: PalettePrompt; answer: string }
-  // The Theme the Command Palette's selection moved to.
-  | { type: 'previewTheme'; name: string }
-  // The menu bar icon the Command Palette's selection moved to.
-  | { type: 'previewMenuBarIcon'; icon: MenuBarIcon }
-  // The Activity sound the Command Palette's selection moved to.
-  | { type: 'previewActivitySound'; sound: ActivitySound }
   // Saves the Theme file the Command Palette showed.
   | { type: 'saveThemeImport' }
   // Saves the Workflow file the Command Palette showed.
@@ -150,32 +137,6 @@ export type CoreWindowRequest =
   | { type: 'reportProgramStatus'; paneId: PaneId; report: ProgramStatusReport }
   // The user dragged the Command Palette to the position.
   | { type: 'movePalette'; position: number }
-
-// What a Session's window asks of the core and waits for, always for its own Session: what the Command Palette lists for
-// what was typed in it.
-export type CoreWindowQuery =
-  // What the Command Palette offers: every Session, Open and Closed, the Tabs and Panes of Open Sessions, and every App
-  // Action it offers. `ss `, `tt ` and `pp ` narrow it to Sessions, Tabs or Panes.
-  | { type: 'searchPalette'; search: string }
-  // The Themes: the built-in ones, the Default Theme first, then the Theme files' by name.
-  | { type: 'searchThemes'; search: string }
-  // The Menu Bar Icons, monochrome first.
-  | { type: 'searchMenuBarIcons'; search: string }
-  // The Activity Sounds, by name.
-  | { type: 'searchActivitySounds'; search: string }
-  // The Build: the app's version and commit, then Blind Spot's when its commit differs. A Blind Spot that reports no
-  // Build adds nothing, as there would be nothing to copy.
-  | { type: 'searchBuild'; search: string }
-  // The Workflows, by name: to start one, or with `edit`, to open one's file for editing.
-  | { type: 'searchWorkflows'; search: string; edit?: true }
-  // The settings, by name, in the schema's order.
-  | { type: 'searchSettings'; search: string }
-  // The values offered for the setting, as it's named in the settings list: those it's picked from, in the schema's
-  // order, the one in effect marked.
-  | { type: 'searchSettingValues'; setting: string; search: string }
-
-// What the core answers each of a window's queries with.
-export type CoreWindowAnswers = { [Type in CoreWindowQuery['type']]: PaletteResult[] }
 
 // How many other Sessions a Session's Tab bar names by their Activity before it only says there are more.
 const maximumActivityChips = 3

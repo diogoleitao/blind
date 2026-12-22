@@ -26,9 +26,7 @@ import { build } from '../shared/build'
 import type { CoreWindowRequest } from '../core/window-messages'
 import {
   channels,
-  isMainWindowQuery,
   isMainWindowRequest,
-  type MainWindowQuery,
   type MainWindowRequest,
   type TerminalSize,
   type WindowMessage,
@@ -728,16 +726,10 @@ app.whenReady().then(async () => {
     if (target?.type === 'path') shell.openPath(target.path)
   }
 
-  // The main process answers its own queries for any window, as it takes its own requests. The rest ask for the Session
-  // whose window asked; one from a window that is no longer its Session's is refused, its page closing.
-  ipcMain.handle(channels.windowQuery, (event, query: WindowQuery) => {
-    if (isMainWindowQuery(query)) return mainWindowAsked(event.sender, query)
-    const sessionId = sessionOfPage(event.sender)
-    if (sessionId === undefined) throw new Error(`A window no Session has asked ${query.type}`)
-    return core.windowAsked(sessionId, query)
-  })
+  // The main process answers every query, for any window, as it takes its own requests.
+  ipcMain.handle(channels.windowQuery, (event, query: WindowQuery) => windowAsked(event.sender, query))
 
-  function mainWindowAsked (page: WebContents, query: MainWindowQuery) {
+  function windowAsked (page: WebContents, query: WindowQuery) {
     switch (query.type) {
       case 'openableLinks':
         return openableLinks(query.paneId, query.texts)

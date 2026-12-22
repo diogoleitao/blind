@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { type AppAction, defaultKeyBindings } from './app-actions'
+import { type AppAction, defaultKeyBindings, paletteActionLabels } from './app-actions'
 import type { ProgramState, ProgramStatusReport } from './attention'
+import type { PaletteRow } from './command-palette'
 import { type ActivitySound, defaultSettings, type MenuBarIcon } from './config'
-import { type Core, createCore, type Effect, type PaletteResult, sessionSwitcherDelayMilliseconds } from './core'
+import { invalidMark } from './editable-settings'
+import { type Core, createCore, type Effect, sessionSwitcherDelayMilliseconds } from './core'
 import { createControllableClock, createFakeShellHost, press } from './fakes'
 import { createInMemoryStateStore } from './in-memory-state-store'
 import { type KeyPress, parseShortcut } from './key-bindings'
@@ -39,14 +41,19 @@ function startCore (
 
 type RecordedWindowMessage = { sessionId: SessionId; message: CoreWindowMessage }
 
-// What each test core sent its Sessions' windows, for `sessionView` and `tabView` to read.
+// What each test core sent its Sessions' windows, for `sessionView`, `tabView` and `paletteView` to read, kept apart
+// from the list a test is given, which it may empty.
 const recordedWindowMessages = new WeakMap<Core, RecordedWindowMessage[]>()
 
 // Every message the core sends a Session's window, in the order it sent them.
 function recordWindowMessages (core: Core) {
   const recorded: RecordedWindowMessage[] = []
-  core.onWindowMessage((sessionId, message) => recorded.push({ sessionId, message }))
-  recordedWindowMessages.set(core, recorded)
+  const kept: RecordedWindowMessage[] = []
+  core.onWindowMessage((sessionId, message) => {
+    recorded.push({ sessionId, message })
+    kept.push({ sessionId, message })
+  })
+  recordedWindowMessages.set(core, kept)
   return recorded
 }
 
@@ -57,8 +64,15 @@ function sentOfType<Type extends CoreWindowMessage['type']> (windowMessages: Rec
   )
 }
 
-// What a window draws and follows, which the core sends it whenever any of it changes.
-const drawnAndFollowed: CoreWindowMessage['type'][] = ['sessionView', 'windowSettings', 'theme', 'palettePosition']
+// What a window draws and follows, which the core sends it whenever any of it changes. Tests read the Command Palette's
+// view with `paletteView`.
+const drawnAndFollowed: CoreWindowMessage['type'][] = [
+  'sessionView',
+  'windowSettings',
+  'theme',
+  'palettePosition',
+  'paletteView',
+]
 
 // What the core told the Sessions' windows to do or show, in order, each with the Session whose window it was for:
 // every message but those carrying what a window draws and follows.
@@ -114,8 +128,9 @@ function startWithKeyboardShortcuts (keyboardShortcuts: string) {
 // the palette doesn't offer, by pressing its default shortcut in the Current Session's window. Given a Session, presses
 // the App Action's default shortcut in that Session's window instead.
 function runAppAction (core: Core, action: AppAction, sessionId?: SessionId) {
-  if (sessionId === undefined) {
-    const offered = searchPalette(core, '').find((result) => result.type === 'action' && result.action === action)
+  const label = (paletteActionLabels as Partial<Record<AppAction, string>>)[action]
+  if (sessionId === undefined && label !== undefined) {
+    const offered = searchPalette(core, '').find((row) => typeOfRow(row) === 'action' && row.label === label)
     if (offered) return choosePaletteResult(core, offered)
   }
   const shortcut = (defaultKeyBindings as Partial<Record<AppAction, string | null>>)[action]
@@ -126,9 +141,44 @@ function runAppAction (core: Core, action: AppAction, sessionId?: SessionId) {
 
 // Makes the Session the Current Session by choosing it in the Command Palette.
 function chooseSession (core: Core, sessionId: SessionId) {
-  const result = searchPalette(core, 'ss ').find((candidate) => candidate.type === 'session' && candidate.sessionId === sessionId)
+  const result = sessionRow(searchPalette(core, 'ss '), core.sessionLabel(sessionId)!)
   if (!result) throw new Error(`The Command Palette offers no Session ${sessionId}`)
   choosePaletteResult(core, result)
+}
+
+// The Session's row among the rows, by its label.
+function sessionRow (rows: PaletteRow[], label: string) {
+  return rows.find((row) => typeOfRow(row) === 'session' && row.label === label)
+}
+
+// The Tab's row among rows listing every Open Session's Tabs as the Command Palette offers them with nothing typed:
+// Session by Session in cycle order, each Session's in order. A row draws no id, so the Tab is found by its place.
+function tabRow (core: Core, rows: PaletteRow[], tabId: TabId) {
+  const tabIds = openSessionsInCycleOrder(core).flatMap((session) => session.tabs.map((tab) => tab.id))
+  return rows.filter((row) => typeOfRow(row) === 'tab')[tabIds.indexOf(tabId)]
+}
+
+// The Pane's row among rows listing every Open Session's Panes as the Command Palette offers them with nothing typed,
+// as `tabRow` finds a Tab's.
+function paneRow (core: Core, rows: PaletteRow[], paneId: PaneId) {
+  const paneIds = openSessionsInCycleOrder(core).flatMap((session) =>
+    session.tabs.flatMap((tab) => tab.panes.map((pane) => pane.id))
+  )
+  return rows.filter((row) => typeOfRow(row) === 'pane')[paneIds.indexOf(paneId)]
+}
+
+// The Current Session's focused Tab: the Current Tab.
+function focusedTabOfCurrentSession (core: Core) {
+  const session = core.state().sessions.find((candidate) => candidate.id === core.state().currentSessionId)
+  return session?.tabs.find((tab) => tab.id === session.focusedTabId)
+}
+
+function focusedTabId (core: Core) {
+  return focusedTabOfCurrentSession(core)?.id
+}
+
+function openSessionsInCycleOrder (core: Core) {
+  return core.sessionsInCycleOrder().filter((session) => session.status === 'open')
 }
 
 // The Current Session, whose window the Command Palette, the Session Switcher and the Activity Sidebar show over.
@@ -158,12 +208,32 @@ function cmdReleased (core: Core) {
   core.windowRequested(currentSession(core), { type: 'cmdReleased' })
 }
 
+// The Command Palette closed by the Current Session's window, e.g. as it lost the keyboard.
 function dismissPalette (core: Core) {
-  core.windowRequested(currentSession(core), { type: 'dismissPalette' })
+  core.windowRequested(currentSession(core), { type: 'paletteClosed' })
 }
 
-function choosePaletteResult (core: Core, result: PaletteResult) {
-  core.windowRequested(currentSession(core), { type: 'choosePaletteResult', result })
+function typeInPalette (core: Core, text: string) {
+  core.windowRequested(currentSession(core), { type: 'paletteTyped', text })
+}
+
+function moveInPalette (core: Core, step: number) {
+  core.windowRequested(currentSession(core), { type: 'paletteMoved', step })
+}
+
+function enterInPalette (core: Core) {
+  core.windowRequested(currentSession(core), { type: 'paletteEntered' })
+}
+
+function escapeInPalette (core: Core) {
+  core.windowRequested(currentSession(core), { type: 'paletteEscaped' })
+}
+
+// Clicks the row, as the Command Palette over the Current Session's window last drew it.
+function choosePaletteResult (core: Core, row: PaletteRow) {
+  const index = paletteRows(core).indexOf(row)
+  if (index < 0) throw new Error(`The Command Palette doesn't list ${row.label}`)
+  core.windowRequested(currentSession(core), { type: 'paletteRowClicked', row: index })
 }
 
 // Answers the prompt for the Session's name in the Session's window.
@@ -196,16 +266,38 @@ function answerWorkflowValue (core: Core, value: string) {
   core.windowRequested(asked.sessionId, { type: 'answerPalettePrompt', prompt: asked.message, answer: value })
 }
 
+// Moves the selection of the Command Palette listing the Themes to the Theme, opening it first if it lists none.
 function previewTheme (core: Core, name: string) {
-  core.windowRequested(currentSession(core), { type: 'previewTheme', name })
+  selectInPalette(core, themeRow(core, name))
 }
 
+// Moves the selection of the Command Palette listing the menu bar icons to the icon, opening it first if it lists
+// none.
 function previewMenuBarIcon (core: Core, icon: MenuBarIcon) {
-  core.windowRequested(currentSession(core), { type: 'previewMenuBarIcon', icon })
+  selectInPalette(core, pickerRow(core, 'Menu bar icon', searchMenuBarIcons, icon === 'colour' ? 'Colour' : 'Monochrome'))
 }
 
+// Moves the selection of the Command Palette listing the Activity sounds to the sound, opening it first if it lists
+// none.
 function previewActivitySound (core: Core, sound: ActivitySound) {
-  core.windowRequested(currentSession(core), { type: 'previewActivitySound', sound })
+  selectInPalette(core, pickerRow(core, 'Activity sound', searchActivitySounds, sound))
+}
+
+// The row labelled so in the picker under the placeholder, listing everything with `search` if it's closed or the
+// row is typed away.
+function pickerRow (core: Core, placeholder: string, search: (core: Core, text: string) => PaletteRow[], label: string) {
+  const listed = (rows: PaletteRow[]) => rows.find((row) => row.label === label)
+  const row = listed(paletteShowing(core, placeholder) ? paletteRows(core) : search(core, '')) ?? listed(search(core, ''))
+  if (!row) throw new Error(`The Command Palette lists no ${label} under ${placeholder}`)
+  return row
+}
+
+// Moves the selection to the row, as the Command Palette over the Current Session's window last drew it.
+function selectInPalette (core: Core, row: PaletteRow) {
+  const view = paletteView(core)!
+  const index = view.rows.indexOf(row)
+  if (index < 0) throw new Error(`The Command Palette doesn't list ${row.label}`)
+  if (index !== view.selected) moveInPalette(core, index - view.selected)
 }
 
 function saveThemeImport (core: Core) {
@@ -236,42 +328,98 @@ function movePalette (core: Core, position: number) {
   core.windowRequested(currentSession(core), { type: 'movePalette', position })
 }
 
-// Each of these asks the core what the Current Session's window asks it, as the window would.
+// The Command Palette's view the core last sent the Session's window, the Current Session's unless given; absent
+// before any.
+function paletteView (core: Core, sessionId = currentSession(core)) {
+  return sentOfType(recordedWindowMessages.get(core)!, 'paletteView').findLast((sent) => sent.sessionId === sessionId)
+    ?.message.view
+}
 
+// Whether the Command Palette shows over the Session's window, the Current Session's unless given.
+function paletteShows (core: Core, sessionId?: SessionId) {
+  return paletteView(core, sessionId)?.shown === true
+}
+
+// Whether the Command Palette over the Current Session's window shows the list whose input's placeholder is given.
+function paletteShowing (core: Core, placeholder: string) {
+  const view = paletteView(core)
+  return view?.shown === true && view.input?.placeholder === placeholder
+}
+
+// The rows the Command Palette over the Current Session's window last drew.
+function paletteRows (core: Core) {
+  return paletteView(core)?.rows ?? []
+}
+
+// Each of these opens the Command Palette over the Current Session's window as the user does, unless it already lists
+// what they search, closing it first when it shows anything else; then types the text, answering with the rows then
+// drawn.
+
+// Opened by Cmd+K.
 function searchPalette (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchPalette', search })
+  if (!paletteShowing(core, '')) {
+    if (paletteShows(core)) dismissPalette(core)
+    core.keyPressed(currentSession(core), { ...parseShortcut(defaultKeyBindings.openCommandPalette!)!, code: '' })
+  }
+  typeInPalette(core, search)
+  return paletteRows(core)
 }
 
+// Opened by Change Theme.
 function searchThemes (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchThemes', search })
+  return searchPicker(core, 'changeTheme', 'Theme', search)
 }
 
+// Opened by Change Menu Bar Icon.
 function searchMenuBarIcons (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchMenuBarIcons', search })
+  return searchPicker(core, 'changeMenuBarIcon', 'Menu bar icon', search)
 }
 
+// Opened by Change Activity Sound.
 function searchActivitySounds (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchActivitySounds', search })
+  return searchPicker(core, 'changeActivitySound', 'Activity sound', search)
 }
 
+// Opened by Show Build.
 function searchBuild (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchBuild', search })
+  return searchPicker(core, 'showBuild', 'Build', search)
 }
 
+// Opened by Run Workflow, always, as Edit Workflow lists them under the same placeholder.
 function searchWorkflows (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchWorkflows', search })
+  return searchPicker(core, 'runWorkflow', undefined, search)
 }
 
+// Opened by Edit Workflow, always, as Run Workflow lists them under the same placeholder.
 function searchWorkflowsToEdit (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchWorkflows', search, edit: true })
+  return searchPicker(core, 'editWorkflow', undefined, search)
 }
 
+// Opened by Open Settings.
 function searchSettings (core: Core, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchSettings', search })
+  return searchPicker(core, 'openSettings', 'Setting', search)
 }
 
+// Opened by choosing the setting in the settings list.
 function searchSettingValues (core: Core, setting: string, search: string) {
-  return core.windowAsked(currentSession(core), { type: 'searchSettingValues', setting, search })
+  if (!paletteShowing(core, setting)) {
+    const row = searchSettings(core, '').find((candidate) => candidate.label === setting)
+    if (!row) throw new Error(`The settings list has no ${setting}`)
+    choosePaletteResult(core, row)
+  }
+  return typedInPicker(core, search)
+}
+
+// Opened by the App Action, from the Command Palette, unless it already lists what's under the placeholder.
+function searchPicker (core: Core, action: AppAction, placeholder: string | undefined, search: string) {
+  if (placeholder === undefined || !paletteShowing(core, placeholder)) runAppAction(core, action)
+  return typedInPicker(core, search)
+}
+
+// A picker is typed in only when the text changes, as typing moves the selection, which previews.
+function typedInPicker (core: Core, search: string) {
+  if (paletteView(core)?.input?.text !== search) typeInPalette(core, search)
+  return paletteRows(core)
 }
 
 // Close Session has no shortcut by default. A test that closes a Session other than the Current one, leaving the
@@ -808,7 +956,8 @@ describe('cycling the Current Session', () => {
       cmdReleased(core)
       clock.advance(sessionSwitcherDelayMilliseconds)
 
-      expect(toldWindows(windowMessages)).toEqual([{ sessionId: web, message: { type: 'closePalette' } }])
+      expect(toldWindows(windowMessages)).toEqual([])
+      expect(paletteShows(core, web)).toBe(false)
       expect(effects).toEqual([{ type: 'showSession', sessionId: core.state().currentSessionId }])
       expect(currentLabel(core)).toBe('zed')
     })
@@ -834,7 +983,6 @@ describe('cycling the Current Session', () => {
         message.type === 'showSessionSwitcher' ? { ...message, view: { highlighted: message.view.highlighted } } : message
       expect(toldWindows(windowMessages).map(({ sessionId, message }) => ({ sessionId, message: highlightOnly(message) })))
         .toEqual([
-          { sessionId: web, message: { type: 'closePalette' } },
           { sessionId: web, message: { type: 'showSessionSwitcher', view: { highlighted: 2 } } },
           { sessionId: web, message: { type: 'showSessionSwitcher', view: { highlighted: 3 } } },
           { sessionId: web, message: { type: 'hideSessionSwitcher' } },
@@ -846,11 +994,24 @@ describe('cycling the Current Session', () => {
     it("closes the Command Palette over the Current Session's window, if it's open, at the first press only", () => {
       const { core, effects, windowMessages } = startWithFiveSessions()
       const web = core.state().currentSessionId!
+      searchPalette(core, '')
+      windowMessages.length = 0
 
       pressCycleKey(core, 3)
 
-      expect(toldWindows(windowMessages)).toEqual([{ sessionId: web, message: { type: 'closePalette' } }])
+      expect(sentOfType(windowMessages, 'paletteView')).toEqual([
+        { sessionId: web, message: { type: 'paletteView', view: expect.objectContaining({ shown: false }) } },
+      ])
       expect(effects).toEqual([])
+    })
+
+    it('sends no Command Palette view at the first press while the palette is closed', () => {
+      const { core, windowMessages } = startWithFiveSessions()
+      windowMessages.length = 0
+
+      pressCycleKey(core)
+
+      expect(sentOfType(windowMessages, 'paletteView')).toEqual([])
     })
 
     it('drops a Session that stops being open while it is open, never switching to it', () => {
@@ -1275,8 +1436,11 @@ describe('keyboard shortcuts', () => {
     const sessionId = core.state().sessions[0].id
 
     expect(core.keyPressed(sessionId, press('k', 'KeyK', 'meta'))).toBe(true)
+    expect(paletteShows(core, sessionId)).toBe(true)
+    expect(core.keyPressed(sessionId, press('k', 'KeyK', 'meta'))).toBe(true)
 
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'togglePalette' } }])
+    expect(paletteShows(core, sessionId)).toBe(false)
+    expect(toldWindows(windowMessages)).toEqual([])
     expect(effects).toEqual([])
   })
 
@@ -1365,7 +1529,8 @@ describe('keyboard shortcuts', () => {
     expect(core.keyPressed(sessionId, press('≤', 'Comma', 'meta', 'alt'))).toBe(true)
     expect(core.keyPressed(sessionId, press('ArrowLeft', 'ArrowLeft', 'control', 'shift'))).toBe(true)
     expect(core.keyPressed(sessionId, press('t', 'KeyT', 'meta'))).toBe(true)
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'togglePalette' } }])
+    expect(toldWindows(windowMessages)).toEqual([])
+    expect(paletteShows(core, sessionId)).toBe(true)
     expect(effects).toEqual([{ type: 'openSettingsFile' }])
   })
 
@@ -1376,7 +1541,8 @@ describe('keyboard shortcuts', () => {
     expect(defaultKeyBindings.openSettingsJson).toBeNull()
     expect(defaultKeyBindings.openKeyboardShortcutsJson).toBeNull()
     expect(core.keyPressed(sessionId, press(',', 'Comma', 'meta'))).toBe(true)
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickSetting' } }])
+    expect(toldWindows(windowMessages)).toEqual([])
+    expect(paletteShowing(core, 'Setting')).toBe(true)
     expect(effects).toEqual([])
   })
 
@@ -2021,9 +2187,9 @@ describe('hiding a Tab', () => {
 
   it('is offered in the Command Palette as Hide Tab', () => {
     const { core, sessionId, c, hiddenTabs } = startWithThreeTabs()
-    const hideTab = searchPalette(core, 'Hide Tab').find((result) => result.type === 'action')
+    const hideTab = searchPalette(core, 'Hide Tab').find((row) => typeOfRow(row) === 'action')
 
-    expect(hideTab).toEqual({ type: 'action', action: 'hideTab', label: 'Hide Tab' })
+    expect(hideTab).toMatchObject({ label: 'Hide Tab', kind: 'Action' })
     choosePaletteResult(core, hideTab!)
 
     expect(hiddenTabs()).toEqual([c])
@@ -2093,7 +2259,7 @@ describe('hiding a Tab', () => {
 
     it('happens when the Hidden Tab is chosen in the Command Palette, moving it after the other Tabs', () => {
       const { core, a, b, c, session, hiddenTabs, tabOrder } = startWithHiddenTab()
-      const result = searchPalette(core, 'tt ').find((candidate) => candidate.type === 'tab' && candidate.tabId === a)!
+      const result = tabRow(core, searchPalette(core, 'tt '), a)
 
       choosePaletteResult(core, result)
 
@@ -2104,7 +2270,7 @@ describe('hiding a Tab', () => {
 
     it('keeps the Tab at its place when the return position setting is original', () => {
       const { core, effects, a, b, c, tabOrder } = startWithHiddenTab('{ "hiddenTab": { "returnPosition": "original" } }')
-      const result = searchPalette(core, 'tt ').find((candidate) => candidate.type === 'tab' && candidate.tabId === a)!
+      const result = tabRow(core, searchPalette(core, 'tt '), a)
 
       choosePaletteResult(core, result)
 
@@ -2116,7 +2282,7 @@ describe('hiding a Tab', () => {
       expect(defaultSettings.hiddenTab.returnPosition).toBe('end')
       const { core, b, c, a, tabOrder } = startWithHiddenTab('{ "hiddenTab": { "returnPosition": "end" } }')
 
-      choosePaletteResult(core, searchPalette(core, 'tt ').find((candidate) => candidate.type === 'tab' && candidate.tabId === a)!)
+      choosePaletteResult(core, tabRow(core, searchPalette(core, 'tt '), a))
 
       expect(tabOrder()).toEqual([b, c, a])
     })
@@ -2153,25 +2319,23 @@ describe('hiding a Tab', () => {
     it('is offered in the Command Palette by results that mark the Hidden Tab and its Panes', () => {
       const { core, a, b, session } = startWithHiddenTab(listingFlat)
       const [hiddenPane, shownPane] = [a, b].map((tabId) => session().tabs.find((tab) => tab.id === tabId)!.panes[0].id)
-      const results = searchPalette(core, '')
-      const find = (id: string) =>
-        results.find((result) => (result.type === 'tab' && result.tabId === id) || (result.type === 'pane' && result.paneId === id))
+      const rows = searchPalette(core, '')
 
-      expect(find(a)).toMatchObject({ hiddenTab: true })
-      expect(find(hiddenPane)).toMatchObject({ hiddenTab: true })
-      expect(find(b)).not.toHaveProperty('hiddenTab')
-      expect(find(shownPane)).not.toHaveProperty('hiddenTab')
+      expect(tabRow(core, rows, a)).toMatchObject({ hiddenTab: true })
+      expect(paneRow(core, rows, hiddenPane)).toMatchObject({ hiddenTab: true })
+      expect(tabRow(core, rows, b)).toMatchObject({ hiddenTab: false })
+      expect(paneRow(core, rows, shownPane)).toMatchObject({ hiddenTab: false })
     })
 
     it('marks the Hidden Tab in the nested view, with its Panes under it', () => {
       const { core, a } = startWithHiddenTab('{ "commandPalette": { "nesting": "nested" } }')
-      choosePaletteResult(core, searchPalette(core, 'tt ').find((result) => result.type === 'tab' && result.tabId === a)!)
+      choosePaletteResult(core, tabRow(core, searchPalette(core, 'tt '), a))
       runAppAction(core, 'splitPaneVertically')
       runAppAction(core, 'hideTab')
 
-      const nested = searchPalette(core, '').filter((result) => result.type === 'tab' || result.type === 'pane')
+      const nested = searchPalette(core, '').filter((row) => typeOfRow(row) === 'tab' || typeOfRow(row) === 'pane')
 
-      expect(nested.map((result) => [result.level, 'hiddenTab' in result])).toEqual([
+      expect(nested.map((row) => [row.level, row.hiddenTab])).toEqual([
         [1, false],
         [1, false],
         [1, true],
@@ -2534,10 +2698,12 @@ describe("a Session's window", () => {
 
   it("gets the Theme, as every Open Session's window does, when the Theme in effect changes", () => {
     const { core, windowMessages, sessionIds } = startWithTwoSessions()
+    searchThemes(core, '')
+    windowMessages.length = 0
 
     previewTheme(core, 'Gruvbox')
 
-    expect(windowMessages).toEqual(
+    expect(windowMessages.filter(({ message }) => message.type !== 'paletteView')).toEqual(
       sessionIds.map((sessionId) => ({
         sessionId,
         message: { type: 'theme', theme: expect.objectContaining({ name: 'Gruvbox' }) },
@@ -3167,7 +3333,7 @@ function paneIdsIn (core: ReturnType<typeof startCore>['core'], sessionId: strin
 
 // The app actions the Command Palette offers, by label, in order.
 function actionLabels (core: ReturnType<typeof startCore>['core']) {
-  return searchPalette(core, '').flatMap((result) => (result.type === 'action' ? [result.label] : []))
+  return searchPalette(core, '').flatMap((row) => (typeOfRow(row) === 'action' ? [row.label] : []))
 }
 
 describe('the settings file', () => {
@@ -3704,8 +3870,21 @@ describe('Themes', () => {
 
     chooseAction(core, 'Change Theme')
 
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickTheme' } }])
+    expect(toldWindows(windowMessages)).toEqual([])
+    expect(paletteShowing(core, 'Theme')).toBe(true)
+    expect(paletteView(core, sessionId)).toMatchObject({ selected: 0 })
+    expect(paletteRows(core)[0]).toMatchObject({ label: 'Default', inEffect: true })
     expect(effects).toEqual([])
+  })
+
+  it('starts the Themes at the Theme in effect, previewing nothing until the selection moves', () => {
+    const { core } = startCore(undefined, '{ "theme": "Tokyo Night" }')
+
+    chooseAction(core, 'Change Theme')
+
+    const view = paletteView(core)!
+    expect(view.rows[view.selected]).toMatchObject({ label: 'Tokyo Night', inEffect: true })
+    expect(themesSent(core)).toEqual([])
   })
 
   it('previews each Theme browsed, restoring the Theme from before when the Command Palette is dismissed', () => {
@@ -3714,7 +3893,6 @@ describe('Themes', () => {
 
     previewTheme(core, 'Gruvbox')
     previewTheme(core, 'Tokyo Night')
-    previewTheme(core, 'Dracula')
     expect(core.theme().name).toBe('Tokyo Night')
     dismissPalette(core)
 
@@ -3913,6 +4091,53 @@ describe('importing a Theme', () => {
     expect(effects).toEqual([])
   })
 
+  it('Escape and Cmd+K cancel the Import too, closing the Command Palette', () => {
+    for (const close of [escapeInPalette, (core: Core) => runAppAction(core, 'openCommandPalette', currentSession(core))]) {
+      const { core, effects } = startCore()
+      core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
+      expect(paletteShows(core)).toBe(true)
+      effects.length = 0
+
+      close(core)
+      saveThemeImport(core)
+
+      expect(paletteShows(core)).toBe(false)
+      expect(effects).toEqual([])
+    }
+  })
+
+  it('saving closes the Command Palette', () => {
+    const { core } = startCore()
+    core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
+
+    saveThemeImport(core)
+
+    expect(paletteShows(core)).toBe(false)
+  })
+
+  it('Enter on a refused Import asks for another file, closing the Command Palette', () => {
+    const { core, effects } = startCore()
+    const sessionId = core.state().sessions[0].id
+    core.themeImportPicked(sessionId, { fileName: 'notes.txt', text: 'not colours' })
+    effects.length = 0
+
+    enterInPalette(core)
+
+    expect(effects).toEqual([{ type: 'pickThemeImport', sessionId }])
+    expect(paletteShows(core)).toBe(false)
+  })
+
+  it('Enter on an Import ready to save does nothing of the palette, as saving is its own request', () => {
+    const { core, effects } = startCore()
+    core.themeImportPicked(core.state().sessions[0].id, { fileName: 'dracula.conf', text: kittyDracula })
+    effects.length = 0
+
+    enterInPalette(core)
+
+    expect(effects).toEqual([])
+    expect(paletteShows(core)).toBe(true)
+  })
+
   it("refuses the name of a Theme file's Theme, and the name of any file in the themes folder", () => {
     const { core, windowMessages } = startCore()
     const sessionId = core.state().sessions[0].id
@@ -4083,7 +4308,25 @@ describe('renaming a Session', () => {
     expect(toldWindows(windowMessages)).toEqual([
       { sessionId, message: { type: 'askSessionName', suggestion: 'somewhere' } },
     ])
+    expect(paletteView(core, sessionId)).toMatchObject({ shown: true, rows: [] })
+    expect(paletteView(core, sessionId)).not.toHaveProperty('input')
     expect(effects).toEqual([])
+  })
+
+  it('closes the Command Palette once answered, and on Escape or Cmd+K unanswered', () => {
+    const closings = [
+      (core: Core) => renameSession(core, currentSession(core), 'web'),
+      escapeInPalette,
+      (core: Core) => runAppAction(core, 'openCommandPalette', currentSession(core)),
+    ]
+    for (const close of closings) {
+      const { core } = startCore()
+      chooseAction(core, 'Rename Session')
+
+      close(core)
+
+      expect(paletteShows(core)).toBe(false)
+    }
   })
 
   it('suggests the folder name with the next free number when other Sessions hold it', () => {
@@ -4897,13 +5140,13 @@ describe('the Command Palette', () => {
   }
 
   it('narrows to every Session with `ss `, the Open ones in cycle order and then the Closed ones, marking them', () => {
-    const { core, web, api, old, unnamed } = startWithPaletteSessions()
+    const { core, web, api, old } = startWithPaletteSessions()
 
     expect(searchPalette(core, 'ss ')).toEqual([
-      { type: 'session', sessionId: api, label: 'api', closed: false, current: false, activity: false },
-      { type: 'session', sessionId: web, label: 'web', closed: false, current: false, activity: false },
-      { type: 'session', sessionId: unnamed, label: 'Session 1 (~)', closed: false, current: true, activity: false },
-      { type: 'session', sessionId: old, label: 'old', closed: true, current: false, activity: false },
+      paletteRow({ label: 'api', kind: 'Session' }),
+      paletteRow({ label: 'web', kind: 'Session' }),
+      paletteRow({ label: 'Session 1 (~)', kind: 'Current Session', current: true }),
+      paletteRow({ label: 'old', detail: 'Closed', kind: 'Session' }),
     ])
 
     core.settingsChanged('{ "session": { "cycleOrder": "created" } }')
@@ -4913,6 +5156,10 @@ describe('the Command Palette', () => {
       'session Session 1 (~)',
       'session old',
     ])
+    for (const [row, sessionId] of [[0, web], [1, api], [3, old]] as const) {
+      choosePaletteResult(core, searchPalette(core, 'ss ')[row])
+      expect(core.state().currentSessionId).toBe(sessionId)
+    }
   })
 
   it('searches with `ss ` the Open Sessions first, a Closed Session coming after any Open match however well it matches', () => {
@@ -4979,49 +5226,44 @@ describe('the Command Palette', () => {
 
   it('narrows to the Tabs of Open Sessions with `tt `, by their titles, Session by Session in cycle order', () => {
     const { core } = startWithPaletteSessions()
-    const [web, api, , unnamed] = core.state().sessions
+    const [web, api] = core.state().sessions
 
     expect(searchPalette(core, 'tt ')).toEqual([
-      { type: 'tab', tabId: api.tabs[0].id, label: 'api', sessionLabel: 'api', current: false, activity: false },
-      { type: 'tab', tabId: web.tabs[0].id, label: 'web', sessionLabel: 'web', current: false, activity: false },
-      { type: 'tab', tabId: web.tabs[1].id, label: 'vim', sessionLabel: 'web', current: false, activity: false },
-      {
-        type: 'tab',
-        tabId: unnamed.tabs[0].id,
-        label: 'me',
-        sessionLabel: 'Session 1 (~)',
-        current: true,
-        activity: false,
-      },
+      paletteRow({ label: 'api', detail: 'api', kind: 'Tab' }),
+      paletteRow({ label: 'web', detail: 'web', kind: 'Tab' }),
+      paletteRow({ label: 'vim', detail: 'web', kind: 'Tab' }),
+      paletteRow({ label: 'me', detail: 'Session 1 (~)', kind: 'Current Tab', current: true }),
     ])
+    for (const [row, tab] of [[0, api.tabs[0]], [1, web.tabs[0]], [2, web.tabs[1]]] as const) {
+      choosePaletteResult(core, searchPalette(core, 'tt ')[row])
+      expect(focusedTabId(core)).toBe(tab.id)
+    }
   })
 
   it('narrows to the Panes of Open Sessions with `pp `, by running program or folder name, with their directories', () => {
     const { core } = startWithPaletteSessions()
-    const [web, api, , unnamed] = core.state().sessions
-    const pane = (id: string, label: string, workingDirectory: string, sessionLabel: string, current = false) => ({
-      type: 'pane',
-      paneId: id,
-      label,
-      workingDirectory,
-      sessionLabel,
-      current,
-      activity: false,
-    })
+    const [web, api] = core.state().sessions
+    const pane = (label: string, workingDirectory: string, sessionLabel: string, current = false) =>
+      paletteRow({ label, detail: `${workingDirectory} · ${sessionLabel}`, kind: current ? 'Current Pane' : 'Pane', current })
 
     expect(searchPalette(core, 'pp ')).toEqual([
-      pane(api.tabs[0].panes[0].id, 'api', '~/code/api', 'api'),
-      pane(web.tabs[0].panes[0].id, 'web', '~/code/web', 'web'),
-      pane(web.tabs[1].panes[0].id, 'src', '~/code/web/src', 'web'),
-      pane(web.tabs[1].panes[1].id, 'vim', '~/code/web/src', 'web'),
-      pane(unnamed.tabs[0].panes[0].id, 'me', '~', 'Session 1 (~)', true),
+      pane('api', '~/code/api', 'api'),
+      pane('web', '~/code/web', 'web'),
+      pane('src', '~/code/web/src', 'web'),
+      pane('vim', '~/code/web/src', 'web'),
+      pane('me', '~', 'Session 1 (~)', true),
     ])
+    const panes = [api.tabs[0].panes[0], web.tabs[0].panes[0], web.tabs[1].panes[0], web.tabs[1].panes[1]]
+    for (const [row, { id }] of panes.entries()) {
+      choosePaletteResult(core, searchPalette(core, 'pp ')[row])
+      expect(focusedTabOfCurrentSession(core)?.focusedPaneId).toBe(id)
+    }
   })
 
   describe('disabling where the user already is', () => {
     // The results marked as the Current Session, Current Tab or Current Pane, in the order they're offered.
-    function currentIn (results: PaletteResult[]) {
-      return summarize(results.filter((result) => 'current' in result && result.current))
+    function currentIn (rows: PaletteRow[]) {
+      return summarize(rows.filter((row) => row.current))
     }
 
     it('marks the Current Session, Current Tab and Current Pane wherever they are listed, and nothing else', () => {
@@ -5091,7 +5333,7 @@ describe('the Command Palette', () => {
     it('hides the Tabs and Panes by default, offering only the Sessions and the app actions', () => {
       const { core } = startWithPaletteSessions()
 
-      const kinds = new Set(searchPalette(core, '').map((result) => result.type))
+      const kinds = new Set(searchPalette(core, '').map(typeOfRow))
 
       expect([...kinds]).toEqual(['session', 'action'])
     })
@@ -5153,7 +5395,7 @@ describe('the Command Palette', () => {
       core.settingsChanged('{ "commandPalette": { "nesting": "hidden" } }')
 
       const results = searchPalette(core, '')
-      expect(results).toEqual(flat.filter((result) => result.type === 'session' || result.type === 'action'))
+      expect(results).toEqual(flat.filter((row) => typeOfRow(row) === 'session' || typeOfRow(row) === 'action'))
       expect(outline(results)).toEqual([
         '- session api',
         '- session old',
@@ -5189,8 +5431,17 @@ describe('the Command Palette', () => {
       const results = searchPalette(core, '').slice(0, 6)
 
       expect(outline(results)).toEqual(['0 session a', '1 tab me', '2 pane me', '2 pane me', '1 tab me', '0 action New Session'])
-      expect(results.slice(1, 5).map((result) => (result.type === 'tab' ? result.tabId : 'paneId' in result && result.paneId)))
-        .toEqual([t1.id, t1.panes[0].id, t1.panes[1].id, t2.id])
+      expect(results.map((row) => row.parent)).toEqual([true, false, false, false, false, false])
+      const chosen = [1, 2, 3, 4].map((row) => {
+        choosePaletteResult(core, searchPalette(core, '')[row])
+        return [focusedTabId(core), focusedTabOfCurrentSession(core)!.focusedPaneId]
+      })
+      expect(chosen).toEqual([
+        [t1.id, t1.panes[1].id],
+        [t1.id, t1.panes[0].id],
+        [t1.id, t1.panes[1].id],
+        [t2.id, t2.panes[0].id],
+      ])
     })
 
     it("set to nested, leaves out a Session's only Tab, its Panes in its place under the Session", () => {
@@ -5205,12 +5456,12 @@ describe('the Command Palette', () => {
         '1 pane me',
         '1 pane me',
       ])
-      expect(results.slice(1, 4).map((result) => result.type === 'pane' && result.paneId)).toEqual([
-        left,
-        topRight,
-        bottomRight,
-      ])
-      expect(results[4].type).toBe('action')
+      expect(typeOfRow(results[4])).toBe('action')
+      const chosen = [1, 2, 3].map((row) => {
+        choosePaletteResult(core, searchPalette(core, '')[row])
+        return focusedTabOfCurrentSession(core)!.focusedPaneId
+      })
+      expect(chosen).toEqual([left, topRight, bottomRight])
     })
 
     it('set to nested, keeps searches and the `ss `, `tt ` and `pp ` prefixes flat', () => {
@@ -5231,18 +5482,20 @@ describe('the Command Palette', () => {
       runAppAction(core, 'newTab')
       runAppAction(core, 'splitPaneVertically')
 
-      const current = searchPalette(core, '').filter((result) => 'current' in result && result.current)
+      const rows = searchPalette(core, '')
+      const current = rows.filter((row) => row.current)
 
+      // The second Tab, and its second Pane.
       expect(outline(current)).toEqual(['0 session web', '1 tab me', '2 pane me'])
-      expect(current[1]).toMatchObject({ tabId: core.state().sessions[0].tabs[1].id })
-      expect(current[2]).toMatchObject({ paneId: core.state().sessions[0].tabs[1].panes[1].id })
+      expect(outline(rows.slice(0, 5))).toEqual(['0 session web', '1 tab me', '1 tab me', '2 pane me', '2 pane me'])
+      expect(current.map((row) => rows.indexOf(row))).toEqual([0, 2, 4])
     })
 
     it('set to nested, choosing a nested Tab or Pane in another Session makes it current, as choosing it flat does', () => {
       const { core, effects, web } = startWithPaletteSessions()
       core.settingsChanged('{ "commandPalette": { "nesting": "nested" } }')
       const nested = (type: string, label: string) =>
-        searchPalette(core, '').find((result) => result.type === type && result.label === label && 'level' in result)!
+        searchPalette(core, '').find((row) => typeOfRow(row) === type && row.label === label && row.level !== undefined)!
 
       choosePaletteResult(core, nested('tab', 'web'))
       const session = core.state().sessions[0]
@@ -5280,7 +5533,7 @@ describe('the Command Palette', () => {
       core.settingsChanged('{ "commandPalette": { "nesting": "flat", "kindMarkers": true } }')
 
       const results = searchPalette(core, '')
-      expect(outline(results.filter((result) => result.type !== 'action'), 'marker')).toEqual([
+      expect(outline(results.filter((row) => typeOfRow(row) !== 'action'), 'marker')).toEqual([
         'Ⓢ session api',
         'Ⓢ session old',
         'Ⓢ session web',
@@ -5295,7 +5548,7 @@ describe('the Command Palette', () => {
         'Ⓟ pane vim',
         'Ⓟ pane me',
       ])
-      expect(results.filter((result) => result.type === 'action').every((result) => !('marker' in result))).toBe(true)
+      expect(results.filter((row) => typeOfRow(row) === 'action').every((row) => row.marker === undefined)).toBe(true)
     })
 
     it('set on with the palette nesting setting hidden, marks nothing, searches and prefixes included', () => {
@@ -5305,7 +5558,7 @@ describe('the Command Palette', () => {
       core.settingsChanged('{ "commandPalette": { "kindMarkers": true, "nesting": "hidden" } }')
 
       for (const query of queries) {
-        expect(searchPalette(core, query).filter((result) => 'marker' in result)).toEqual([])
+        expect(searchPalette(core, query).filter((row) => row.marker !== undefined)).toEqual([])
       }
     })
 
@@ -5314,7 +5567,7 @@ describe('the Command Palette', () => {
 
       core.settingsChanged('{ "commandPalette": { "kindMarkers": true, "nesting": "nested" } }')
 
-      expect(outline(searchPalette(core, '').filter((result) => result.type !== 'action'), 'marker')).toEqual([
+      expect(outline(searchPalette(core, '').filter((row) => typeOfRow(row) !== 'action'), 'marker')).toEqual([
         'Ⓢ session api',
         'Ⓢ session old',
         'Ⓢ session web',
@@ -5334,8 +5587,8 @@ describe('the Command Palette', () => {
         core.settingsChanged(`{ "commandPalette": { "kindMarkers": true, "nesting": "${nesting}" } }`)
 
         const searched = searchPalette(core, 'w')
-        expect(new Set(searched.map((result) => result.type))).toEqual(new Set(['session', 'tab', 'pane', 'action']))
-        expect(outline(searched, 'marker')).toEqual(searched.map((result) => `${expected[result.type]} ${result.type} ${result.label}`))
+        expect(new Set(searched.map(typeOfRow))).toEqual(new Set(['session', 'tab', 'pane', 'action']))
+        expect(outline(searched, 'marker')).toEqual(searched.map((row) => `${expected[typeOfRow(row)]} ${typeOfRow(row)} ${row.label}`))
         expect(outline(searchPalette(core, 'ss o'), 'marker')).toEqual(['Ⓢ session Session 1 (~)', 'Ⓢ session old'])
         expect(outline(searchPalette(core, 'tt vim'), 'marker')).toEqual(['Ⓣ tab vim'])
         expect(outline(searchPalette(core, 'pp vim'), 'marker')).toEqual(['Ⓟ pane vim'])
@@ -5467,9 +5720,10 @@ describe('the Command Palette', () => {
 
     chooseAction(core, 'Open Settings')
 
-    expect(toldWindows(windowMessages)).toEqual([
-      { sessionId: core.state().currentSessionId, message: { type: 'pickSetting' } },
-    ])
+    expect(toldWindows(windowMessages)).toEqual([])
+    expect(paletteShowing(core, 'Setting')).toBe(true)
+    expect(new Set(paletteRows(core).map(typeOfRow))).toEqual(new Set(['setting']))
+    expect(paletteView(core)!.selected).toBe(0)
     expect(effects).toEqual([])
   })
 
@@ -5545,7 +5799,7 @@ describe('the Command Palette', () => {
 
   it('choosing a Tab in another Session makes that Session the Current Session with the Tab focused', () => {
     const { core, effects, web } = startWithPaletteSessions()
-    const tab = searchPalette(core, 'tt ').find((result) => result.type === 'tab' && result.label === 'web')!
+    const tab = searchPalette(core, 'tt ').find((row) => typeOfRow(row) === 'tab' && row.label === 'web')!
 
     choosePaletteResult(core, tab)
 
@@ -5558,7 +5812,7 @@ describe('the Command Palette', () => {
     const { core, effects, web } = startWithPaletteSessions()
     runAppAction(core, 'focusTab1', web)
     effects.length = 0
-    const pane = searchPalette(core, 'pp ').find((result) => result.type === 'pane' && result.label === 'src')!
+    const pane = searchPalette(core, 'pp ').find((row) => typeOfRow(row) === 'pane' && row.label === 'src')!
 
     choosePaletteResult(core, pane)
 
@@ -5645,6 +5899,118 @@ describe('the Command Palette', () => {
 
     choose('Quit Blind')
     expect(effects.at(-1)).toEqual({ type: 'saveForQuit' })
+  })
+
+  it('chooses on Enter from the rows for the newest text, with no wait for a search', () => {
+    const { core, api } = startWithPaletteSessions()
+    searchPalette(core, '')
+
+    typeInPalette(core, 's')
+    typeInPalette(core, 'ss api')
+    enterInPalette(core)
+
+    expect(core.state().currentSessionId).toBe(api)
+    expect(paletteShows(core, api)).toBe(false)
+  })
+
+  it('moves the selection by the step the window sends, wrapping around, and chooses the row selected', () => {
+    const { core, web } = startWithPaletteSessions()
+    searchPalette(core, 'ss ')
+
+    moveInPalette(core, -1)
+    moveInPalette(core, -2)
+    expect(paletteView(core)!.selected).toBe(1)
+    enterInPalette(core)
+
+    expect(core.state().currentSessionId).toBe(web)
+  })
+
+  it('keeps the entry while typing and moving, so the window leaves the text typed alone', () => {
+    const { core } = startWithPaletteSessions()
+    searchPalette(core, '')
+    const { entry } = paletteView(core)!
+
+    typeInPalette(core, 'ss')
+    moveInPalette(core, 1)
+
+    expect(paletteView(core)).toMatchObject({ entry, input: { text: 'ss' } })
+  })
+
+  it('leaves the palette open on Enter on where the user already is', () => {
+    const { core, unnamed } = startWithPaletteSessions()
+    searchPalette(core, 'ss Session 1')
+
+    enterInPalette(core)
+
+    expect(paletteShows(core, unnamed)).toBe(true)
+    expect(core.state().currentSessionId).toBe(unnamed)
+  })
+
+  it('closes on Escape, and as its window closes it', () => {
+    const { core } = startWithPaletteSessions()
+    searchPalette(core, '')
+
+    escapeInPalette(core)
+    expect(paletteShows(core)).toBe(false)
+
+    searchPalette(core, '')
+    dismissPalette(core)
+    expect(paletteShows(core)).toBe(false)
+  })
+
+  it('draws no rows anew while it shows, as the app changes under it, until something is typed', () => {
+    const { core, api } = startWithPaletteSessions()
+    const before = searchPalette(core, 'ss ')
+
+    renameSession(core, api, 'docs')
+
+    expect(paletteRows(core)).toBe(before)
+    typeInPalette(core, 'ss ')
+    expect(summarize(paletteRows(core))).toContain('session docs')
+  })
+
+  describe('one at a time', () => {
+    it("opened over another Session's window, closes over the first", () => {
+      const { core, web, unnamed } = startWithPaletteSessions()
+      searchPalette(core, '')
+
+      runAppAction(core, 'openCommandPalette', web)
+
+      expect(paletteShows(core, unnamed)).toBe(false)
+      expect(paletteShows(core, web)).toBe(true)
+    })
+
+    it("opened over another Session's window, ends the first one's Theme preview", () => {
+      const { core, web } = startWithPaletteSessions()
+      previewTheme(core, 'Gruvbox')
+      expect(core.theme().name).toBe('Gruvbox')
+
+      runAppAction(core, 'openCommandPalette', web)
+
+      expect(core.theme().name).toBe('Default')
+      expect(themesSent(core).map((theme) => theme.name)).toEqual(['Gruvbox', 'Default'])
+    })
+
+    it('closes on its opening App Action in its own window, whatever it shows', () => {
+      const { core, unnamed } = startWithPaletteSessions()
+      runAppAction(core, 'openSettings')
+      expect(paletteShows(core, unnamed)).toBe(true)
+
+      runAppAction(core, 'openCommandPalette', unnamed)
+
+      expect(paletteShows(core, unnamed)).toBe(false)
+    })
+
+    it("ignores what another Session's window sends it", () => {
+      const { core, web, unnamed, windowMessages } = startWithPaletteSessions()
+      searchPalette(core, '')
+      windowMessages.length = 0
+
+      core.windowRequested(web, { type: 'paletteEscaped' })
+
+      expect(paletteShows(core, unnamed)).toBe(true)
+      expect(sentOfType(windowMessages, 'paletteView')).toEqual([])
+    })
   })
 })
 
@@ -5785,7 +6151,10 @@ describe('the menu bar icon', () => {
 
     chooseAction(core, 'Change Menu Bar Icon')
 
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickMenuBarIcon', icon: 'colour' } }])
+    expect(toldWindows(windowMessages)).toEqual([])
+    const view = paletteView(core, sessionId)!
+    expect(view.input?.placeholder).toBe('Menu bar icon')
+    expect(view.rows[view.selected]).toMatchObject({ label: 'Colour', inEffect: true })
     expect(effects).toEqual([])
   })
 
@@ -5852,7 +6221,8 @@ describe('the Build', () => {
 
     chooseAction(core, 'Show Build')
 
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickBuild' } }])
+    expect(toldWindows(windowMessages)).toEqual([])
+    expect(paletteView(core, sessionId)).toMatchObject({ shown: true, selected: 0, input: { placeholder: 'Build' } })
     expect(effects).toEqual([])
   })
 
@@ -6378,27 +6748,31 @@ describe('Activity', () => {
   })
 
   it("marks the Command Palette's Session, Tab and Pane results that have it, flat, nested and hidden", () => {
-    const { core, sessionId, tabId, left, topRight } = startWithThreePanes()
+    const { core, left, topRight, bottomRight } = startWithThreePanes()
     core.settingsChanged(listingFlat)
     runAppAction(core, 'newSession')
     reportNotification(core, left)
-    const withActivity = (results: PaletteResult[]) =>
-      results.flatMap((result) => {
-        if (result.type === 'session') return result.activity ? [result.sessionId] : []
-        if (result.type === 'tab') return result.activity ? [result.tabId] : []
-        if (result.type === 'pane') return result.activity ? [result.paneId] : []
-        return []
-      })
+    const withActivity = (rows: PaletteRow[]) => summarize(rows.filter((row) => row.activity))
 
-    expect(withActivity(searchPalette(core, ''))).toEqual([sessionId, tabId, left])
-    expect(withActivity(searchPalette(core, 'pp '))).toEqual([left])
-    expect(searchPalette(core, 'pp ').some((result) => result.type === 'pane' && result.paneId === topRight)).toBe(true)
+    const flat = searchPalette(core, '')
+    expect(withActivity(flat)).toEqual(['session Session 1 (~)', 'tab me', 'pane me'])
+    expect([left, topRight, bottomRight].map((paneId) => paneRow(core, flat, paneId).activity)).toEqual([true, false, false])
+    const panes = searchPalette(core, 'pp ')
+    expect(withActivity(panes)).toEqual(['pane me'])
+    expect([left, topRight, bottomRight].map((paneId) => paneRow(core, panes, paneId).activity)).toEqual([true, false, false])
 
     core.settingsChanged('{ "commandPalette": { "nesting": "nested" } }')
-    expect(withActivity(searchPalette(core, ''))).toEqual([sessionId, left])
+    const nested = searchPalette(core, '')
+    expect(withActivity(nested)).toEqual(['session Session 1 (~)', 'pane me'])
+    expect(outline(nested.slice(0, 4)).map((line, row) => `${line} ${nested[row].activity}`)).toEqual([
+      '0 session Session 1 (~) true',
+      '1 pane me true',
+      '1 pane me false',
+      '1 pane me false',
+    ])
 
     core.settingsChanged('{ "commandPalette": { "nesting": "hidden" } }')
-    expect(withActivity(searchPalette(core, ''))).toEqual([sessionId])
+    expect(withActivity(searchPalette(core, ''))).toEqual(['session Session 1 (~)'])
   })
 
   describe("from a program's status reports", () => {
@@ -6572,7 +6946,7 @@ describe('the Overview', () => {
     runAppAction(core, 'hideTab', blind.sessionId)
     expect(overview(core)).toEqual(['blind', '  vim', '  me (hidden)', 'infra', '  terraform'])
 
-    const hidden = searchPalette(core, 'tt me').find((result) => result.type === 'tab')!
+    const hidden = searchPalette(core, 'tt me').find((row) => typeOfRow(row) === 'tab')!
     choosePaletteResult(core, hidden)
     runAppAction(core, 'closePane', blind.sessionId)
     expect(overview(core)).toEqual(['blind', '  vim', 'infra', '  terraform'])
@@ -6806,7 +7180,10 @@ describe('the Activity sound', () => {
 
     chooseAction(core, 'Change Activity Sound')
 
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickActivitySound', sound: 'Glass' } }])
+    expect(toldWindows(windowMessages)).toEqual([])
+    const view = paletteView(core, sessionId)!
+    expect(view.input?.placeholder).toBe('Activity sound')
+    expect(view.rows[view.selected]).toMatchObject({ label: 'Glass', inEffect: true })
     expect(effects).toEqual([])
   })
 
@@ -6830,15 +7207,17 @@ describe('the Activity sound', () => {
       'activitySound Submarine',
       'activitySound Tink',
     ])
-    expect(summarize(searchActivitySounds(core, 'sub'))).toEqual(['activitySound Submarine'])
     previewActivitySound(core, 'Tink')
     previewActivitySound(core, 'Frog')
+    // Typing selects the first sound listed, playing it.
+    expect(summarize(searchActivitySounds(core, 'sub'))).toEqual(['activitySound Submarine'])
     dismissPalette(core)
 
     expect(core.settings().activity.sound).toBe('Glass')
     expect(effects).toEqual([
       { type: 'playActivitySound', sound: 'Tink' },
       { type: 'playActivitySound', sound: 'Frog' },
+      { type: 'playActivitySound', sound: 'Submarine' },
     ])
   })
 
@@ -6853,9 +7232,10 @@ describe('the Activity sound', () => {
   it("choosing a sound keeps it, setting activity.sound in the settings file with the file's comments and other settings kept", () => {
     const { core, effects, left } = startWithThreePanes()
     core.settingsChanged('{\n  // Mine.\n  "session": { "cycleOrder": "created" }\n}\n')
+    const tink = searchActivitySounds(core, 'tink')[0]
     effects.length = 0
 
-    choosePaletteResult(core, searchActivitySounds(core, 'tink')[0])
+    choosePaletteResult(core, tink)
     core.hotkeyPressed()
     reportNotification(core, left)
 
@@ -6871,9 +7251,10 @@ describe('the Activity sound', () => {
   it("choosing a sound while the settings file can't be read keeps it without writing the file, telling the user", () => {
     const { core, effects } = startCore()
     core.settingsUnreadable()
+    const tink = searchActivitySounds(core, 'tink')[0]
     effects.length = 0
 
-    choosePaletteResult(core, searchActivitySounds(core, 'tink')[0])
+    choosePaletteResult(core, tink)
 
     expect(core.settings().activity.sound).toBe('Tink')
     expect(effects).toEqual([{ type: 'settingsUnreadable' }])
@@ -6881,9 +7262,17 @@ describe('the Activity sound', () => {
 })
 
 describe('the settings list', () => {
-  // Each setting row as its name and the value it shows, e.g. `pane.scrollBar: none`.
-  function rows (results: PaletteResult[]) {
-    return results.map((result) => (result.type === 'setting' ? `${result.label}: ${result.value}` : `${result.type} ${result.label}`))
+  // Each setting row as its name and the value it shows, e.g. `pane.scrollBar: none`, without the mark of a value the
+  // settings file gets wrong.
+  function rows (listed: PaletteRow[]) {
+    return listed.map((row) =>
+      typeOfRow(row) === 'setting' ? `${row.label}: ${row.detail.replace(invalidMark, '')}` : `${typeOfRow(row)} ${row.label}`
+    )
+  }
+
+  // Whether the setting row marks a value the settings file gets wrong.
+  function isInvalid (row: PaletteRow) {
+    return row.detail.endsWith(invalidMark)
   }
 
   it('lists every setting, in the order the Settings reference lists them, each with its value', () => {
@@ -6926,8 +7315,18 @@ describe('the settings list', () => {
 
     const [scrollBar] = searchSettings(core, 'pane.scrollBar')
 
-    expect(scrollBar).toMatchObject({ type: 'setting', name: 'pane.scrollBar', label: 'pane.scrollBar' })
-    expect(scrollBar.type === 'setting' && scrollBar.description).toMatch(/scroll bar/i)
+    expect(scrollBar).toMatchObject({ kind: 'Setting', label: 'pane.scrollBar' })
+    expect(scrollBar.description).toMatch(/scroll bar/i)
+  })
+
+  it('draws the description of the selected setting alone', () => {
+    const { core } = startCore()
+
+    const listed = searchSettings(core, 'scroll')
+    moveInPalette(core, 1)
+
+    expect(listed.map((row) => row.description !== undefined)).toEqual([true, false])
+    expect(paletteRows(core).map((row) => row.description !== undefined)).toEqual([false, true])
   })
 
   it('searches the settings by name alone, not by description', () => {
@@ -6941,7 +7340,7 @@ describe('the settings list', () => {
   it('marks a setting the settings file gets wrong, showing the default it takes instead', () => {
     const { core } = startCore(undefined, '{ "pane": { "scrollBar": "sometimes" }, "activity": "loud" }')
 
-    const invalid = searchSettings(core, '').filter((result) => result.type === 'setting' && result.invalid)
+    const invalid = searchSettings(core, '').filter(isInvalid)
 
     expect(rows(invalid)).toEqual(['pane.scrollBar: none', 'activity.sound: Purr', 'activity.ring: always'])
   })
@@ -6993,12 +7392,71 @@ describe('the settings list', () => {
       expect(rows(searchSettings(core, 'pane.scrollBar'))).toEqual(['pane.scrollBar: visible'])
     })
 
+    it('choosing a value goes back to the settings list, showing the value chosen, the setting selected', () => {
+      const { core } = startCore()
+
+      choosePaletteResult(core, searchSettingValues(core, 'pane.scrollBar', 'visible')[0])
+
+      const view = paletteView(core)!
+      expect(view.input).toEqual({ text: '', placeholder: 'Setting', readOnly: false })
+      expect(rows([view.rows[view.selected]])).toEqual(['pane.scrollBar: visible'])
+    })
+
+    it("lists a setting's values under its name, the value in effect selected", () => {
+      const { core } = startCore(undefined, '{ "commandPalette": { "nesting": "nested" } }')
+
+      searchSettingValues(core, 'commandPalette.nesting', '')
+
+      const view = paletteView(core)!
+      expect(view.input?.placeholder).toBe('commandPalette.nesting')
+      expect(summarize([view.rows[view.selected]])).toEqual(['settingValue nested'])
+    })
+
+    it('goes back on Escape to the settings list, the setting selected, setting nothing', () => {
+      const { core, effects } = startCore()
+      searchSettingValues(core, 'pane.scrollBar', 'visible')
+
+      escapeInPalette(core)
+
+      const view = paletteView(core)!
+      expect(view.input?.placeholder).toBe('Setting')
+      expect(rows([view.rows[view.selected]])).toEqual(['pane.scrollBar: none'])
+      expect(effects).toEqual([])
+      escapeInPalette(core)
+      expect(paletteShows(core)).toBe(false)
+    })
+
+    it('lists the Themes for the theme setting, previewing them, and goes back on Escape ending the preview', () => {
+      const { core } = startCore()
+      searchSettingValues(core, 'theme', '')
+
+      selectInPalette(core, paletteRows(core).find((row) => row.label === 'Gruvbox')!)
+      expect(core.theme().name).toBe('Gruvbox')
+      escapeInPalette(core)
+
+      expect(core.theme().name).toBe('Default')
+      expect(paletteShowing(core, 'Setting')).toBe(true)
+    })
+
+    it('choosing a Theme for the theme setting keeps it, going back to the settings list showing it', () => {
+      const { core } = startCore()
+      searchSettingValues(core, 'theme', '')
+
+      choosePaletteResult(core, paletteRows(core).find((row) => row.label === 'Gruvbox')!)
+
+      expect(core.settings().theme).toBe('Gruvbox')
+      const view = paletteView(core)!
+      expect(rows([view.rows[view.selected]])).toEqual(['theme: Gruvbox'])
+    })
+
     it('choosing a value for a setting the settings file gets wrong replaces it, unmarking the setting', () => {
       const { core } = startCore(undefined, '{ "pane": { "scrollBar": "sometimes" } }')
 
       choosePaletteResult(core, searchSettingValues(core, 'pane.scrollBar', 'visible')[0])
 
-      expect(searchSettings(core, 'pane.scrollBar')).toMatchObject([{ value: 'visible', invalid: false }])
+      const [scrollBar] = searchSettings(core, 'pane.scrollBar')
+      expect(rows([scrollBar])).toEqual(['pane.scrollBar: visible'])
+      expect(isInvalid(scrollBar)).toBe(false)
     })
 
     it('choosing a value with no settings file writes a new one with the setting', () => {
@@ -7138,7 +7596,9 @@ describe('Workflows', () => {
       core.workflowFilesChanged([workflowFile('Test', 'npm test'), workflowFile('Deploy', 'make deploy')])
       chooseAction(core, 'Run Workflow')
 
-      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickWorkflow' } }])
+      expect(toldWindows(windowMessages)).toEqual([])
+      expect(paletteView(core, sessionId)).toMatchObject({ shown: true, selected: 0, input: { placeholder: 'Workflow' } })
+      expect(summarize(paletteRows(core))).toEqual(['workflow Deploy', 'workflow Test'])
       expect(effects).toEqual([])
       expect(summarize(searchWorkflows(core, ''))).toEqual(['workflow Deploy', 'workflow Test'])
       expect(summarize(searchWorkflows(core, 'tst'))).toEqual(['workflow Test'])
@@ -7159,8 +7619,10 @@ describe('Workflows', () => {
       core.workflowFilesChanged([workflowFile('Test', 'npm test'), workflowFile('Deploy', 'make deploy')])
       chooseAction(core, 'Edit Workflow')
 
-      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickWorkflow', edit: true } }])
-      expect(effects).toEqual([])
+      expect(toldWindows(windowMessages)).toEqual([])
+      expect(paletteView(core, sessionId)).toMatchObject({ shown: true, selected: 0, input: { placeholder: 'Workflow' } })
+      choosePaletteResult(core, paletteRows(core)[0])
+      expect(effects).toEqual([{ type: 'openWorkflowFile', fileName: 'deploy.jsonc' }])
       expect(summarize(searchWorkflowsToEdit(core, ''))).toEqual(['workflow Deploy', 'workflow Test'])
       expect(summarize(searchWorkflowsToEdit(core, 'tst'))).toEqual(['workflow Test'])
     })
@@ -7183,7 +7645,7 @@ describe('Workflows', () => {
     })
 
     it('leaves Edit Workflow unbound until the keyboard shortcuts file binds it', () => {
-      const { core, windowMessages } = startCore()
+      const { core, effects, windowMessages } = startCore()
       const sessionId = core.state().currentSessionId!
       core.workflowFilesChanged([workflowFile('Deploy', 'make deploy')])
 
@@ -7191,7 +7653,10 @@ describe('Workflows', () => {
       core.keyboardShortcutsChanged('{ "editWorkflow": "Cmd+Shift+E" }')
 
       expect(core.keyPressed(sessionId, press('e', 'KeyE', 'meta', 'shift'))).toBe(true)
-      expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'pickWorkflow', edit: true } }])
+      expect(toldWindows(windowMessages)).toEqual([])
+      expect(paletteShowing(core, 'Workflow')).toBe(true)
+      choosePaletteResult(core, paletteRows(core)[0])
+      expect(effects).toEqual([{ type: 'openWorkflowFile', fileName: 'deploy.jsonc' }])
     })
 
     it('opens nothing when its list is dismissed', () => {
@@ -7240,9 +7705,11 @@ describe('Workflows', () => {
     })
   })
 
-  // The Workflow's result, as the Command Palette lists it, chosen.
+  // The Workflow's row, as Run Workflow lists it, chosen.
   function startWorkflow (core: ReturnType<typeof startCore>['core'], name: string) {
-    choosePaletteResult(core, { type: 'workflow', name, label: name })
+    const row = searchWorkflows(core, '').find((candidate) => candidate.label === name)
+    if (!row) throw new Error(`Run Workflow lists no ${name}`)
+    choosePaletteResult(core, row)
   }
 
   // A core with the Workflows loaded, and the Current Session's first Pane.
@@ -7395,6 +7862,34 @@ describe('Workflows', () => {
 
       expect(started.core.state().sessions[0].tabs).toHaveLength(1)
       expect(typeEverything(started)).toEqual([])
+    })
+
+    it('runs nothing once Escape or Cmd+K closes the Command Palette at a prompt', () => {
+      const closings = [escapeInPalette, (core: Core) => runAppAction(core, 'openCommandPalette', currentSession(core))]
+      for (const close of closings) {
+        const started = startWithWorkflows(undefined, review)
+
+        startWorkflow(started.core, 'PR review')
+        answerWorkflowValue(started.core, '123')
+        close(started.core)
+        answerWorkflowValue(started.core, '')
+
+        expect(paletteShows(started.core)).toBe(false)
+        expect(started.core.state().sessions[0].tabs).toHaveLength(1)
+        expect(typeEverything(started)).toEqual([])
+      }
+    })
+
+    it('shows each prompt in the Command Palette, closing it once the last value is in', () => {
+      const started = startWithWorkflows(undefined, review)
+
+      startWorkflow(started.core, 'PR review')
+      expect(paletteShows(started.core)).toBe(true)
+      answerWorkflowValue(started.core, '123')
+      expect(paletteShows(started.core)).toBe(true)
+      answerWorkflowValue(started.core, '')
+
+      expect(paletteShows(started.core)).toBe(false)
     })
   })
 
@@ -7906,33 +8401,59 @@ describe('Workflows', () => {
 
 // Runs the app action the Command Palette offers under `label`.
 function chooseAction (core: ReturnType<typeof startCore>['core'], label: string) {
-  const action = searchPalette(core, '').find((result) => result.type === 'action' && result.label === label)
+  const action = searchPalette(core, '').find((row) => typeOfRow(row) === 'action' && row.label === label)
   if (!action) throw new Error(`No app action is labelled ${label}`)
   choosePaletteResult(core, action)
 }
 
-// Chooses the Theme by its name, as the Command Palette does once it lists the Themes.
+// Chooses the Theme by its name in the Command Palette listing the Themes, opening it first if it lists none.
 function chooseTheme (core: ReturnType<typeof startCore>['core'], name: string) {
-  choosePaletteResult(core, { type: 'theme', name, label: name, inEffect: false })
+  choosePaletteResult(core, themeRow(core, name))
 }
 
-// Each result as its type and label, e.g. `tab vim`.
-function summarize (results: PaletteResult[]) {
-  return results.map((result) => `${result.type} ${result.label}`)
+// The row of the Theme by its name, in the Command Palette listing the Themes, opened first if it lists none.
+function themeRow (core: Core, name: string) {
+  return pickerRow(core, 'Theme', searchThemes, name)
 }
 
-// The results marked as the choice in effect, summarized.
-function inEffect (results: PaletteResult[]) {
-  return summarize(results.filter((result) => 'inEffect' in result && result.inEffect))
+// The result type a row was drawn from, by its kind, e.g. `tab` for `Current Tab`, or `settingNotice` for a notice.
+function typeOfRow (row: PaletteRow) {
+  if (row.notice) return 'settingNotice'
+  const kind = row.kind.replace(/^Current /, '')
+  const types: Record<string, string> = { 'Menu Bar Icon': 'menuBarIcon', 'Activity Sound': 'activitySound', Value: 'settingValue' }
+  return types[kind] ?? kind.toLowerCase()
 }
 
-// Each result as its level in the nested view, or else the field asked for, then its type and its label, e.g.
-// `2 pane vim`, or `Ⓟ pane vim` for its kind's marker; `-` for a result without the field.
-function outline (results: PaletteResult[], field: 'level' | 'marker' = 'level') {
-  return results.map((result) => {
-    const shown = field in result ? (result as Partial<Record<typeof field, string | number>>)[field] : '-'
-    return `${shown} ${result.type} ${result.label}`
-  })
+// A row the Command Palette draws, with nothing marked but what's given.
+function paletteRow (fields: Partial<PaletteRow>): PaletteRow {
+  return {
+    label: '',
+    detail: '',
+    kind: '',
+    activity: false,
+    inEffect: false,
+    current: false,
+    notice: false,
+    hiddenTab: false,
+    parent: false,
+    ...fields,
+  }
+}
+
+// Each row as the type of its result and its label, e.g. `tab vim`.
+function summarize (rows: PaletteRow[]) {
+  return rows.map((row) => `${typeOfRow(row)} ${row.label}`)
+}
+
+// The rows marked as the choice in effect, summarized.
+function inEffect (rows: PaletteRow[]) {
+  return summarize(rows.filter((row) => row.inEffect))
+}
+
+// Each row as its level in the nested view, or else the field asked for, then its type and its label, e.g.
+// `2 pane vim`, or `Ⓟ pane vim` for its kind's marker; `-` for a row without the field.
+function outline (rows: PaletteRow[], field: 'level' | 'marker' = 'level') {
+  return rows.map((row) => `${row[field] ?? '-'} ${typeOfRow(row)} ${row.label}`)
 }
 
 // The effects of one type, in the order they were emitted.

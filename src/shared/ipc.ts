@@ -1,10 +1,5 @@
 import type { PaneId } from '../core/state'
-import type {
-  CoreWindowAnswers,
-  CoreWindowMessage,
-  CoreWindowQuery,
-  CoreWindowRequest,
-} from '../core/window-messages'
+import type { CoreWindowMessage, CoreWindowRequest } from '../core/window-messages'
 import type { QuitPrompt } from './quit-prompt'
 
 export interface TerminalSize {
@@ -63,36 +58,22 @@ export function isMainWindowRequest (request: WindowRequest): request is MainWin
   return Object.hasOwn(mainWindowRequestTypes, request.type)
 }
 
-// What a Session's window asks of the main process on its own and waits for, beside what it asks of the core.
-export type MainWindowQuery =
+// What a Session's window asks of the main process and waits for, on its one query channel.
+export type WindowQuery =
   // For each link found in the Pane's terminal, whether Cmd+clicking it opens something: a URL, or a path to a file or
   // folder that exists.
   | { type: 'openableLinks'; paneId: PaneId; texts: string[] }
   // Connects the Pane's terminal to its Shell at the terminal's size, answered once it is.
   | { type: 'attachPane'; paneId: PaneId; size: TerminalSize }
 
-// What the main process answers each of its own queries with.
-type MainWindowAnswers = {
+// What the main process answers each query with.
+type WindowAnswers = {
   openableLinks: boolean[];
   attachPane: void;
 }
 
-// What a Session's window asks on its one query channel, always for its own Session.
-export type WindowQuery = CoreWindowQuery | MainWindowQuery
-
 // What each query is answered with.
-export type WindowAnswer<Query extends WindowQuery> = (CoreWindowAnswers & MainWindowAnswers)[Query['type']]
-
-// Every type of query the main process answers itself; one missing fails the typecheck.
-const mainWindowQueryTypes: Record<MainWindowQuery['type'], true> = {
-  openableLinks: true,
-  attachPane: true,
-}
-
-// Whether the main process answers the query itself, rather than handing it to the core.
-export function isMainWindowQuery (query: WindowQuery): query is MainWindowQuery {
-  return Object.hasOwn(mainWindowQueryTypes, query.type)
-}
+export type WindowAnswer<Query extends WindowQuery> = WindowAnswers[Query['type']]
 
 export const channels = {
   windowMessage: 'window:message',

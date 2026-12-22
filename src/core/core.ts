@@ -15,6 +15,22 @@ import {
   type TextAction,
 } from './app-actions'
 import { type ProgramStatusReport, replaces, wantsTheUser } from './attention'
+import {
+  closedView,
+  type CommandPalette,
+  type CommandPaletteAction,
+  isPaletteWindowInput,
+  kindMarkers,
+  type PaletteInput,
+  type PaletteLevel,
+  paletteAfter,
+  type PaletteResult,
+  type PaletteSearch,
+  paletteShown,
+  type PaletteSource,
+  previewedMenuBarIcon,
+  previewedTheme,
+} from './command-palette'
 import { type FocusDirection, neighbourOf, removePane, replacePane, successorOf } from './layout'
 import {
   type ActivitySound,
@@ -78,9 +94,7 @@ import {
 } from './theme-import'
 import { builtInThemes, defaultTheme, loadThemes, type Theme, type ThemeFile } from './themes'
 import {
-  type CoreWindowAnswers,
   type CoreWindowMessage,
-  type CoreWindowQuery,
   type CoreWindowRequest,
   type PalettePrompt,
   type SessionSwitcherRow,
@@ -221,72 +235,6 @@ export type Effect =
   // with why.
   | { type: 'writeWorkflowFile'; fileName: string; text: string }
 
-// How deep a result sits in the Command Palette's nested view: 0 at the top, 1 under a Session, 2 under a Tab.
-export type PaletteLevel = 0 | 1 | 2
-
-// The mark the Command Palette shows before a Session's, Tab's, Pane's or Workflow's name, by its kind.
-const kindMarkers = { session: 'Ⓢ', tab: 'Ⓣ', pane: 'Ⓟ', workflow: 'Ⓦ' } as const
-
-export type KindMarker = (typeof kindMarkers)[keyof typeof kindMarkers]
-
-// One entry the Command Palette offers. `current` marks the Current Session, Current Tab or Current Pane, where the
-// user already is, which the Command Palette lists and lets the user select but not choose. `activity` marks a Session,
-// Tab or Pane with Activity. `hiddenTab` marks a Hidden Tab and its Panes. `level` is set in the nested view alone.
-// `marker` is set while the commandPalette.kindMarkers setting shows them. `inEffect` marks the Theme, menu bar icon or
-// Activity sound its setting puts in effect, whichever is previewed.
-export type PaletteResult =
-  | {
-    type: 'session';
-    sessionId: SessionId;
-    label: string;
-    closed: boolean;
-    current: boolean;
-    activity: boolean;
-    level?: PaletteLevel;
-    marker?: KindMarker;
-  }
-  | {
-    type: 'tab';
-    tabId: TabId;
-    label: string;
-    sessionLabel: string;
-    current: boolean;
-    activity: boolean;
-    hiddenTab?: true;
-    level?: PaletteLevel;
-    marker?: KindMarker;
-  }
-  | {
-    type: 'pane';
-    paneId: PaneId;
-    label: string;
-    workingDirectory: string;
-    sessionLabel: string;
-    current: boolean;
-    activity: boolean;
-    hiddenTab?: true;
-    level?: PaletteLevel;
-    marker?: KindMarker;
-  }
-  | { type: 'action'; action: PaletteAction; label: string; level?: PaletteLevel }
-  // A Theme, labelled with its name.
-  | { type: 'theme'; name: string; label: string; inEffect: boolean }
-  | { type: 'menuBarIcon'; icon: MenuBarIcon; label: string; inEffect: boolean }
-  // An Activity sound, labelled with its name.
-  | { type: 'activitySound'; sound: ActivitySound; label: string; inEffect: boolean }
-  // A part of a Build, e.g. `Commit: 45e9d74`, with what choosing it copies.
-  | { type: 'build'; label: string; copies: string }
-  // A Workflow, labelled with its name, which choosing starts, or, with `edit`, opens its Workflow file for editing.
-  | { type: 'workflow'; name: string; label: string; marker?: KindMarker; edit?: true }
-  // A setting, labelled with its name, e.g. `pane.scrollBar`, with its value as shown and its description. `invalid`
-  // marks one the settings file gets wrong, whose value is its default.
-  | { type: 'setting'; name: string; label: string; value: string; description: string; invalid: boolean }
-  // Why nothing can be chosen, e.g. why the settings can't be changed, which the Command Palette lists but never
-  // chooses. `inEffect` marks one showing the value in effect.
-  | { type: 'settingNotice'; label: string; inEffect?: boolean }
-  // A value for the setting, which choosing sets in the settings file, labelled as the settings list shows it.
-  | { type: 'settingValue'; setting: string; value: unknown; label: string; inEffect: boolean }
-
 const menuBarIconLabels: Record<MenuBarIcon, string> = {
   monochrome: 'Monochrome',
   colour: 'Colour',
@@ -372,12 +320,9 @@ type WindowRequestHandlers = {
   [Type in CoreWindowRequest['type']]: (sessionId: SessionId, request: Extract<CoreWindowRequest, { type: Type }>) => void
 }
 
-// How the core answers each query from a Session's window, given the Session.
-type WindowQueryHandlers = {
-  [Type in CoreWindowQuery['type']]: (
-    sessionId: SessionId,
-    query: Extract<CoreWindowQuery, { type: Type }>
-  ) => CoreWindowAnswers[Type]
+// How the core lists each of the Command Palette's searches, for the text typed.
+type PaletteSearches = {
+  [Type in PaletteSearch['type']]: (search: Extract<PaletteSearch, { type: Type }>, text: string) => PaletteResult[]
 }
 
 export interface CoreDependencies {
@@ -403,8 +348,6 @@ export interface Core {
   launchedAgain(): void;
   // The Session's window asked something of the core, as it does only for its own Session.
   windowRequested(sessionId: SessionId, request: CoreWindowRequest): void;
-  // The Session's window asked something of the core and waits for the answer, as it asks only for its own Session.
-  windowAsked<Query extends CoreWindowQuery>(sessionId: SessionId, query: Query): CoreWindowAnswers[Query['type']];
   // Blind stopped being the active app, e.g. because another app was clicked.
   focusLost(): void;
   // Quitting asks for confirmation first when it deletes Sessions, or, while it ends the Shells, when Closed Sessions run
@@ -542,14 +485,17 @@ export function createCore ({
   }
   // The Theme the windows were last told to follow.
   let appliedTheme = defaultTheme
-  // The name of the Theme browsed to in the Command Palette, in effect until the palette closes; absent otherwise.
-  let previewedTheme: string | undefined
+  // The Command Palette, in the one Session's window it shows in, if any, with the Theme and menu bar icon it previews.
+  let palette: CommandPalette = { entry: 0 }
+  // The Session whose window the last palette view showing the palette went to; absent while it shows nowhere.
+  let paletteShownIn: SessionId | undefined
+  // How many palette changes are being carried out, one inside another's actions, e.g. an App Action chosen that opens a
+  // picker; only the outermost builds the rows and sends the view.
+  let paletteChangeDepth = 0
   // The Theme file an Import shows in the Command Palette, to be saved; absent otherwise.
   let themeImportToSave: ReadyThemeImport | undefined
   // The icon the menu bar was last told to show.
   let appliedMenuBarIcon = defaultSettings.menuBarIcon
-  // The menu bar icon browsed to in the Command Palette, in effect until the palette closes; absent otherwise.
-  let previewedMenuBarIcon: MenuBarIcon | undefined
   // The Workflows the workflows folder holds, by name, as last read.
   let workflows: Workflow[] = []
   // Each Workflow's Workflow file's name, by the Workflow's name, as last read.
@@ -638,10 +584,10 @@ export function createCore ({
     return themes.find((theme) => theme.name === name)
   }
 
-  // The Theme being previewed, or else the one the theme setting puts in effect. A previewed Theme whose file went is
-  // passed over.
+  // The Theme the Command Palette previews, or else the one the theme setting puts in effect. A previewed Theme whose
+  // file went is passed over.
   function themeInEffect () {
-    return findTheme(previewedTheme) ?? themeOfSetting()
+    return findTheme(previewedTheme(palette)) ?? themeOfSetting()
   }
 
   // The Theme the theme setting names, or the Default Theme when none goes by that name.
@@ -661,10 +607,9 @@ export function createCore ({
     emit({ type: 'writeSettings', text: settingsText })
   }
 
-  // Ends any preview, keeping the Theme chosen and setting the theme setting to it. A Theme whose file went since it
-  // was listed leaves the setting as it was.
+  // Sets the theme setting to the Theme chosen, the Command Palette's preview having ended. A Theme whose file went since
+  // it was listed leaves the setting as it was.
   function chooseTheme (name: string) {
-    previewedTheme = undefined
     if (!findTheme(name)) return applyThemeInEffect()
     settings = { ...settings, theme: name }
     themeSettingRejected = false
@@ -672,9 +617,8 @@ export function createCore ({
     writeSetting('theme', name)
   }
 
-  // Ends any preview, keeping the icon chosen and setting the menuBarIcon setting to it.
+  // Sets the menuBarIcon setting to the icon chosen, the Command Palette's preview having ended.
   function chooseMenuBarIcon (icon: MenuBarIcon) {
-    previewedMenuBarIcon = undefined
     settings = { ...settings, menuBarIcon: icon }
     applyMenuBarIconInEffect()
     writeSetting('menuBarIcon', icon)
@@ -751,9 +695,9 @@ export function createCore ({
     sendToOpenSessions(themeMessage)
   }
 
-  // The icon being previewed, or else the one the menuBarIcon setting names.
+  // The icon the Command Palette previews, or else the one the menuBarIcon setting names.
   function applyMenuBarIconInEffect () {
-    const icon = previewedMenuBarIcon ?? settings.menuBarIcon
+    const icon = previewedMenuBarIcon(palette) ?? settings.menuBarIcon
     if (icon === appliedMenuBarIcon) return
     appliedMenuBarIcon = icon
     emit({ type: 'applyMenuBarIcon', icon })
@@ -1523,7 +1467,7 @@ export function createCore ({
         drawSessionSwitcher()
       })
       sessionSwitcher = { order, highlighted: order.indexOf(state.currentSessionId!), drawn: false, cancelDraw }
-      sendToWindow(state.currentSessionId!, { type: 'closePalette' })
+      changePalette({ type: 'close' })
     }
     const { order, highlighted } = sessionSwitcher
     sessionSwitcher = { ...sessionSwitcher, highlighted: (highlighted + step + order.length) % order.length }
@@ -1974,7 +1918,7 @@ export function createCore ({
     const next = placeholdersOf(workflow).find(({ name }) => !Object.hasOwn(values, name))
     if (next) {
       const { name: placeholder, optional } = next
-      return sendToWindow(sessionId, { type: 'askWorkflowValue', workflow: workflow.name, placeholder, optional })
+      return showInPalette(sessionId, { type: 'askWorkflowValue', workflow: workflow.name, placeholder, optional })
     }
     workflowStart = undefined
     runWorkflow(workflow, values)
@@ -2125,7 +2069,7 @@ export function createCore ({
   // Each App Action, run on the Tab given as if it were the Current Tab. One that takes text asks for it unless it's
   // given some.
   const appActionRunners: AppActionRunners = {
-    openCommandPalette: (tab) => sendToWindow(sessionIdOf(tab), { type: 'togglePalette' }),
+    openCommandPalette: (tab) => changePalette({ type: 'toggle', sessionId: sessionIdOf(tab) }),
     // Opens an Unnamed Session with one Tab at the home directory as the Current Session, showing the app if it's hidden.
     newSession: () => {
       addSession()
@@ -2135,7 +2079,7 @@ export function createCore ({
     renameSession: (tab, text) => {
       const sessionId = sessionIdOf(tab)
       if (text !== undefined) return renameSessionTo(sessionId, text)
-      sendToWindow(sessionId, { type: 'askSessionName', suggestion: appActionSuggestions.renameSession(tab) })
+      showInPalette(sessionId, { type: 'askSessionName', suggestion: appActionSuggestions.renameSession(tab) })
     },
     setSessionRoot: setSessionRootFrom,
     clearSessionRoot: (tab) => clearSessionRootOf(sessionIdOf(tab)),
@@ -2144,7 +2088,7 @@ export function createCore ({
     newTab: (tab) => openNewTab(sessionIdOf(tab)),
     renameTab: (tab, text) => {
       if (text !== undefined) return renameTabTo(tab.id, text)
-      sendToWindow(sessionIdOf(tab), { type: 'askTabTitle', tabId: tab.id, suggestion: appActionSuggestions.renameTab(tab) })
+      showInPalette(sessionIdOf(tab), { type: 'askTabTitle', tabId: tab.id, suggestion: appActionSuggestions.renameTab(tab) })
     },
     clearTabTitle: (tab) => updateTab(tab.id, clearTitle),
     hideTab: hideTabNow,
@@ -2166,29 +2110,28 @@ export function createCore ({
     findInPane: (tab) => sendToWindow(sessionIdOf(tab), { type: 'findInPane', paneId: tab.focusedPaneId }),
     clearScreen: clearScreenOf,
     runWorkflow: (tab) => {
-      if (workflows.length > 0) sendToWindow(sessionIdOf(tab), { type: 'pickWorkflow' })
+      if (workflows.length > 0) pickInPalette(tab, { type: 'workflows' })
     },
     editWorkflow: (tab) => {
-      if (workflows.length > 0) sendToWindow(sessionIdOf(tab), { type: 'pickWorkflow', edit: true })
+      if (workflows.length > 0) pickInPalette(tab, { type: 'workflows', edit: true })
     },
-    newWorkflow: (tab) => sendToWindow(sessionIdOf(tab), { type: 'askWorkflowName' }),
+    newWorkflow: (tab) => showInPalette(sessionIdOf(tab), { type: 'askWorkflowName' }),
     importWorkflow: (tab) => emit({ type: 'pickWorkflowImport', sessionId: sessionIdOf(tab) }),
     copy: (tab) => sendToWindow(sessionIdOf(tab), { type: 'copy' }),
     paste: (tab) => emit({ type: 'paste', sessionId: sessionIdOf(tab) }),
     ...focusTabRunners,
-    changeTheme: (tab) => sendToWindow(sessionIdOf(tab), { type: 'pickTheme' }),
+    changeTheme: (tab) => pickInPalette(tab, { type: 'themes' }),
     importTheme: (tab) => emit({ type: 'pickThemeImport', sessionId: sessionIdOf(tab) }),
-    changeMenuBarIcon: (tab) => sendToWindow(sessionIdOf(tab), { type: 'pickMenuBarIcon', icon: appliedMenuBarIcon }),
-    changeActivitySound: (tab) =>
-      sendToWindow(sessionIdOf(tab), { type: 'pickActivitySound', sound: settings.activity.sound }),
+    changeMenuBarIcon: (tab) => pickInPalette(tab, { type: 'menuBarIcons' }),
+    changeActivitySound: (tab) => pickInPalette(tab, { type: 'activitySounds' }),
     resetCommandPalettePosition: () => {
       movePalette(defaultPalettePosition)
       emit({ type: 'clearPalettePosition' })
     },
-    openSettings: (tab) => sendToWindow(sessionIdOf(tab), { type: 'pickSetting' }),
+    openSettings: (tab) => pickInPalette(tab, { type: 'settings' }),
     openSettingsJson: () => emit({ type: 'openSettingsFile' }),
     openKeyboardShortcutsJson: () => emit({ type: 'openKeyboardShortcutsFile' }),
-    showBuild: (tab) => sendToWindow(sessionIdOf(tab), { type: 'pickBuild' }),
+    showBuild: (tab) => pickInPalette(tab, { type: 'build' }),
     quit: () => confirmQuit({}),
     quitAndEndShells: () => confirmQuit({ andEndShells: true }),
   }
@@ -2291,54 +2234,21 @@ export function createCore ({
     // Makes the Session the Session Switcher highlights the Current Session. Not a command: it comes with every key let
     // go, which mustn't end a run of cycle presses.
     cmdReleased: () => commitSessionSwitcher(),
-    // Ends any Theme preview and cancels any Import the Command Palette showed.
-    dismissPalette: command(() => {
-      workflowStart = undefined
-      workflowImportToSave = undefined
-      themeImportToSave = undefined
-      previewedTheme = undefined
-      previewedMenuBarIcon = undefined
-      applyChoicesInEffect()
-    }),
-    // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused and reopening a
-    // Closed Session first; or runs an App Action on the Current Session; or copies what a part of the Build holds.
-    choosePaletteResult: command((_sessionId, { result }) => {
-      if (result.type === 'session') jumpToSession(result.sessionId)
-      if (result.type === 'tab') jumpToTab(result.tabId)
-      if (result.type === 'pane') jumpToPane(result.paneId)
-      if (result.type === 'action') runAppAction(result.action, currentTab())
-      if (result.type === 'theme') chooseTheme(result.name)
-      if (result.type === 'menuBarIcon') chooseMenuBarIcon(result.icon)
-      if (result.type === 'activitySound') chooseActivitySound(result.sound)
-      if (result.type === 'workflow' && result.edit) editWorkflow(result.name)
-      if (result.type === 'workflow' && !result.edit) startWorkflow(result.name)
-      if (result.type === 'settingValue') chooseSetting(result.setting, result.value)
-      if (result.type === 'build' && state.currentSessionId !== undefined) {
-        emit({ type: 'copyToClipboard', text: result.copies })
-        sendToWindow(state.currentSessionId, { type: 'showCopyBanner' })
-      }
-    }),
-    answerPalettePrompt: command((sessionId, { prompt, answer }) => palettePromptAnswered(sessionId, prompt, answer)),
-    // Puts the Theme in effect while the Command Palette lists the Themes: choosing a Theme keeps one, and dismissing the
-    // palette restores the Theme from before.
-    previewTheme: command((_sessionId, { name }) => {
-      if (!findTheme(name)) return
-      previewedTheme = name
-      applyThemeInEffect()
-    }),
-    // Like `previewTheme`, for the menu bar icon.
-    previewMenuBarIcon: command((_sessionId, { icon }) => {
-      if (!menuBarIcons.includes(icon)) return
-      previewedMenuBarIcon = icon
-      applyMenuBarIconInEffect()
-    }),
-    // Plays the Activity sound, whatever the activity.ring setting says.
-    previewActivitySound: command((_sessionId, { sound }) => {
-      if (activitySounds.includes(sound)) emit({ type: 'playActivitySound', sound })
+    paletteTyped: command((sessionId, { text }) => changePalette({ type: 'paletteTyped', sessionId, text })),
+    paletteMoved: command((sessionId, { step }) => changePalette({ type: 'paletteMoved', sessionId, step })),
+    paletteEntered: command((sessionId) => changePalette({ type: 'paletteEntered', sessionId })),
+    paletteEscaped: command((sessionId) => changePalette({ type: 'paletteEscaped', sessionId })),
+    paletteClosed: command((sessionId) => changePalette({ type: 'paletteClosed', sessionId })),
+    paletteRowClicked: command((sessionId, { row }) => changePalette({ type: 'paletteRowClicked', sessionId, row })),
+    // The prompt closes before its answer is taken, which may ask for another.
+    answerPalettePrompt: command((sessionId, { prompt, answer }) => {
+      changePalette({ type: 'placeholderDone' })
+      palettePromptAnswered(sessionId, prompt, answer)
     }),
     // The Theme file joins the Themes once the themes folder is read again, and changes neither the Theme in effect nor
     // the theme setting.
     saveThemeImport: command(() => {
+      changePalette({ type: 'placeholderDone' })
       if (!themeImportToSave) return
       const { fileName, text } = themeImportToSave
       themeImportToSave = undefined
@@ -2346,6 +2256,7 @@ export function createCore ({
     }),
     // The Workflow file joins the Workflows once the workflows folder is read again.
     saveWorkflowImport: command(() => {
+      changePalette({ type: 'placeholderDone' })
       if (!workflowImportToSave) return
       const { fileName, text } = workflowImportToSave
       workflowImportToSave = undefined
@@ -2363,17 +2274,106 @@ export function createCore ({
     },
   }
 
-  // Each answers with the results that match the search, in the order they're offered.
-  const windowQueryHandlers: WindowQueryHandlers = {
-    searchPalette: (_sessionId, { search }) => searchPalette(search),
-    searchThemes: (_sessionId, { search }) => {
+  // Changes the Command Palette, carries out what the change returns, then, unless it's one change inside another's
+  // actions, builds its rows, puts the Theme and menu bar icon in effect, and sends its window the view. A window that
+  // showed the palette before it opened elsewhere is told it closed. Every input from the window showing the palette is
+  // answered with a view; any other input that changed nothing is not.
+  function changePalette (input: PaletteInput) {
+    const before = palette
+    const { palette: changed, actions } = paletteAfter(palette, input)
+    palette = changed
+    paletteChangeDepth += 1
+    try {
+      actions.forEach(carryOutPaletteAction)
+    } finally {
+      paletteChangeDepth -= 1
+    }
+    if (paletteChangeDepth > 0) return
+    const fromItsWindow = isPaletteWindowInput(input) && before.open !== undefined && input.sessionId === before.sessionId
+    if (palette === before && !fromItsWindow) return
+    const shown = paletteShown(palette, paletteSource)
+    palette = shown.palette
+    shown.actions.forEach(carryOutPaletteAction)
+    applyChoicesInEffect()
+    if (paletteShownIn !== undefined && paletteShownIn !== palette.sessionId) {
+      sendToWindow(paletteShownIn, { type: 'paletteView', view: closedView(palette.entry) })
+    }
+    if (palette.sessionId !== undefined) sendToWindow(palette.sessionId, { type: 'paletteView', view: shown.view })
+    paletteShownIn = shown.view.shown ? palette.sessionId : undefined
+  }
+
+  // Lists what the search offers in the Command Palette over the Tab's Session's window, the choice in effect selected.
+  function pickInPalette (tab: Tab, search: PaletteSearch) {
+    changePalette({ type: 'pick', sessionId: sessionIdOf(tab), search })
+  }
+
+  // Shows a prompt or an Import in the Command Palette over the Session's window, through its own message, Enter running
+  // the App Action given, if any.
+  function showInPalette (
+    sessionId: SessionId,
+    message: PalettePrompt | Extract<CoreWindowMessage, { type: 'showThemeImport' | 'showWorkflowImport' }>,
+    enterRuns?: PaletteAction
+  ) {
+    changePalette({ type: 'placeholder', sessionId, enterRuns })
+    sendToWindow(sessionId, message)
+  }
+
+  // Jumps to a Session, Tab or Pane, making its Session the Current Session with the Tab or Pane focused; runs an App
+  // Action on the Current Session; chooses a Theme, menu bar icon, Activity sound or setting's value; starts a Workflow
+  // or opens its file; copies what a part of the Build holds, telling the palette's window; plays a sound the palette
+  // previews, whatever the activity.ring setting says; or drops what a prompt or an Import closed unanswered waited for.
+  function carryOutPaletteAction (action: CommandPaletteAction) {
+    switch (action.type) {
+      case 'jumpToSession':
+        return jumpToSession(action.sessionId)
+      case 'jumpToTab':
+        return jumpToTab(action.tabId)
+      case 'jumpToPane':
+        return jumpToPane(action.paneId)
+      case 'runAppAction':
+        return runAppAction(action.action, currentTab())
+      case 'chooseTheme':
+        return chooseTheme(action.name)
+      case 'chooseMenuBarIcon':
+        return chooseMenuBarIcon(action.icon)
+      case 'chooseActivitySound':
+        return chooseActivitySound(action.sound)
+      case 'setSetting':
+        return chooseSetting(action.setting, action.value)
+      case 'startWorkflow':
+        return startWorkflow(action.name)
+      case 'editWorkflow':
+        return editWorkflow(action.name)
+      case 'copy':
+        emit({ type: 'copyToClipboard', text: action.text })
+        return sendToWindow(palette.sessionId!, { type: 'showCopyBanner' })
+      case 'playActivitySound':
+        return emit({ type: 'playActivitySound', sound: action.sound })
+      case 'dropPending':
+        workflowStart = undefined
+        workflowImportToSave = undefined
+        themeImportToSave = undefined
+        return
+      default:
+        return action satisfies never
+    }
+  }
+
+  // Each lists the results that match the text, in the order they're offered.
+  const paletteSearches: PaletteSearches = {
+    // Every Session, Open and Closed, the Tabs and Panes of Open Sessions, and every App Action it offers. `ss `, `tt `,
+    // `pp ` and `wf ` narrow it to Sessions, Tabs, Panes or Workflows.
+    everything: (_search, text) => searchPalette(text),
+    // The built-in Themes, the Default Theme first, then the Theme files' by name.
+    themes: (_search, text) => {
       const ofSetting = themeOfSetting().name
       const results = themes.map(
         (theme): PaletteResult => ({ type: 'theme', name: theme.name, label: theme.name, inEffect: theme.name === ofSetting })
       )
-      return searchResults(results, search)
+      return searchResults(results, text)
     },
-    searchMenuBarIcons: (_sessionId, { search }) => {
+    // The Menu Bar Icons, monochrome first.
+    menuBarIcons: (_search, text) => {
       const results = menuBarIcons.map(
         (icon): PaletteResult => ({
           type: 'menuBarIcon',
@@ -2382,15 +2382,18 @@ export function createCore ({
           inEffect: icon === settings.menuBarIcon,
         })
       )
-      return searchResults(results, search)
+      return searchResults(results, text)
     },
-    searchActivitySounds: (_sessionId, { search }) => {
+    // The Activity Sounds, by name.
+    activitySounds: (_search, text) => {
       const results = activitySounds.map(
         (sound): PaletteResult => ({ type: 'activitySound', sound, label: sound, inEffect: sound === settings.activity.sound })
       )
-      return searchResults(results, search)
+      return searchResults(results, text)
     },
-    searchBuild: (_sessionId, { search }) => {
+    // The app's version and commit, then Blind Spot's when its commit differs. A Blind Spot that reports no Build adds
+    // nothing, as there would be nothing to copy.
+    build: (_search, text) => {
       const results: PaletteResult[] = [
         { type: 'build', label: `Version: ${build.version}`, copies: build.version },
         { type: 'build', label: `Commit: ${shortSha(build.commit)}${build.dev ? ' (dev)' : ''}`, copies: build.commit },
@@ -2402,10 +2405,12 @@ export function createCore ({
           { type: 'build', label: `Blind Spot Commit: ${shortSha(blindSpotBuild.commit)}`, copies: blindSpotBuild.commit }
         )
       }
-      return searchResults(results, search)
+      return searchResults(results, text)
     },
-    searchWorkflows: (_sessionId, { search, edit }) => searchResults(workflowResults({ marked: false, edit }), search),
-    searchSettings: (_sessionId, { search }) => {
+    // The Workflows, by name: to start one, or with `edit`, to open one's file for editing.
+    workflows: ({ edit }, text) => searchResults(workflowResults({ marked: false, edit }), text),
+    // The settings, by name, in the schema's order.
+    settings: (_search, text) => {
       if (!settingsReadable) return [{ type: 'settingNotice', label: unreadableSettings(settingsFileFix) }]
       const results = editableSettings.map(
         (name): PaletteResult => ({
@@ -2417,17 +2422,24 @@ export function createCore ({
           invalid: isRejected(rejectedSettings, name),
         })
       )
-      return searchResults(results, search)
+      return searchResults(results, text)
     },
-    searchSettingValues: (_sessionId, { setting, search }) => {
+    // The values offered for the setting, as it's named in the settings list: those it's picked from, in the schema's
+    // order, the one in effect marked.
+    settingValues: ({ setting }, text) => {
       const inEffect = settingIn(settings, setting)
       const choices = choicesOf(setting, themeNames())
-      if (!choices) return typedSettingResults(setting, search)
+      if (!choices) return typedSettingResults(setting, text)
       const results = choices.map(
         (value): PaletteResult => ({ type: 'settingValue', setting, value, label: String(value), inEffect: value === inEffect })
       )
-      return searchResults(results, search)
+      return searchResults(results, text)
     },
+  }
+
+  // The Command Palette's rows, from the search for what it lists.
+  const paletteSource: PaletteSource = {
+    search: (search, text) => (paletteSearches[search.type] as (search: PaletteSearch, text: string) => PaletteResult[])(search, text),
   }
 
   const core: Core = {
@@ -2458,13 +2470,6 @@ export function createCore ({
     windowRequested (sessionId, request) {
       const handle = windowRequestHandlers[request.type] as (sessionId: SessionId, request: CoreWindowRequest) => void
       handle(sessionId, request)
-    },
-    windowAsked (sessionId, query) {
-      const answer = windowQueryHandlers[query.type] as (
-        sessionId: SessionId,
-        query: CoreWindowQuery
-      ) => CoreWindowAnswers[typeof query.type]
-      return answer(sessionId, query)
     },
     focusLost: command(() => {
       closeSessionSwitcher()
@@ -2534,15 +2539,18 @@ export function createCore ({
       const tab = confirmed && findTab(confirmed.tabId)
       if (tab) runWorkflowIn(tab, confirmed.workflow, confirmed.values, false)
     }),
+    // Enter on a refused Import picks another file, as Import Workflow does.
     workflowImportPicked: command((sessionId, source) => {
       const workflowImport = importWorkflow(source, workflowFiles)
+      const shown = { type: 'showWorkflowImport', workflowImport: shownWorkflowImport(workflowImport) } as const
+      showInPalette(sessionId, shown, workflowImport.type === 'refused' ? 'importWorkflow' : undefined)
       workflowImportToSave = workflowImport.type === 'ready' ? workflowImport : undefined
-      sendToWindow(sessionId, { type: 'showWorkflowImport', workflowImport: shownWorkflowImport(workflowImport) })
     }),
+    // Enter on a refused Import picks another file, as Import Theme does.
     themeImportPicked: command((sessionId, source) => {
       const themeImport = importTheme(source, themeImportTarget)
+      showInPalette(sessionId, { type: 'showThemeImport', themeImport }, themeImport.type === 'refused' ? 'importTheme' : undefined)
       themeImportToSave = themeImport.type === 'ready' ? themeImport : undefined
-      sendToWindow(sessionId, { type: 'showThemeImport', themeImport })
     }),
     reopenSession: command(reopenSession),
     menuBarSessionChosen: command((sessionId) => {

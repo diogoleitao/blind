@@ -1,0 +1,570 @@
+import { describe, expect, it } from 'vitest'
+import type { ActivitySound } from './config'
+import { invalidMark } from './editable-settings'
+import {
+  type CommandPalette,
+  type PaletteInput,
+  type PaletteResult,
+  type PaletteRow,
+  type PaletteSearch,
+  type PaletteSource,
+  paletteAfter,
+  paletteShown,
+  type PaletteView,
+  previewedMenuBarIcon,
+  previewedTheme,
+} from './command-palette'
+
+const session = (sessionId: string, label: string, current = false): Extract<PaletteResult, { type: 'session' }> => ({
+  type: 'session',
+  sessionId,
+  label,
+  closed: false,
+  current,
+  activity: false,
+})
+
+// What the fake source lists for each search, before it narrows them to the rows whose label holds what was typed.
+type Listed = { [Type in PaletteSearch['type']]?: PaletteResult[] }
+
+const everything: PaletteResult[] = [
+  session('session-1', 'web', true),
+  session('session-2', 'api'),
+  { type: 'action', action: 'newTab', label: 'New Tab' },
+]
+
+// A source that lists, for each search, what `listed` gives it, narrowed to the labels that hold the text typed; a
+// setting's values are listed under `settingValues`, whatever the setting.
+function sourceOf (listed: Listed): PaletteSource & { searched: [PaletteSearch, string][] } {
+  const searched: [PaletteSearch, string][] = []
+  return {
+    searched,
+    search (search, text) {
+      searched.push([search, text])
+      return (listed[search.type] ?? []).filter((result) => result.label.includes(text))
+    },
+  }
+}
+
+// The palette after each input in turn, each followed by building its view from the source as core does, with every
+// action returned along the way and the last view.
+function after (inputs: PaletteInput[], { palette = closed, source = sourceOf({ everything }) } = {}) {
+  let actions: unknown[] = []
+  let view: PaletteView | undefined
+  for (const input of inputs) {
+    const changed = paletteAfter(palette, input)
+    const shown = paletteShown(changed.palette, source)
+    palette = shown.palette
+    view = shown.view
+    actions = [...actions, ...changed.actions, ...shown.actions]
+  }
+  return { palette, actions, view: view! }
+}
+
+const closed: CommandPalette = { entry: 0 }
+
+const toggle: PaletteInput = { type: 'toggle', sessionId: 'session-1' }
+
+// The labels of the rows the view lists, the selected one marked with `>`.
+function labels (view: PaletteView) {
+  return view.rows.map((row, index) => `${index === view.selected ? '>' : ' '}${row.label}`)
+}
+
+describe('the Command Palette', () => {
+  it('opens on the toggle in the Session window, listing everything with the first row selected', () => {
+    const { view, palette } = after([toggle])
+
+    expect(view.shown).toBe(true)
+    expect(labels(view)).toEqual(['>web', ' api', ' New Tab'])
+    expect(palette.sessionId).toBe('session-1')
+  })
+
+  it('closes on the toggle in the window showing it', () => {
+    const { view, palette } = after([toggle, toggle])
+
+    expect(view.shown).toBe(false)
+    expect(palette.sessionId).toBe('session-1')
+  })
+
+  it("opens on the toggle in another Session's window there instead, closing it in the first", () => {
+    const { view, palette } = after([toggle, { type: 'toggle', sessionId: 'session-2' }])
+
+    expect(view.shown).toBe(true)
+    expect(palette.sessionId).toBe('session-2')
+  })
+
+  it('lists the rows for the newest text typed, the first selected, in the same entry', () => {
+    const opened = after([toggle]).view
+
+    const { view } = after([toggle, typed('a'), moved(1), typed('ap')])
+
+    expect(labels(view)).toEqual(['>api'])
+    expect(view.entry).toBe(opened.entry)
+  })
+
+  it('moves the selection by the step, wrapping around, in the same entry', () => {
+    const opened = after([toggle]).view
+
+    expect(labels(after([toggle, moved(1)]).view)).toEqual([' web', '>api', ' New Tab'])
+    expect(labels(after([toggle, moved(-1)]).view)).toEqual([' web', ' api', '>New Tab'])
+    expect(after([toggle, moved(1)]).view.entry).toBe(opened.entry)
+  })
+
+  it('ignores what another Session window sends', () => {
+    const { view } = after([toggle, { type: 'paletteTyped', sessionId: 'session-2', text: 'ap' }])
+
+    expect(labels(view)).toEqual(['>web', ' api', ' New Tab'])
+  })
+
+  describe('choosing', () => {
+    it('closes on a Session, a Tab or a Pane, jumping to it', () => {
+      const listed: Listed = {
+        everything: [
+          session('session-2', 'api'),
+          { type: 'tab', tabId: 'tab-1', label: 'vim', sessionLabel: 'web', current: false, activity: false },
+          {
+            type: 'pane',
+            paneId: 'pane-1',
+            label: 'src',
+            workingDirectory: '~/src',
+            sessionLabel: 'web',
+            current: false,
+            activity: false,
+          },
+        ],
+      }
+      const choosing = (row: number) => after([toggle, clicked(row)], { source: sourceOf(listed) })
+
+      expect(choosing(0).actions).toEqual([{ type: 'jumpToSession', sessionId: 'session-2' }])
+      expect(choosing(1).actions).toEqual([{ type: 'jumpToTab', tabId: 'tab-1' }])
+      expect(choosing(2).actions).toEqual([{ type: 'jumpToPane', paneId: 'pane-1' }])
+      expect(choosing(0).view.shown).toBe(false)
+    })
+
+    it('chooses the selected row on Enter', () => {
+      const { actions, view } = after([toggle, moved(2), entered])
+
+      expect(actions).toEqual([{ type: 'runAppAction', action: 'newTab' }])
+      expect(view.shown).toBe(false)
+    })
+
+    it('does nothing on the Current Session, Tab or Pane, leaving the palette open', () => {
+      const { actions, view } = after([toggle, entered])
+
+      expect(actions).toEqual([])
+      expect(view.shown).toBe(true)
+    })
+
+    it('does nothing on a notice, leaving the palette open', () => {
+      const source = sourceOf({ settings: [{ type: 'settingNotice', label: 'The settings file is unreadable' }] })
+
+      const { actions, view } = after([pick({ type: 'settings' }), entered], { source })
+
+      expect(actions).toEqual([])
+      expect(view.shown).toBe(true)
+    })
+
+    it('copies a part of the Build, leaving the palette open', () => {
+      const source = sourceOf({ build: [{ type: 'build', label: 'Commit: 45e9d74', copies: '45e9d74b1c' }] })
+
+      const { actions, view } = after([pick({ type: 'build' }), entered], { source })
+
+      expect(actions).toEqual([{ type: 'copy', text: '45e9d74b1c' }])
+      expect(view.shown).toBe(true)
+    })
+
+    it('starts a Workflow, or opens one to edit', () => {
+      const workflows = (edit?: true): Listed => ({ workflows: [{ type: 'workflow', name: 'PR', label: 'PR', edit }] })
+
+      const started = after([pick({ type: 'workflows' }), entered], { source: sourceOf(workflows()) })
+      const edited = after([pick({ type: 'workflows', edit: true }), entered], { source: sourceOf(workflows(true)) })
+
+      expect(started.actions).toEqual([{ type: 'startWorkflow', name: 'PR' }])
+      expect(edited.actions).toEqual([{ type: 'editWorkflow', name: 'PR' }])
+    })
+
+    it('does nothing past the last row', () => {
+      const { actions, view } = after([toggle, clicked(3)])
+
+      expect(actions).toEqual([])
+      expect(view.shown).toBe(true)
+    })
+  })
+
+  describe('a picker', () => {
+    const theme = (name: string, inEffect = false): PaletteResult => ({ type: 'theme', name, label: name, inEffect })
+    const sound = (name: ActivitySound, inEffect = false): PaletteResult => ({
+      type: 'activitySound',
+      sound: name,
+      label: name,
+      inEffect,
+    })
+    const themes = sourceOf({
+      themes: [theme('Default'), theme('Dracula', true), theme('Nord')],
+      menuBarIcons: [
+        { type: 'menuBarIcon', icon: 'monochrome', label: 'Monochrome', inEffect: true },
+        { type: 'menuBarIcon', icon: 'colour', label: 'Colour', inEffect: false },
+      ],
+      activitySounds: [sound('Basso'), sound('Glass', true), sound('Ping')],
+    })
+    const pickThemes = pick({ type: 'themes' })
+    const pickSounds = pick({ type: 'activitySounds' })
+
+    it('opens with the choice in effect selected, previewing nothing', () => {
+      const { view, palette, actions } = after([pickThemes], { source: themes })
+
+      expect(labels(view)).toEqual([' Default', '>Dracula', ' Nord'])
+      expect(previewedTheme(palette)).toBeUndefined()
+      expect(after([pickSounds], { source: themes }).actions).toEqual([])
+      expect(actions).toEqual([])
+    })
+
+    it('previews the Theme or menu bar icon the selection moves to, until the palette closes', () => {
+      const moved1 = after([pickThemes, moved(1)], { source: themes })
+      const icon = after([pick({ type: 'menuBarIcons' }), moved(1)], { source: themes })
+
+      expect(previewedTheme(moved1.palette)).toBe('Nord')
+      expect(previewedMenuBarIcon(icon.palette)).toBe('colour')
+      expect(previewedTheme(after([pickThemes, moved(1), escaped], { source: themes }).palette)).toBeUndefined()
+      expect(previewedMenuBarIcon(after([pick({ type: 'menuBarIcons' }), moved(1), escaped], { source: themes }).palette))
+        .toBeUndefined()
+    })
+
+    it('plays the Activity sound the selection moves to', () => {
+      const { actions } = after([pickSounds, moved(1), moved(-1)], { source: themes })
+
+      expect(actions).toEqual([
+        { type: 'playActivitySound', sound: 'Ping' },
+        { type: 'playActivitySound', sound: 'Glass' },
+      ])
+    })
+
+    it('selects the first row on typing, previewing it only when it is another choice', () => {
+      expect(after([pickSounds, typed('i')], { source: themes }).actions).toEqual([
+        { type: 'playActivitySound', sound: 'Ping' },
+      ])
+      expect(after([pickSounds, typed('Gl')], { source: themes }).actions).toEqual([])
+      expect(previewedTheme(after([pickThemes, typed('N')], { source: themes }).palette)).toBe('Nord')
+    })
+
+    it('closes on choosing, ending the preview and choosing it', () => {
+      const theme = after([pickThemes, moved(1), entered], { source: themes })
+      const icon = after([pick({ type: 'menuBarIcons' }), moved(1), entered], { source: themes })
+      const played = after([pickSounds, entered], { source: themes })
+
+      expect(theme.actions).toEqual([{ type: 'chooseTheme', name: 'Nord' }])
+      expect(previewedTheme(theme.palette)).toBeUndefined()
+      expect(theme.view.shown).toBe(false)
+      expect(icon.actions).toEqual([{ type: 'chooseMenuBarIcon', icon: 'colour' }])
+      expect(played.actions).toEqual([{ type: 'chooseActivitySound', sound: 'Glass' }])
+    })
+
+    it('ends its preview as the palette opens in another mode or window', () => {
+      const previewing = after([pickThemes, moved(1)], { source: themes }).palette
+
+      expect(previewedTheme(after([toggle], { palette: previewing, source: themes }).palette)).toBeUndefined()
+      expect(previewedTheme(after([{ type: 'toggle', sessionId: 'session-2' }], { palette: previewing, source: themes }).palette))
+        .toBeUndefined()
+    })
+  })
+
+  describe('the settings list', () => {
+    const setting = (name: string, value: string): PaletteResult => ({
+      type: 'setting',
+      name,
+      label: name,
+      value,
+      description: `What ${name} does`,
+      invalid: false,
+    })
+    const value = (name: string, inEffect = false): PaletteResult => ({
+      type: 'settingValue',
+      setting: 'pane.scrollBar',
+      value: name === 'true',
+      label: name,
+      inEffect,
+    })
+    const source = sourceOf({
+      settings: [setting('pane.padding', '4'), setting('pane.scrollBar', 'false'), setting('theme', 'Nord')],
+      settingValues: [value('true'), value('false', true)],
+      themes: [
+        { type: 'theme', name: 'Default', label: 'Default', inEffect: false },
+        { type: 'theme', name: 'Nord', label: 'Nord', inEffect: true },
+      ],
+    })
+    const settingsList = pick({ type: 'settings' })
+
+    it('lists the values of the setting chosen, the value in effect selected, in a new entry', () => {
+      const listed = after([settingsList], { source })
+
+      const { view } = after([settingsList, moved(1), entered], { source })
+
+      expect(labels(view)).toEqual([' true', '>false'])
+      expect(view.entry).toBeGreaterThan(listed.view.entry)
+      expect(source.searched.at(-1)).toEqual([{ type: 'settingValues', setting: 'pane.scrollBar' }, ''])
+    })
+
+    it('lists the Themes for the theme setting, previewing them as Change Theme does', () => {
+      const { view, palette, actions } = after([settingsList, moved(-1), entered, moved(1)], { source })
+
+      expect(labels(view)).toEqual(['>Default', ' Nord'])
+      expect(previewedTheme(palette)).toBe('Default')
+      expect(actions).toEqual([])
+    })
+
+    it("sets a setting's value chosen, going back to the settings list with the setting selected", () => {
+      const before = after([settingsList, moved(1), entered], { source })
+
+      const { view, actions } = after([settingsList, moved(1), entered, moved(1), entered], { source })
+
+      expect(actions).toEqual([{ type: 'setSetting', setting: 'pane.scrollBar', value: true }])
+      expect(labels(view)).toEqual([' pane.padding', '>pane.scrollBar', ' theme'])
+      expect(view.entry).toBeGreaterThan(before.view.entry)
+    })
+
+    it("chooses a Theme from the theme setting's values, ending the preview and going back to the settings list", () => {
+      const { view, palette, actions } = after([settingsList, moved(-1), entered, moved(1), entered], { source })
+
+      expect(actions).toEqual([{ type: 'chooseTheme', name: 'Default' }])
+      expect(previewedTheme(palette)).toBeUndefined()
+      expect(labels(view)).toEqual([' pane.padding', ' pane.scrollBar', '>theme'])
+    })
+
+    it("goes back on Escape from a setting's values to the settings list, the setting selected, ending any preview", () => {
+      const { view, palette } = after([settingsList, moved(-1), entered, moved(1), escaped], { source })
+
+      expect(view.shown).toBe(true)
+      expect(labels(view)).toEqual([' pane.padding', ' pane.scrollBar', '>theme'])
+      expect(previewedTheme(palette)).toBeUndefined()
+    })
+
+    it('closes on Escape from the settings list', () => {
+      expect(after([settingsList, moved(1), entered, escaped, escaped], { source }).view.shown).toBe(false)
+    })
+  })
+
+  describe('the view', () => {
+    it("starts each entry's input empty and writable, with a placeholder naming what's listed", () => {
+      const placeholder = (search: PaletteSearch) => after([pick(search)]).view.input
+
+      expect(after([toggle]).view.input).toEqual({ text: '', placeholder: '', readOnly: false })
+      expect(placeholder({ type: 'themes' })?.placeholder).toBe('Theme')
+      expect(placeholder({ type: 'menuBarIcons' })?.placeholder).toBe('Menu bar icon')
+      expect(placeholder({ type: 'activitySounds' })?.placeholder).toBe('Activity sound')
+      expect(placeholder({ type: 'build' })?.placeholder).toBe('Build')
+      expect(placeholder({ type: 'workflows' })?.placeholder).toBe('Workflow')
+      expect(placeholder({ type: 'workflows', edit: true })?.placeholder).toBe('Workflow')
+      expect(placeholder({ type: 'settings' })?.placeholder).toBe('Setting')
+    })
+
+    it("names the setting whose values are listed in the input's placeholder", () => {
+      const source = sourceOf({
+        settings: [
+          { type: 'setting', name: 'pane.scrollBar', label: 'pane.scrollBar', value: 'false', description: '', invalid: false },
+          { type: 'setting', name: 'theme', label: 'theme', value: 'Nord', description: '', invalid: false },
+        ],
+      })
+
+      expect(after([pick({ type: 'settings' }), entered], { source }).view.input?.placeholder).toBe('pane.scrollBar')
+      expect(after([pick({ type: 'settings' }), moved(1), entered], { source }).view.input?.placeholder).toBe('theme')
+    })
+
+    it('keeps the text typed', () => {
+      expect(after([toggle, typed('ap')]).view.input?.text).toBe('ap')
+    })
+
+    it('draws a Session, a Tab and a Pane with what places them and their kind, marked as the results are', () => {
+      const listed: Listed = {
+        everything: [
+          { ...session('session-2', 'old', false), closed: true, activity: true, marker: 'Ⓢ' },
+          {
+            type: 'tab',
+            tabId: 'tab-1',
+            label: 'vim',
+            sessionLabel: 'web',
+            current: true,
+            activity: false,
+            hiddenTab: true,
+          },
+          {
+            type: 'pane',
+            paneId: 'pane-1',
+            label: 'src',
+            workingDirectory: '~/src',
+            sessionLabel: 'web',
+            current: false,
+            activity: false,
+          },
+        ],
+      }
+
+      const { view } = after([toggle], { source: sourceOf(listed) })
+
+      expect(view.rows).toEqual([
+        { ...plainRow, label: 'old', detail: 'Closed', kind: 'Session', marker: 'Ⓢ', activity: true },
+        { ...plainRow, label: 'vim', detail: 'web', kind: 'Current Tab', current: true, hiddenTab: true },
+        { ...plainRow, label: 'src', detail: '~/src · web', kind: 'Pane' },
+      ])
+    })
+
+    it('draws the nested view by level, a level-0 row followed by deeper ones as a parent, without details', () => {
+      const listed: Listed = {
+        everything: [
+          { ...session('session-1', 'web'), level: 0 },
+          { type: 'tab', tabId: 'tab-1', label: 'vim', sessionLabel: 'web', current: false, activity: false, level: 1 },
+          { ...session('session-2', 'api'), level: 0 },
+          { type: 'action', action: 'newTab', label: 'New Tab', level: 0 },
+        ],
+      }
+
+      const { view } = after([toggle], { source: sourceOf(listed) })
+
+      expect(view.rows.map(({ level, parent, detail }) => ({ level, parent, detail }))).toEqual([
+        { level: 0, parent: true, detail: '' },
+        { level: 1, parent: false, detail: '' },
+        { level: 0, parent: false, detail: '' },
+        { level: 0, parent: false, detail: '' },
+      ])
+    })
+
+    it("draws the choice in effect, a notice, and the selected setting's description alone", () => {
+      const listed: Listed = {
+        settings: [
+          { type: 'setting', name: 'pane.padding', label: 'pane.padding', value: '4', description: 'Space', invalid: true },
+          { type: 'setting', name: 'theme', label: 'theme', value: 'Nord', description: 'Colours', invalid: false },
+        ],
+        themes: [{ type: 'theme', name: 'Nord', label: 'Nord', inEffect: true }],
+        build: [{ type: 'settingNotice', label: 'Unreadable' }],
+      }
+      const source = sourceOf(listed)
+
+      expect(after([pick({ type: 'settings' })], { source }).view.rows).toEqual([
+        { ...plainRow, label: 'pane.padding', detail: `4${invalidMark}`, kind: 'Setting', description: 'Space' },
+        { ...plainRow, label: 'theme', detail: 'Nord', kind: 'Setting' },
+      ])
+      expect(after([pick({ type: 'themes' })], { source }).view.rows).toEqual([
+        { ...plainRow, label: 'Nord', kind: 'Theme', inEffect: true },
+      ])
+      expect(after([pick({ type: 'build' })], { source }).view.rows).toEqual([
+        { ...plainRow, label: 'Unreadable', kind: '', notice: true },
+      ])
+    })
+  })
+
+  describe('closed by core', () => {
+    it('closes from any mode, ending any preview', () => {
+      const source = sourceOf({ themes: [{ type: 'theme', name: 'Nord', label: 'Nord', inEffect: false }] })
+
+      const { view, palette, actions } = after([pick({ type: 'themes' }), close], { source })
+
+      expect(view.shown).toBe(false)
+      expect(previewedTheme(palette)).toBeUndefined()
+      expect(actions).toEqual([])
+    })
+
+    it('leaves a closed palette closed', () => {
+      expect(after([close]).view.shown).toBe(false)
+    })
+  })
+
+  describe('a prompt or an Import, shown the old way', () => {
+    const prompting: PaletteInput = { type: 'placeholder', sessionId: 'session-1' }
+
+    it('shows, in a new entry, without rows or an input of its own', () => {
+      const opened = after([toggle]).view
+
+      const { view } = after([toggle, prompting])
+
+      expect(view).toEqual({ shown: true, entry: opened.entry + 1, rows: [], selected: 0 })
+    })
+
+    it('closes on Escape, on its window closing it, by core, or by the toggle, dropping what it waited for', () => {
+      const closing = [escaped, { type: 'paletteClosed', sessionId: 'session-1' }, close, toggle] as PaletteInput[]
+
+      for (const input of closing) {
+        const { view, actions } = after([prompting, input])
+        expect(view.shown).toBe(false)
+        expect(actions).toEqual([{ type: 'dropPending' }])
+      }
+    })
+
+    it("closes as it opens in another Session's window, dropping what it waited for", () => {
+      const { view, actions, palette } = after([prompting, { type: 'toggle', sessionId: 'session-2' }])
+
+      expect(view.shown).toBe(true)
+      expect(palette.sessionId).toBe('session-2')
+      expect(actions).toEqual([{ type: 'dropPending' }])
+    })
+
+    it('drops what it waited for as a list replaces it in its window, but not as another prompt does', () => {
+      expect(after([prompting, pick({ type: 'themes' })]).actions).toEqual([{ type: 'dropPending' }])
+      expect(after([prompting, toggle]).actions).toEqual([{ type: 'dropPending' }])
+      expect(after([prompting, prompting]).actions).toEqual([])
+    })
+
+    it('closes once answered, keeping what it waited for', () => {
+      const { view, actions } = after([prompting, { type: 'placeholderDone' }])
+
+      expect(view.shown).toBe(false)
+      expect(actions).toEqual([])
+    })
+
+    it('ignores typing, moving, Enter and clicks', () => {
+      const { view, actions } = after([prompting, typed('x'), moved(1), entered, clicked(0)])
+
+      expect(view.shown).toBe(true)
+      expect(actions).toEqual([])
+    })
+
+    it('runs its App Action on Enter, when it has one, closing', () => {
+      const { view, actions } = after([{ ...prompting, enterRuns: 'importTheme' }, entered])
+
+      expect(view.shown).toBe(false)
+      expect(actions).toEqual([{ type: 'runAppAction', action: 'importTheme' }])
+    })
+
+    it('leaves the answered palette alone in any other mode', () => {
+      expect(after([toggle, { type: 'placeholderDone' }]).view.shown).toBe(true)
+    })
+  })
+
+  it('closes on Escape, or as its window closes it', () => {
+    expect(after([toggle, escaped]).view.shown).toBe(false)
+    expect(after([toggle, { type: 'paletteClosed', sessionId: 'session-1' }]).view.shown).toBe(false)
+  })
+})
+
+// A row with nothing marked, its label, detail and kind to fill in.
+const plainRow: PaletteRow = {
+  label: '',
+  detail: '',
+  kind: '',
+  activity: false,
+  inEffect: false,
+  current: false,
+  notice: false,
+  hiddenTab: false,
+  parent: false,
+}
+
+const entered: PaletteInput = { type: 'paletteEntered', sessionId: 'session-1' }
+
+const close: PaletteInput = { type: 'close' }
+
+const escaped: PaletteInput = { type: 'paletteEscaped', sessionId: 'session-1' }
+
+function clicked (row: number): PaletteInput {
+  return { type: 'paletteRowClicked', sessionId: 'session-1', row }
+}
+
+function pick (search: PaletteSearch): PaletteInput {
+  return { type: 'pick', sessionId: 'session-1', search }
+}
+
+function typed (text: string): PaletteInput {
+  return { type: 'paletteTyped', sessionId: 'session-1', text }
+}
+
+function moved (step: number): PaletteInput {
+  return { type: 'paletteMoved', sessionId: 'session-1', step }
+}
