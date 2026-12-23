@@ -3412,10 +3412,9 @@ describe('launching with Shells still running from before the app quit', () => {
   })
 
   describe('then losing every Shell at once', () => {
-    it("keeps every Pane, starting fresh Shells in the Open Sessions' and saying the Shells were lost", () => {
-      const { core, shellHost, effects, api, web, paneIds } = relaunch([0, 1, 2])
+    it("keeps every Pane, starting fresh Shells in the Open Sessions'", () => {
+      const { core, shellHost, api, web, paneIds } = relaunch([0, 1, 2])
       const before = core.state()
-      effects.length = 0
 
       shellHost.lose()
 
@@ -3424,7 +3423,6 @@ describe('launching with Shells still running from before the app quit', () => {
       expect(paneIdsIn(core, web)).toEqual(paneIds.slice(2))
       expect(core.state().sessions[0].tabs[0].panes[0].runningProgram).toBeUndefined()
       expect(core.state().sessions.map((session) => session.status)).toEqual(before.sessions.map((session) => session.status))
-      expect(effects).toContainEqual({ type: 'shellsLost' })
     })
 
     it("starts a Closed Session's fresh Shells once it's opened again", () => {

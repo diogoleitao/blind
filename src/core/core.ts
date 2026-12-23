@@ -171,8 +171,6 @@ export type Effect =
   // Quitting needs no confirmation: the terminals' scrollback is taken first, then `quitConfirmed` is called, passing
   // `endShells` on.
   | { type: 'saveForQuit'; endShells?: true }
-  // Every Shell ended at once, as whatever held them went, and fresh Shells took their places in the Open Sessions.
-  | { type: 'shellsLost' }
   // Asks the user whether to delete the Session, answered with `deleteConfirmed`, naming the programs deleting ends, if
   // any.
   | { type: 'confirmDelete'; sessionId: SessionId; programs?: RunningProgram[] }
@@ -1136,7 +1134,6 @@ export function createCore ({
       ...state,
       sessions: state.sessions.map((session) => (session.status === 'open' ? restartShells(session) : session)),
     })
-    emit({ type: 'shellsLost' })
   }
 
   // The directory a new Tab or Pane starts in, given its Session's Root directory and the working directory of the Pane
