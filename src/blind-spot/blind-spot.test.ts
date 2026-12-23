@@ -7,7 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ShellOnQuit } from '../core/config'
 import type { Build, SavedScrollback, ShellEvent } from '../core/ports'
 import { createBlindSpotShellHost } from '../main/blind-spot-shell-host'
-import { createBlindSpot, type EndReason, type KeptForNextApp, type Pty, type ShellStartFailure } from './blind-spot'
+import {
+  type BlindSpot,
+  createBlindSpot,
+  type EndReason,
+  type KeptForNextApp,
+  type Pty,
+  type ShellStartFailure,
+} from './blind-spot'
+import type { Signal } from './log'
 import { protocolVersion, receiveMessages, sendMessage } from './protocol'
 import { serveBlindSpot } from './server'
 
@@ -70,7 +78,13 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
   const socketPath = join(directory, 'blind-spot.sock')
   const ptys: FakePty[] = []
   const inspected = new Map<number, { workingDirectory?: string; runningProgram?: string }>()
-  const launched: { endedFor?: EndReason; saved: Record<string, SavedScrollback>[]; sockets: Socket[]; server?: Server }[] = []
+  const launched: {
+    blindSpot: BlindSpot;
+    endedFor?: EndReason;
+    saved: Record<string, SavedScrollback>[];
+    sockets: Socket[];
+    server?: Server;
+  }[] = []
   let keptOnDisk: KeptForNextApp | undefined
   // How many launches from now start nothing, as though Blind Spot failed to start.
   let launchesFailing = 0
@@ -84,8 +98,7 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
       launchesFailing -= 1
       return
     }
-    const instance: (typeof launched)[number] = { saved: [], sockets: [] }
-    launched.push(instance)
+    const saved: Record<string, SavedScrollback>[] = []
     const blindSpot = createBlindSpot({
       spawnShell: ({ shell }) => {
         if (failingShells.has(shell)) throw failingShells.get(shell)
@@ -100,7 +113,7 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
       runningProgramOf: async (pid) => inspected.get(pid)?.runningProgram,
       shellFailedToStart: (failure) => failures.push(failure),
       save: (kept) => {
-        instance.saved.push(kept.scrollback)
+        saved.push(kept.scrollback)
         keptOnDisk = kept
       },
       kept: keptOnDisk,
@@ -114,6 +127,8 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
       reportDelayMilliseconds: 1,
       firstConnectionWaitMilliseconds,
     })
+    const instance: (typeof launched)[number] = { blindSpot, saved, sockets: [] }
+    launched.push(instance)
     serveBlindSpot(blindSpot, socketPath).then((server) => {
       if (!server) return
       instance.server = server
@@ -123,12 +138,17 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
   }
 
   // An app's ShellHost, with what it heard, and how many Shells each Blind Spot it lost ran. `restored` is each restored
-  // Pane's saved output.
-  function app ({ onQuit = 'keepRunning', restored = {} }: { onQuit?: ShellOnQuit; restored?: Record<string, string> } = {}) {
+  // Pane's saved output; `quitting` whether the app has begun quitting, which it hasn't unless given.
+  function app ({
+    onQuit = 'keepRunning',
+    restored = {},
+    quitting = () => false,
+  }: { onQuit?: ShellOnQuit; restored?: Record<string, string>; quitting?: () => boolean } = {}) {
     const events: ShellEvent[] = []
     const lost: number[] = []
     const host = createBlindSpotShellHost({
       blindSpotLost: (shells) => lost.push(shells),
+      quitting,
       socketPath,
       launch,
       loginShell: '/bin/zsh',
@@ -151,6 +171,12 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
     const instance = launched.at(-1)!
     for (const socket of instance.sockets) socket.destroy()
     instance.server?.close()
+  }
+
+  // Ends Blind Spot as a signal does: it tells its app why, then its connections close as it exits.
+  async function signal (received: Signal) {
+    await launched.at(-1)!.blindSpot.endingOn(received)
+    crash()
   }
 
   const failLaunches = (count: number) => {
@@ -180,12 +206,15 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
     launch,
     app,
     crash,
+    signal,
     failLaunches,
   }
   return world
 }
 
-type Host = ReturnType<ReturnType<typeof createWorld>['app']>['host']
+type World = ReturnType<typeof createWorld>
+
+type Host = ReturnType<World['app']>['host']
 
 // A window's page, with what it was sent for each Pane.
 function createWindow () {
@@ -617,6 +646,112 @@ describe('Blind Spot', () => {
     // The app asked for it to end, so it isn't lost.
     expect(lost).toEqual([])
     expect(events).not.toContainEqual({ type: 'shellsLost' })
+  })
+})
+
+describe('Blind Spot ending on a signal', () => {
+  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)(
+    "isn't lost to the app on %s, which marks each window's Panes and starts fresh Shells in a fresh Blind Spot",
+    async (received) => {
+      const world = createWorld()
+      const { host, events, lost } = world.app()
+      // As the core does, a fresh Shell for each Pane once the Shells are lost.
+      host.subscribe((event) => {
+        if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+      })
+      await host.connect()
+      host.start('pane-1', { workingDirectory: '/Users/me' })
+      await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+      const window = await attachWindow(host, 'pane-1')
+      world.ptys[0].output('one')
+      await vi.waitFor(() => expect(window.received('pane-1')).toEqual(['one']))
+
+      await world.signal(received)
+      await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+      world.ptys[1].output('fresh one')
+
+      await vi.waitFor(() => expect(window.received('pane-1')).toEqual(['one', '-- lost --', 'fresh one']))
+      expect(events).toContainEqual({ type: 'shellsLost' })
+      expect(world.launched).toHaveLength(2)
+      expect(lost).toEqual([])
+    }
+  )
+
+  it("isn't lost to an app that reaches it again while it is still ending", async () => {
+    const world = createWorld()
+    const { host, lost } = world.app()
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+    })
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+
+    // Told, but yet to exit, so the app reaching for a fresh Blind Spot finds this one still listening.
+    await world.launched[0].blindSpot.endingOn('SIGTERM')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    world.crash()
+
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+    expect(world.launched).toHaveLength(2)
+    expect(lost).toEqual([])
+  })
+
+  it('leaves the fresh Blind Spot lost to the app when it then ends with no word', async () => {
+    const world = createWorld()
+    const { host, lost } = world.app()
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+    })
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    await world.signal('SIGTERM')
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+
+    world.crash()
+
+    await vi.waitFor(() => expect(lost).toEqual([1]))
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(3))
+  })
+})
+
+describe('Blind Spot ending once the app has begun quitting', () => {
+  it.each([
+    ['with no word', (world: World) => world.crash()],
+    ['on a signal', (world: World) => world.signal('SIGTERM')],
+  ])("isn't lost to the app %s, which marks nothing and starts no Blind Spot", async (_, end) => {
+    const world = createWorld()
+    let quitting = false
+    const { host, events, lost } = world.app({ quitting: () => quitting })
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    const window = await attachWindow(host, 'pane-1')
+    world.ptys[0].output('one')
+    await vi.waitFor(() => expect(window.received('pane-1')).toEqual(['one']))
+    quitting = true
+
+    await end(world)
+    // Time enough for the app, were it to look for a fresh Blind Spot, to retry reaching one and launch it.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(lost).toEqual([])
+    expect(events).not.toContainEqual({ type: 'shellsLost' })
+    expect(window.received('pane-1')).toEqual(['one'])
+    expect(world.launched).toHaveLength(1)
+  })
+
+  // So that saving for the quit doesn't wait on a report that won't come.
+  it('lets go of a windowless scrollback report under way', async () => {
+    const world = createWorld()
+    const { host } = world.app({ quitting: () => true })
+    await host.connect()
+
+    const reported = host.reportWindowlessScrollback()
+    world.crash()
+
+    await expect(reported).resolves.toBeUndefined()
   })
 })
 

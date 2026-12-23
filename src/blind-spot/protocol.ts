@@ -2,10 +2,11 @@ import type { Socket } from 'node:net'
 import type { ShellOnQuit } from '../core/config'
 import type { Build, PaneReport, SavedScrollback, ShellEvent, ShellFromBefore } from '../core/ports'
 import type { PaneId } from '../core/state'
+import type { Signal } from './log'
 
 // How the app and Blind Spot talk: one JSON message per line over a Unix socket. When to raise `protocolVersion`, and
 // how, is in "Blind Spot's protocol version" in CONTRIBUTING.md.
-export const protocolVersion = 3
+export const protocolVersion = 4
 
 export type AppMessage =
   | { type: 'hello'; version: number; onQuit: ShellOnQuit }
@@ -55,6 +56,9 @@ export type BlindSpotMessage =
   | { type: 'scrollback'; paneId: PaneId; scrollback: string }
   | { type: 'attached'; paneId: PaneId }
   | { type: 'windowlessScrollbackReported'; requestId: number }
+  // Blind Spot is ending on the signal, which it was sent from outside Blind, e.g. by macOS restarting or shutting down,
+  // so its connection closing next isn't a Blind Spot failure.
+  | { type: 'ending'; reason: Signal }
 
 export function sendMessage (socket: Socket, message: AppMessage | BlindSpotMessage) {
   if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`)

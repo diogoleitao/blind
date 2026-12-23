@@ -1,5 +1,5 @@
 // Runs Blind Spot once its log is set up: holds the Shells and serves the app on the socket, keeping what it keeps for
-// the next app in the file given.
+// the next app in the file given. Answers with the Blind Spot, once it serves the app.
 import { execFile } from 'node:child_process'
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
@@ -61,4 +61,5 @@ export async function runBlindSpot ({ log, socketPath, keptFile }: { log: Log; s
 
   const server = await serveBlindSpot(blindSpot, socketPath)
   if (!server) log.ended('another Blind Spot is listening')
+  return blindSpot
 }

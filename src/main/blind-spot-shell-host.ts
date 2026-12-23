@@ -59,8 +59,11 @@ export interface BlindSpotShellHostOptions {
   // What a Pane's window shows when its Shell fails to start, below what it showed before.
   failedToStartBlock(failure: FailedShellStart): string;
   // Blind Spot ended without being asked, with the Shells it ran then; told before `shellsLost` is emitted. The app
-  // closing, and ending a Blind Spot of another version, are asked for.
+  // closing, ending a Blind Spot of another version, a signal Blind Spot says it is ending on, and anything once the app
+  // has begun quitting, are asked for.
   blindSpotLost(shells: number): void;
+  // Whether the app has begun quitting, from which losing Blind Spot is as though the app had closed first.
+  quitting(): boolean;
   // How long connecting waits for a Blind Spot just started to listen.
   launchTimeoutMilliseconds?: number;
 }
@@ -128,6 +131,8 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   let saved: Record<PaneId, SavedScrollback> = {}
   // What the Blind Spot reached last welcomed with.
   let blindSpotBuild: Build | undefined
+  // Set once the Blind Spot reached says it is ending on a signal, until it's lost.
+  let endingOnSignal = false
 
   function emit (event: ShellEvent) {
     for (const listener of listeners) listener(event)
@@ -154,6 +159,7 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
       scrollbackReports.get(message.requestId)?.()
       scrollbackReports.delete(message.requestId)
     }
+    if (message.type === 'ending') endingOnSignal = true
     if (message.type === 'report') {
       if (message.report.type === 'shellExited') forget(message.report.paneId)
       if (message.report.type === 'shellFailedToStart') failedToStart(message.report.paneId, message.report.reason)
@@ -270,23 +276,34 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     waiting = []
   }
 
+  // A window waiting on Blind Spot, or a scrollback report, has all it will get from the one lost.
+  function settleWaiting () {
+    for (const settle of [...attaching.values(), ...scrollbackReports.values()]) settle()
+    attaching.clear()
+    scrollbackReports.clear()
+  }
+
   // The Shells went with Blind Spot. A window waiting on one has all it will get, and another Blind Spot is started for
   // the fresh Shells, tried until one is reached; the fresh Shells' messages wait for it. Each window keeps what the lost
   // Shells printed, marked off as a restored Pane's output is, and follows the fresh Shell the core starts in each Pane
   // it showed. Should the connection alone have broken, the Blind Spot reached again ends each Shell a fresh one takes
-  // the place of. A Pane whose Shell failed to start had none to lose, and stays as it is.
+  // the place of. A Pane whose Shell failed to start had none to lose, and stays as it is. Blind Spot ending on a signal
+  // isn't a failure, so the app isn't told of it, though the Shells are lost all the same. Once the app has begun
+  // quitting, it's as though the app had closed first: nothing is marked or started again, and what waited on Blind Spot
+  // is let go, so saving for the quit doesn't wait on it.
   async function lost () {
     socket = undefined
+    const signalled = endingOnSignal
+    endingOnSignal = false
+    if (options.quitting()) return settleWaiting()
     const failed = [...panes].filter(([, pane]) => pane.state === 'failed')
-    options.blindSpotLost(panes.size - failed.length)
+    if (!signalled) options.blindSpotLost(panes.size - failed.length)
     const attached = [...panes].flatMap(([paneId, pane]) =>
       pane.state === 'attached' ? [{ paneId, window: pane.window }] : []
     )
     panes.clear()
     for (const [paneId, pane] of failed) panes.set(paneId, pane)
-    for (const settle of [...attaching.values(), ...scrollbackReports.values()]) settle()
-    attaching.clear()
-    scrollbackReports.clear()
+    settleWaiting()
     const marker = options.lostShellsMarker()
     for (const { paneId, window } of attached) window.paneData(paneId, marker)
     emit({ type: 'shellsLost' })

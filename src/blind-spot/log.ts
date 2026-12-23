@@ -9,7 +9,7 @@ import type { EndReason, ShellStartFailure } from './blind-spot'
 
 // The signals Blind Spot ends on, each named in its end line.
 export const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
-type Signal = (typeof signals)[number]
+export type Signal = (typeof signals)[number]
 
 // What ends Blind Spot with an error, whose stack follows its end line.
 type Failure = 'uncaught exception' | 'unhandled rejection'

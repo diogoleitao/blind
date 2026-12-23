@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createControllableClock } from '../core/fakes'
-import { createQuit } from './quit'
+import { createQuit, type Quit } from './quit'
 
 // A Quit whose quit confirmation and scrollback flush wait until the test answers them, and whose core, like the real
 // one, saves at once once quitting is confirmed and tells Quit it has. Everything Quit does is logged in order.
@@ -174,6 +174,35 @@ describe('being stopped', () => {
     quit.shutdown()
     expect(log).toEqual(['confirmed undefined', 'exited'])
     expect(quit.appQuitting()).toBe(true)
+  })
+})
+
+describe('having begun quitting', () => {
+  it('is not so before any quit, while the quit confirmation is up, or once it is cancelled, and asks core nothing', async () => {
+    const { quit, log, answer } = fakedQuit()
+    expect(quit.quitting()).toBe(false)
+    quit.confirm({ type: 'confirmQuit' })
+    expect(quit.quitting()).toBe(false)
+    await answer(false)
+    expect(quit.quitting()).toBe(false)
+    expect(log).toEqual(['asked to quit'])
+  })
+
+  it('is so once a confirmed quit begins saving, before the scrollback is taken', async () => {
+    const { quit, answer } = fakedQuit()
+    quit.confirm({ type: 'confirmQuit' })
+    await answer(true)
+    expect(quit.quitting()).toBe(true)
+  })
+
+  it.each([
+    ['an OS restart or shutdown', (quit: Quit) => quit.shutdown()],
+    ['being told to stop', (quit: Quit) => quit.terminated()],
+    ['a quit needing no confirmation', (quit: Quit) => quit.saveUnasked({ type: 'saveForQuit' })],
+  ])('is so at once on %s', (_, begin) => {
+    const { quit } = fakedQuit()
+    begin(quit)
+    expect(quit.quitting()).toBe(true)
   })
 })
 

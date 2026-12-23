@@ -23,6 +23,8 @@ The issue holds which of the two happened and when, the version and commit of bl
 
 Blind Spot ending again before blind quits shows a notification instead of the box.
 
+Blind Spot ending on a signal, such as macOS restarting or shutting down, `kill`, or Activity Monitor's Quit, isn't a failure, and neither is Blind Spot ending once blind has begun quitting: neither shows the box or the notification. Its Shells still end with it, so outside quitting each Pane keeps what its Shell printed, marked off, above a fresh Shell, as it does after a failure.
+
 A single Shell failing to start doesn't end Blind Spot: its Pane becomes a [Failed Pane](tabs-and-panes.md#when-a-shell-fails-to-start) and every other Shell runs on. Blind Spot's log gets a line for it, with the Pane, the shell, its directory, how many Shells and open files Blind Spot had, and why.
 
 ## Quit and End Shells

@@ -159,6 +159,7 @@ app.whenReady().then(async () => {
   // restored Pane's is.
   const shellHost = createBlindSpotShellHost({
     blindSpotLost: (shells) => blindSpotFailureReport.ended(shells),
+    quitting: () => quit.quitting(),
     socketPath: blindSpotSocket,
     launch: launchBlindSpot,
     loginShell: process.env.SHELL || userInfo().shell || '/bin/zsh',

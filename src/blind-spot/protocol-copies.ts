@@ -6,7 +6,7 @@ import type { AppMessage, BlindSpotMessage, protocolVersion } from './protocol'
 
 // The current version's copy: every message as of the version next to it. A bump rewrites both in place.
 
-type CurrentVersion = 3
+type CurrentVersion = 4
 
 type CurrentVersionPaneReport =
   | { type: 'workingDirectoryChanged'; paneId: string; workingDirectory: string }
@@ -58,6 +58,7 @@ type CurrentVersionMessages =
   | { type: 'scrollback'; paneId: string; scrollback: string }
   | { type: 'attached'; paneId: string }
   | { type: 'windowlessScrollbackReported'; requestId: number }
+  | { type: 'ending'; reason: 'SIGTERM' | 'SIGINT' | 'SIGHUP' }
 
 // The cross-version copy, never replaced: what any app and any Blind Spot exchange whatever their versions, so the app
 // can tell a Blind Spot's version and end it. `welcome`'s Shells and scrollback stay out, as they only travel between

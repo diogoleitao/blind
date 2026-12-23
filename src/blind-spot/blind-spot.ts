@@ -3,6 +3,7 @@ import type { ShellOnQuit } from '../core/config'
 import type { Build, PaneReport, SavedScrollback, ShellFromBefore } from '../core/ports'
 import type { PaneId } from '../core/state'
 import { createHeadlessPane, type HeadlessPane } from './headless-pane'
+import type { Signal } from './log'
 import { type AppMessage, type BlindSpotMessage, protocolVersion } from './protocol'
 
 // A Shell's pseudo-terminal, as node-pty runs it.
@@ -76,11 +77,16 @@ export interface KeptForNextApp {
 export interface AppConnection {
   send(message: BlindSpotMessage): void;
   close(): void;
+  // Closes the connection once what was sent has gone, answering then.
+  end(): Promise<void>;
 }
 
 export interface BlindSpot {
   // An app connected, taking the place of any connected before. Answers how its messages are taken and its going.
   connected(connection: AppConnection): { received(message: AppMessage): void; closed(): void };
+  // Blind Spot is about to exit on the signal: tells the app connected, if any, and answers once that's sent, or after a
+  // second at most. Asked again, answers as it did first.
+  endingOn(signal: Signal): Promise<void>;
 }
 
 // Where a Shell's output goes besides its headless terminal: held for the window that first shows the Pane, sent to
@@ -109,6 +115,9 @@ interface RunningShell {
 // The size a Shell starts at, until the window showing it gives its own.
 const startingSize = { cols: 80, rows: 24 }
 
+// How long Blind Spot, ending on a signal, waits for the app to be told before it exits all the same.
+const endingWaitMilliseconds = 1_000
+
 // Holds the Shells, so that they outlive the app that started them. Each Shell's output feeds a headless terminal from
 // its start, which keeps the Pane's whole state while no window shows it: then it answers the program's queries and
 // reports what asks for the user's attention, and the Pane's scrollback, to the app, or, with no app connected, keeps
@@ -119,6 +128,9 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
   let app: AppConnection | undefined
   let onQuit: ShellOnQuit = 'keepRunning'
   let kept: KeptForNextApp = dependencies.kept ?? { scrollback: {}, exited: [] }
+  // The signal Blind Spot is ending on, and its telling the app, once it is.
+  let endingSignal: Signal | undefined
+  let ending: Promise<void> | undefined
 
   function keep (next: KeptForNextApp) {
     kept = next
@@ -382,8 +394,14 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
   }
 
   return {
-    // An app connecting before the one before it is seen to go has taken its place, so that one has gone.
+    // An app connecting before the one before it is seen to go has taken its place, so that one has gone. One connecting
+    // once Blind Spot is ending on a signal is told so, and its connection closed, so it looks for another.
     connected (connection) {
+      if (endingSignal) {
+        connection.send({ type: 'ending', reason: endingSignal })
+        connection.end()
+        return { received: () => {}, closed: () => {} }
+      }
       const previous = app
       if (previous) {
         appGone()
@@ -398,6 +416,18 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
           endIfIdle()
         },
       }
+    },
+    // Nothing is sent after, the app having heard all it will.
+    endingOn (signal) {
+      endingSignal ??= signal
+      ending ??= (async () => {
+        const told = app
+        app = undefined
+        if (!told) return
+        told.send({ type: 'ending', reason: signal })
+        await Promise.race([told.end(), delay(endingWaitMilliseconds)])
+      })()
+      return ending
     },
   }
 }

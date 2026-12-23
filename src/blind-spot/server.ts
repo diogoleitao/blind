@@ -24,6 +24,12 @@ export async function serveBlindSpot (blindSpot: BlindSpot, socketPath: string):
     const connection = blindSpot.connected({
       send: (message) => sendMessage(socket, message),
       close: () => socket.destroy(),
+      end: () =>
+        new Promise<void>((resolve) => {
+          if (socket.destroyed) return resolve()
+          socket.once('close', () => resolve())
+          socket.end(() => resolve())
+        }),
     })
     receiveMessages<AppMessage>(socket, (message) => connection.received(message))
     socket.on('close', () => connection.closed())

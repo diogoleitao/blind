@@ -87,7 +87,7 @@ The background process, shipped inside the app, that runs the Shells so they out
 _Avoid_: Daemon, server, Shell host
 
 **Blind Spot failure**:
-Blind Spot ending without being asked, or not being reached when the app starts. A Shell that fails to start is not one.
+Blind Spot ending without being asked, or not being reached when the app starts. A signal telling it to end, e.g. from macOS restarting or shutting down, or from `kill`, is being asked. Neither a Shell that fails to start nor Blind Spot ending once the app has begun quitting is one.
 _Avoid_: Crash
 
 **Login Launch**:

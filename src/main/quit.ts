@@ -25,6 +25,9 @@ export interface QuitDependencies {
 export interface Quit {
   // Answers whether the app may quit now. Until everything is saved it may not, and core is asked whether to quit.
   appQuitting(): boolean;
+  // Whether saving for a quit has begun, from which nothing stops the app quitting. A quit confirmation still up can be
+  // cancelled, so it isn't. Unlike `appQuitting`, asks core nothing.
+  quitting(): boolean;
   // Being told to stop, e.g. by `blind install --force` or `kill`, saves and quits without asking, as an OS restart or
   // shutdown does, though with time to take the terminals' latest scrollback first.
   terminated(): void;
@@ -90,6 +93,7 @@ export function createQuit ({
       requestQuit()
       return false
     },
+    quitting: () => saving || savedForQuit,
     terminated () {
       saveAndQuit({ waitForScrollback: true })
     },
