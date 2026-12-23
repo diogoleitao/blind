@@ -78,6 +78,14 @@ _Avoid_: Resume, reattach
 The version of Blind, and the commit, a running copy of Blind was made from. Blind Spot has a Build of its own, which can be older than the app's.
 _Avoid_: Release, About, build info
 
+**Blind Spot**:
+The background process, shipped inside the app, that runs the Shells so they outlive the app. It has a Build of its own.
+_Avoid_: Daemon, server, Shell host
+
+**Blind Spot failure**:
+Blind Spot ending without being asked, or not being reached when the app starts. A Shell that fails to start is not one.
+_Avoid_: Crash
+
 **Login Launch**:
 The app starting on its own when the user logs in to macOS, hidden until the Hotkey shows it unless the user has chosen for it to start shown.
 _Avoid_: Autostart, startup, launch at login

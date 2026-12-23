@@ -1,4 +1,5 @@
 import type { BackgroundEffect } from './config'
+import { commitOf, newIssueUrl } from './issue'
 import type { Build } from './ports'
 
 // The Build of this running copy of Blind, and the version of macOS it runs on, e.g. `27.2`.
@@ -51,7 +52,6 @@ function describeFailure (failure: BlurFailure, homeDirectory: string) {
 // which version of macOS. The issue is public, so it shows nothing of the user's home folder.
 export function blurIssueUrl ({ build, os }: Running, failure: BlurFailure, homeDirectory: string) {
   const title = `Blur no longer works on macOS ${os}`
-  const commit = `${build.commit}${build.dev ? ' (dev)' : ''}`
-  const body = `Blind couldn't blur its windows: ${describeFailure(failure, homeDirectory)}.\n\n- Blind: ${build.version}\n- Commit: ${commit}\n- macOS: ${os}\n`
-  return `https://github.com/diogoleitao/blind/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`
+  const body = `Blind couldn't blur its windows: ${describeFailure(failure, homeDirectory)}.\n\n- Blind: ${build.version}\n- Commit: ${commitOf(build)}\n- macOS: ${os}\n`
+  return newIssueUrl(title, body)
 }

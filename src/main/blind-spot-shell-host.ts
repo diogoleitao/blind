@@ -48,6 +48,9 @@ export interface BlindSpotShellHostOptions {
   restoredOutput(paneId: PaneId): string | undefined;
   // What a window showing a Pane is sent when the Shells are lost, before the fresh Shell's output.
   lostShellsMarker(): string;
+  // Blind Spot ended without being asked, with the Shells it ran then; told before `shellsLost` is emitted. The app
+  // closing, and ending a Blind Spot of another version, are asked for.
+  blindSpotLost(shells: number): void;
   // How long connecting waits for a Blind Spot just started to listen.
   launchTimeoutMilliseconds?: number;
 }
@@ -182,7 +185,7 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   }
 
   // Reaches a Blind Spot of this version and answers with its welcome, ending one of another version first, which it
-  // says it did. One that closes before it welcomes, e.g. as it ends, or that can't be reached in time, is tried again,
+  // says it did, its Build kept as the last reached until another welcomes. One that closes before it welcomes, e.g. as it ends, or that can't be reached in time, is tried again,
   // up to `attempts` times in all.
   async function establish (attempts: number) {
     let endedOtherVersion = false
@@ -192,6 +195,7 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
         const welcome = await greet(reached)
         if (welcome?.version === protocolVersion) return { reached, welcome, endedOtherVersion }
         if (welcome) {
+          blindSpotBuild = welcome.build
           endedOtherVersion = true
           await shutdown(reached)
         } else {
@@ -222,6 +226,7 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   // the place of.
   async function lost () {
     socket = undefined
+    options.blindSpotLost(panes.size)
     const attached = [...panes].flatMap(([paneId, pane]) =>
       pane.state === 'attached' ? [{ paneId, window: pane.window }] : []
     )

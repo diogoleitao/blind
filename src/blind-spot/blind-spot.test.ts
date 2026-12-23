@@ -112,10 +112,13 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
     })
   }
 
-  // An app's ShellHost, with what it heard. `restored` is each restored Pane's saved output.
+  // An app's ShellHost, with what it heard, and how many Shells each Blind Spot it lost ran. `restored` is each restored
+  // Pane's saved output.
   function app ({ onQuit = 'keepRunning', restored = {} }: { onQuit?: ShellOnQuit; restored?: Record<string, string> } = {}) {
     const events: ShellEvent[] = []
+    const lost: number[] = []
     const host = createBlindSpotShellHost({
+      blindSpotLost: (shells) => lost.push(shells),
       socketPath,
       launch,
       loginShell: '/bin/zsh',
@@ -129,7 +132,7 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
     // What the Pane's terminal read, as the host reported it, leaving out its output.
     const reported = (paneId: string) =>
       events.filter((event) => event.type !== 'output' && 'paneId' in event && event.paneId === paneId)
-    return { host, events, reported }
+    return { host, events, reported, lost }
   }
 
   // Ends Blind Spot as though it crashed: its connections close with no word.
@@ -360,6 +363,20 @@ describe('Blind Spot', () => {
     await vi.waitFor(() => expect(world.launched[0].endedFor).toBe('idle'))
   })
 
+  it("isn't lost to the app that goes, which asked for it", async () => {
+    const world = createWorld()
+    const { host, events, lost } = world.app({ onQuit: 'end' })
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+
+    host.close()
+    await vi.waitFor(() => expect(world.launched[0].endedFor).toBe('idle'))
+
+    expect(lost).toEqual([])
+    expect(events).not.toContainEqual({ type: 'shellsLost' })
+  })
+
   it('ends when an app asks it to shut down', async () => {
     const world = createWorld()
     world.launch()
@@ -480,6 +497,33 @@ describe('Blind Spot', () => {
     expect(world.launched).toHaveLength(2)
   })
 
+  it('tells the app how many Shells it ran when it is lost, as the app hears it is', async () => {
+    const world = createWorld()
+    const { host, events, lost } = world.app()
+    const heardFirst: string[] = []
+    // As the core does, a fresh Shell for each Pane once the Shells are lost, so the Blind Spot started in its place has
+    // Shells to run and doesn't end.
+    host.subscribe((event) => {
+      if (event.type !== 'shellsLost') return
+      heardFirst.push(lost.length === 1 ? 'count' : 'event')
+      host.start('pane-1', { workingDirectory: '/Users/me' })
+      host.start('pane-2', { workingDirectory: '/Users/me' })
+    })
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    host.start('pane-2', { workingDirectory: '/Users/me' })
+    host.start('pane-3', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(3))
+    world.ptys[2].exit()
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'shellExited', paneId: 'pane-3' }))
+
+    world.crash()
+
+    await vi.waitFor(() => expect(lost).toEqual([2]))
+    expect(heardFirst).toEqual(['count'])
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(5))
+  })
+
   it("marks each window's Panes when the Shells are lost, then shows it the fresh Shells' output", async () => {
     const world = createWorld()
     const { host } = world.app()
@@ -539,7 +583,7 @@ describe('Blind Spot', () => {
       })
     })
     await new Promise<void>((resolve) => older.listen(world.socketPath, resolve))
-    const { host } = world.app()
+    const { host, events, lost } = world.app()
 
     const { endedOtherVersion } = await host.connect()
 
@@ -547,10 +591,34 @@ describe('Blind Spot', () => {
     expect(shutdowns).toEqual(['shutdown'])
     expect(world.launched).toHaveLength(1)
     expect(host.shellsFromBefore()).toEqual([])
+    // The app asked for it to end, so it isn't lost.
+    expect(lost).toEqual([])
+    expect(events).not.toContainEqual({ type: 'shellsLost' })
   })
 })
 
 describe("Blind Spot's Build", () => {
+  // Reporting Blind Spot not being reached after an update names the Build it had.
+  it('is the Build of the Blind Spot last reached when the app ends one of another version and reaches none after', async () => {
+    const world = createWorld()
+    const older = createServer((socket) => {
+      receiveMessages<{ type: string }>(socket, (message) => {
+        if (message.type === 'hello') sendMessage(socket, { type: 'welcome', version: 0, build: { version: '0.9.0', commit: 'abc' } })
+        if (message.type === 'shutdown') {
+          socket.destroy()
+          older.close()
+        }
+      })
+    })
+    await new Promise<void>((resolve) => older.listen(world.socketPath, resolve))
+    world.failLaunches(Infinity)
+    const { host } = world.app()
+
+    await expect(host.connect()).rejects.toThrow()
+
+    expect(host.blindSpotBuild()).toEqual({ version: '0.9.0', commit: 'abc' })
+  })
+
   it('is what Blind Spot welcomes the app with', async () => {
     const world = createWorld()
     world.build = { version: '0.1.0', commit: 'b6c7143a9e8f7d6c5b4a3f2e1d0c9b8a7f6e5d4c' }

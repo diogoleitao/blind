@@ -10,6 +10,19 @@ An OS restart still ends every Shell. After one, [Restore](restore.md) brings ba
 
 A background process, Blind Spot, holds the Shells while blind is gone. It ends on its own once none is left. Why blind works this way is in [ADR 0005](../adr/0005-shells-outlive-the-app-in-a-background-process.md).
 
+### When Blind Spot fails
+
+Should Blind Spot end without being asked, every Shell ends with it. blind starts a fresh Blind Spot at once, and each Pane of an Open Session keeps what its Shell printed, marked off, above a fresh Shell. Should blind fail to reach Blind Spot as it starts, it can't run any Shell, so it says why, names Blind Spot's log, `blind-spot.log`, and quits.
+
+The first time either happens after blind starts, a box says so, with two buttons:
+
+- **Report…** opens a new issue on blind's GitHub repository in your browser, filled in. Nothing is sent until you submit it there, and you can edit it first.
+- **Not now** drops the report. It isn't offered again.
+
+The issue holds which of the two happened and when, the version and commit of blind and of Blind Spot, the macOS version, how many Sessions and Shells there were, and Blind Spot's log since it last started, its oldest lines left out when it's too long for the link. Your home folder is written as `~`. It holds nothing else: no Session or Tab names, no working directories, no Shell output.
+
+Blind Spot ending again before blind quits shows a notification instead of the box.
+
 ## Quit and End Shells
 
 Quit and End Shells, in the [Command Palette](command-palette.md) and the [Menu Bar Icon](menu-bar-icon.md)'s menu, quits blind and ends every Shell, naming the programs it ends first. It has no shortcut by default; bind one in the [keyboard shortcuts file](../configuration/keyboard-shortcuts.md) as `quitAndEndShells`.

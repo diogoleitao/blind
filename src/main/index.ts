@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -35,13 +35,14 @@ import {
 import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSessionLine } from '../shared/quit-prompt'
 import { createActivitySoundPlayer } from './activity-sound'
 import { applicationMenuTemplate } from './application-menu'
+import { createBlindSpotFailureReport } from './blind-spot-failure-report'
+import { createBlindSpotShellHost, type ShellWindow } from './blind-spot-shell-host'
 import { createBlurWarningFile } from './blur-warning-file'
 import { type ConfigFile, type ConfigRead, createKeyboardShortcutsFile, createSettingsFile } from './config-file'
 import { fadeWindow } from './fade'
 import { createFileStateStore } from './file-state-store'
 import { loadKeyboard } from './keyboard'
 import { createMenuBarIcon } from './menu-bar-icon'
-import { createBlindSpotShellHost, type ShellWindow } from './blind-spot-shell-host'
 import { createPalettePositionFile } from './palette-position-file'
 import { createQuit } from './quit'
 import { createThemeFiles, readThemeSource } from './theme-files'
@@ -66,6 +67,7 @@ if (!holdsSingleCopyLock) app.quit()
 // installed or run from the repo, has its own.
 const blindSpotSocket = join(dataDirectory, 'blind-spot.sock')
 const blindSpotKept = join(dataDirectory, 'blind-spot-kept.json')
+const blindSpotLog = join(dataDirectory, 'blind-spot.log')
 
 // Written in full in one fixed form, e.g. `10 Nov 2026, 17:21`, whatever the system's locale.
 const savedAtFormat = new Intl.DateTimeFormat('en-GB', {
@@ -97,7 +99,7 @@ function blindSpotExecutable () {
 // Detached, so it outlives the app, with its own output kept in a log next to the app's data.
 function launchBlindSpot () {
   mkdirSync(dataDirectory, { recursive: true })
-  const log = openSync(join(dataDirectory, 'blind-spot.log'), 'a')
+  const log = openSync(blindSpotLog, 'a')
   spawn(blindSpotExecutable(), [join(import.meta.dirname, 'blind-spot.js'), blindSpotSocket, blindSpotKept], {
     detached: true,
     stdio: ['ignore', log, log],
@@ -107,6 +109,15 @@ function launchBlindSpot () {
   closeSync(log)
 }
 
+// All of Blind Spot's log, or nothing when there's none to read.
+function readBlindSpotLog () {
+  try {
+    return readFileSync(blindSpotLog, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
 app.whenReady().then(async () => {
   if (!holdsSingleCopyLock) return
   // Keeps the app out of the Dock and Cmd+Tab.
@@ -114,10 +125,24 @@ app.whenReady().then(async () => {
   // In place of Electron's default menu, whose Reload, zoom, Minimize and full screen keys would otherwise work.
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate({ developerTools: !app.isPackaged })))
 
+  // The first Blind Spot failure of the launch offers to report it on GitHub.
+  const blindSpotFailureReport = createBlindSpotFailureReport({
+    ask: async (box) => (await ask(box)).response,
+    openExternal: (url) => shell.openExternal(url),
+    notify,
+    running: { build, os: process.getSystemVersion() },
+    blindSpotBuild: () => shellHost.blindSpotBuild(),
+    sessions: () => core.state().sessions.length,
+    readLog: readBlindSpotLog,
+    logPath: blindSpotLog,
+    homeDirectory: homedir(),
+    now: () => new Date(),
+  })
   // The Shells run in Blind Spot, so they outlive the app. Every report a Pane makes reaches the core through it, from
   // the window showing the Pane or, with none, from the Pane's headless terminal. Lost Shells' output is marked off as a
   // restored Pane's is.
   const shellHost = createBlindSpotShellHost({
+    blindSpotLost: (shells) => blindSpotFailureReport.ended(shells),
     socketPath: blindSpotSocket,
     launch: launchBlindSpot,
     loginShell: process.env.SHELL || userInfo().shell || '/bin/zsh',
@@ -287,7 +312,6 @@ app.whenReady().then(async () => {
     if (effect.type === 'showSessionBanner') showSessionBanner(effect.sessionId, effect.label)
     if (effect.type === 'confirmQuit') quit.confirm(effect)
     if (effect.type === 'saveForQuit') quit.saveUnasked(effect)
-    if (effect.type === 'shellsLost') shellsLost()
     if (effect.type === 'confirmDelete') confirmDelete(effect)
     if (effect.type === 'confirmClosePane') confirmClosePane(effect)
     if (effect.type === 'openSettingsFile') openFile(settingsFile)
@@ -363,11 +387,6 @@ app.whenReady().then(async () => {
     }
     workflowFiles.writeSchema()
     openForEditing(join(workflowFiles.directory, fileName))
-  }
-
-  // Seen even while Blind is hidden. Each window's Panes keep their output and follow their fresh Shells.
-  function shellsLost () {
-    notify('The Shells ended unexpectedly', 'Every Pane keeps its output, and the Open Sessions have fresh Shells.')
   }
 
   // A system notification, seen even while Blind is hidden behind the editor a file was saved from.
@@ -792,9 +811,9 @@ app.whenReady().then(async () => {
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true })
   // The Shells still running from before the app quit are known before the core restores the Sessions. Once the
   // settings are read, so Blind Spot hears what to do with them should the app go.
-  // Without it no Shell can run, so the app says why and goes.
-  const connection = await shellHost.connect().catch((error: Error) => {
-    dialog.showErrorBox("Blind couldn't start its Shells", `${error.message}. Its log is ${join(dataDirectory, 'blind-spot.log')}.`)
+  // Without it no Shell can run, so the app says why, offering to report it, and goes.
+  const connection = await shellHost.connect().catch(async (error: Error) => {
+    await blindSpotFailureReport.notReached(error.message)
     app.exit(1)
   })
   if (!connection) return
