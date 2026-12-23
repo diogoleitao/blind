@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer, type Server, type Socket } from 'node:net'
+import { connect, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Terminal } from '@xterm/xterm'
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ShellOnQuit } from '../core/config'
 import type { Build, SavedScrollback, ShellEvent } from '../core/ports'
 import { createBlindSpotShellHost } from '../main/blind-spot-shell-host'
-import { createBlindSpot, type KeptForNextApp, type Pty } from './blind-spot'
+import { createBlindSpot, type EndReason, type KeptForNextApp, type Pty } from './blind-spot'
 import { protocolVersion, receiveMessages, sendMessage } from './protocol'
 import { serveBlindSpot } from './server'
 
@@ -59,14 +59,14 @@ afterEach(() => {
 
 // A place for Blind Spot's socket, and what launching Blind Spot there starts: one in this process, with fake ptys
 // whose working directory and running program the test sets. Each Blind Spot launched is listed, with what it saved and
-// whether it has ended.
-function createWorld () {
+// why it ended, if it has. Each waits `firstConnectionWaitMilliseconds` for its first app, if given.
+function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWaitMilliseconds?: number } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'blind-spot-'))
   directories.push(directory)
   const socketPath = join(directory, 'blind-spot.sock')
   const ptys: FakePty[] = []
   const inspected = new Map<number, { workingDirectory?: string; runningProgram?: string }>()
-  const launched: { ended: boolean; saved: Record<string, SavedScrollback>[]; sockets: Socket[]; server?: Server }[] = []
+  const launched: { endedFor?: EndReason; saved: Record<string, SavedScrollback>[]; sockets: Socket[]; server?: Server }[] = []
   let keptOnDisk: KeptForNextApp | undefined
   // How many launches from now start nothing, as though Blind Spot failed to start.
   let launchesFailing = 0
@@ -76,7 +76,7 @@ function createWorld () {
       launchesFailing -= 1
       return
     }
-    const instance: (typeof launched)[number] = { ended: false, saved: [], sockets: [] }
+    const instance: (typeof launched)[number] = { saved: [], sockets: [] }
     launched.push(instance)
     const blindSpot = createBlindSpot({
       spawnShell: ({ shell }) => {
@@ -96,12 +96,13 @@ function createWorld () {
       kept: keptOnDisk,
       now: () => 5_000,
       build: world.build,
-      end: () => {
-        instance.ended = true
+      end: (reason) => {
+        instance.endedFor = reason
         instance.server?.close()
       },
       inspectionDelayMilliseconds: 1,
       reportDelayMilliseconds: 1,
+      firstConnectionWaitMilliseconds,
     })
     serveBlindSpot(blindSpot, socketPath).then((server) => {
       if (!server) return
@@ -327,7 +328,7 @@ describe('Blind Spot', () => {
 
     world.ptys[0].exit()
 
-    await vi.waitFor(() => expect(world.launched[0].ended).toBe(true))
+    await vi.waitFor(() => expect(world.launched[0].endedFor).toBe('idle'))
     await vi.waitFor(() => expect(world.launched[0].saved.at(-1)?.['pane-1']?.text).toContain('last words'))
     const next = world.app({ restored: { 'pane-1': 'last words' } })
     await next.host.connect()
@@ -356,7 +357,27 @@ describe('Blind Spot', () => {
     host.close()
 
     await vi.waitFor(() => expect(world.ptys[0].killed).toBe(true))
-    await vi.waitFor(() => expect(world.launched[0].ended).toBe(true))
+    await vi.waitFor(() => expect(world.launched[0].endedFor).toBe('idle'))
+  })
+
+  it('ends when an app asks it to shut down', async () => {
+    const world = createWorld()
+    world.launch()
+    await vi.waitFor(() => expect(world.launched[0].server).toBeDefined())
+
+    const socket = connect(world.socketPath)
+    await new Promise((resolve) => socket.once('connect', resolve))
+    sendMessage(socket, { type: 'shutdown' })
+
+    await vi.waitFor(() => expect(world.launched[0].endedFor).toBe('shutdown'))
+  })
+
+  it('ends when the app that started it does not connect in time', async () => {
+    const world = createWorld({ firstConnectionWaitMilliseconds: 1 })
+
+    world.launch()
+
+    await vi.waitFor(() => expect(world.launched[0].endedFor).toBe('no app connected in time'))
   })
 
   it("reports every Pane's Activity and scrollback from its headless terminal once their window closed", async () => {

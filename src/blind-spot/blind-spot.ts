@@ -24,6 +24,10 @@ export interface ShellStart {
   rows: number;
 }
 
+// Why Blind Spot has nothing left to do: an app asked for every Shell to end, no app is connected and no Shell runs, or
+// the app that started it didn't connect within the first-connection wait.
+export type EndReason = 'shutdown' | 'idle' | 'no app connected in time'
+
 export interface BlindSpotDependencies {
   // Runs `shell` as a login shell in a pseudo-terminal of the size given.
   spawnShell(options: ShellStart): Pty;
@@ -39,8 +43,8 @@ export interface BlindSpotDependencies {
   now(): number;
   // Blind Spot's own Build, which it welcomes each app with.
   build: Build;
-  // No app is connected and no Shell runs, or an app asked for every Shell to end: Blind Spot has nothing left to do.
-  end(): void;
+  // Blind Spot has nothing left to do, for the reason given.
+  end(reason: EndReason): void;
   // How long after a Pane's output its working directory and running program are read again.
   inspectionDelayMilliseconds?: number;
   // How long after a windowless Pane's output its scrollback is reported, as a window's terminal waits before reporting.
@@ -108,7 +112,7 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
     kept = next
     dependencies.save(kept)
   }
-  setTimeout(() => endIfIdle(), dependencies.firstConnectionWaitMilliseconds ?? 30_000).unref()
+  setTimeout(() => endIfIdle('no app connected in time'), dependencies.firstConnectionWaitMilliseconds ?? 30_000).unref()
 
   function send (message: BlindSpotMessage) {
     app?.send(message)
@@ -144,8 +148,8 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
     if (!shells.has(running.paneId)) reportScrollbackText(running.paneId, scrollback)
   }
 
-  function endIfIdle () {
-    if (!app && shells.size === 0) dependencies.end()
+  function endIfIdle (reason: EndReason = 'idle') {
+    if (!app && shells.size === 0) dependencies.end(reason)
   }
 
   // Reports working directory and running program changes until no output arrived during the last read. A title
@@ -307,7 +311,7 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
     shells.clear()
     app?.close()
     app = undefined
-    dependencies.end()
+    dependencies.end('shutdown')
   }
 
   async function received (message: AppMessage) {

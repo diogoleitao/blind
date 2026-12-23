@@ -1,63 +1,24 @@
 // Blind Spot: the background process that holds the Shells, so they keep running after the app quits. The app starts it
 // from its own executable run as Node, detached, passing the socket to listen on and the file to keep what it keeps for
 // the next app in.
-import { execFile } from 'node:child_process'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename } from 'node:path'
-import { promisify } from 'node:util'
+//
+// Its log is set up before the rest of Blind Spot is loaded, so that what loading writes is timestamped too, and an
+// error loading it, e.g. node-pty's, ends Blind Spot with its line. Imported statically, the rest would load first, its
+// dependencies imported at the top of the built file.
 import { build } from '../shared/build'
-import { createBlindSpot, type KeptForNextApp } from './blind-spot'
-import { serveBlindSpot } from './server'
-import { spawnShell } from './spawn-shell'
+import { createLog, signals } from './log'
+import { protocolVersion } from './protocol'
 
-const execFileAsync = promisify(execFile)
+const log = createLog({ console, now: () => new Date(), exit: (code) => process.exit(code) })
+log.started({ pid: process.pid, build, protocolVersion })
+for (const signal of signals) process.on(signal, () => log.ended(signal))
+// No error is caught short of these: an unknown one still ends Blind Spot, which the app recovers from. A rejection
+// Node reports as uncaught, e.g. a top-level await's, says so in its origin.
+process.on('uncaughtException', (error, origin) =>
+  log.ended(origin === 'unhandledRejection' ? 'unhandled rejection' : 'uncaught exception', error)
+)
+process.on('unhandledRejection', (reason) => log.ended('unhandled rejection', reason))
 
 const [socketPath, keptFile] = process.argv.slice(2)
-
-// Read from the process, so no shell configuration is needed.
-async function workingDirectoryOf (pid: number) {
-  const { stdout } = await execFileAsync('lsof', ['-a', '-d', 'cwd', '-p', String(pid), '-Fn'])
-  return stdout
-    .split('\n')
-    .find((line) => line.startsWith('n'))
-    ?.slice(1)
-}
-
-// The leader of the terminal's foreground process group, or undefined while the Shell itself is in the
-// foreground, idle at a prompt. `comm` is the name the program gives itself: an executable's path, or a title
-// such as npm's `npm exec` (its process is `node`), whose first word is the program.
-async function runningProgramOf (pid: number) {
-  const { stdout: group } = await execFileAsync('ps', ['-o', 'tpgid=', '-p', String(pid)])
-  const foreground = Number(group.trim())
-  if (!foreground || foreground === pid) return undefined
-  const { stdout: command } = await execFileAsync('ps', ['-o', 'comm=', '-p', String(foreground)])
-  const name = command.trim()
-  return (name.startsWith('/') ? basename(name) : name.split(' ')[0]) || undefined
-}
-
-// Unreadable or missing, nothing was kept.
-function readKept (): KeptForNextApp | undefined {
-  try {
-    return JSON.parse(readFileSync(keptFile, 'utf8'))
-  } catch {
-    return undefined
-  }
-}
-
-const blindSpot = createBlindSpot({
-  spawnShell,
-  workingDirectoryOf,
-  runningProgramOf,
-  // Gone once an app has taken it all.
-  save: (kept) => {
-    if (Object.keys(kept.scrollback).length === 0 && kept.exited.length === 0) rmSync(keptFile, { force: true })
-    else writeFileSync(keptFile, JSON.stringify(kept))
-  },
-  kept: readKept(),
-  now: () => Date.now(),
-  build,
-  end: () => process.exit(0),
-})
-
-const server = await serveBlindSpot(blindSpot, socketPath)
-if (!server) process.exit(0)
+const { runBlindSpot } = await import('./run')
+await runBlindSpot({ log, socketPath, keptFile })
