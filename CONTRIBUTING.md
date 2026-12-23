@@ -20,6 +20,29 @@ The user docs live under `docs/`, indexed by `docs/README.md`. A change to user-
 
 The `CI` workflow, `.github/workflows/ci.yml`, runs the same checks as the `pre-commit` hook on a macOS runner, for every push to `main` and every pull request. A commit made with `--no-verify` still gets checked there. It runs on macOS because Blind is a macOS app, and node-pty starts Shells on macOS through a code path it doesn't use on Linux, which tests such as the pty leak check in `src/blind-spot/spawn-shell.test.ts` only exercise there.
 
+## Blind Spot's protocol version
+
+`protocolVersion` in `src/blind-spot/protocol.ts` names the messages the app and Blind Spot exchange. An app that finds a Blind Spot of another version ends it, and every Shell with it, and starts its own.
+
+Raise it with any change to a message's shape or meaning, the types it uses from `src/core` included, such as a new `ShellEvent` that reaches `PaneReport`. A message gaining an optional field is the one exception: it leaves the version as it is, and the app then hears none of that field from an older Blind Spot of the same version.
+
+`hello`, `shutdown`, and `welcome`'s `type`, `version` and `build` never change, except to gain optional fields, so that any app can tell any Blind Spot's version and end it. `welcome`'s Shells and scrollback only travel between matching versions, so they change as any other message does.
+
+Both mistakes cost something. A missed bump leaves a new app talking to an older Blind Spot whose messages no longer match. A needless bump makes the app end the running Blind Spot on install, and every Shell with it.
+
+`src/blind-spot/protocol-copies.ts` holds two hand-written copies of the messages, which `npm run typecheck` checks against the live ones, each way:
+
+- The current version's copy: every message as of the version stated next to it. A new message, a new required field, a field's type changed or a required field made optional fails until the version is raised and the copy rewritten, and raising the version without rewriting the copy fails too.
+- The cross-version copy: `hello`, `shutdown`, and `welcome`'s `type`, `version` and `build`. Never replace it: those same changes to these fail whatever the version.
+
+To bump, raise `protocolVersion`, then rewrite the current version's copy in place, with the new version next to it and every type spelled out in full, importing nothing. Only the current version's copy is kept.
+
+An added optional field passes the check without a bump, but add it to the current version's copy in the same change, leaving the version as it is: a field missing from the copy goes unchecked from then on, so a later change to its type would pass too.
+
+Two changes get no check, so the rule alone carries them. A change of meaning that keeps the shape: record it by raising the version and writing a new copy identical to the last except for its version. A removed optional field: it owes a bump, and the copy loses the field with it.
+
+The copies are written by hand rather than generated because TypeScript 7's native compiler offers no stable JavaScript API to resolve the types into a snapshot.
+
 ## Releases
 
 Versions follow [semver](https://semver.org) and come from the commit types: `fix:`, `perf:` and `revert:` bump the patch, `feat:` the minor, and `!` after the type or a `BREAKING CHANGE:` footer the major. `build:`, `chore:`, `ci:`, `docs:`, `refactor:`, `style:` and `test:` commits don't make a release on their own and stay out of the changelog.
