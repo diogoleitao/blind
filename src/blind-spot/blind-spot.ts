@@ -17,9 +17,16 @@ export interface Pty {
   onExit(listener: () => void): void;
 }
 
+export interface ShellStart {
+  shell: string;
+  workingDirectory: string;
+  cols: number;
+  rows: number;
+}
+
 export interface BlindSpotDependencies {
   // Runs `shell` as a login shell in a pseudo-terminal of the size given.
-  spawnShell(options: { shell: string; workingDirectory: string; cols: number; rows: number }): Pty;
+  spawnShell(options: ShellStart): Pty;
   // Read from the Shell's process, rejecting once it has exited.
   workingDirectoryOf(pid: number): Promise<string | undefined>;
   // The program in the Shell's foreground, or undefined while the Shell itself is, idle at a prompt.

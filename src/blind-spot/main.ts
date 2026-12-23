@@ -5,23 +5,14 @@ import { execFile } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { promisify } from 'node:util'
-import { spawn } from 'node-pty'
 import { build } from '../shared/build'
 import { createBlindSpot, type KeptForNextApp } from './blind-spot'
 import { serveBlindSpot } from './server'
+import { spawnShell } from './spawn-shell'
 
 const execFileAsync = promisify(execFile)
 
 const [socketPath, keptFile] = process.argv.slice(2)
-
-// Electron's and npm's own variables don't belong in the user's Shell. `TERM_PROGRAM` names blind, replacing the value of
-// any terminal blind itself was started from.
-function shellEnvironment () {
-  const inherited = Object.entries(process.env).filter(
-    ([name]) => !name.startsWith('ELECTRON_') && !name.startsWith('npm_')
-  )
-  return { ...Object.fromEntries(inherited), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'blind' }
-}
 
 // Read from the process, so no shell configuration is needed.
 async function workingDirectoryOf (pid: number) {
@@ -54,8 +45,7 @@ function readKept (): KeptForNextApp | undefined {
 }
 
 const blindSpot = createBlindSpot({
-  spawnShell: ({ shell, workingDirectory, cols, rows }) =>
-    spawn(shell, ['-l'], { name: 'xterm-256color', cols, rows, cwd: workingDirectory, env: shellEnvironment() }),
+  spawnShell,
   workingDirectoryOf,
   runningProgramOf,
   // Gone once an app has taken it all.

@@ -18,7 +18,7 @@ The user docs live under `docs/`, indexed by `docs/README.md`. A change to user-
 
 ## CI
 
-The `CI` workflow, `.github/workflows/ci.yml`, runs the same checks as the `pre-commit` hook on a macOS runner, for every push to `main` and every pull request. A commit made with `--no-verify` still gets checked there. It runs on macOS because Blind is a macOS app and `postinstall` prepares node-pty's darwin prebuilds, which fails on Linux.
+The `CI` workflow, `.github/workflows/ci.yml`, runs the same checks as the `pre-commit` hook on a macOS runner, for every push to `main` and every pull request. A commit made with `--no-verify` still gets checked there. It runs on macOS because Blind is a macOS app, and node-pty starts Shells on macOS through a code path it doesn't use on Linux, which tests such as the pty leak check in `src/blind-spot/spawn-shell.test.ts` only exercise there.
 
 ## Releases
 
