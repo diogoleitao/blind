@@ -36,7 +36,7 @@ import { listInProse, programLabel, type QuitPrompt, quitPromptText, quitSession
 import { createActivitySoundPlayer } from './activity-sound'
 import { applicationMenuTemplate } from './application-menu'
 import { createBlindSpotFailureReport } from './blind-spot-failure-report'
-import { createBlindSpotShellHost, type ShellWindow } from './blind-spot-shell-host'
+import { createBlindSpotShellHost, type FailedShellStart, type ShellWindow } from './blind-spot-shell-host'
 import { createBlurWarningFile } from './blur-warning-file'
 import { type ConfigFile, type ConfigRead, createKeyboardShortcutsFile, createSettingsFile } from './config-file'
 import { fadeWindow } from './fade'
@@ -82,6 +82,22 @@ const savedAtFormat = new Intl.DateTimeFormat('en-GB', {
 // Separates a restored Pane's saved scrollback from its fresh Shell, dimmed, with when the Pane last showed output.
 function restoredMarker (savedAt: number) {
   return `\x1b[2m── Restored · ${savedAtFormat.format(savedAt)} ──\x1b[0m`
+}
+
+// Tells a Pane's window why its Shell failed to start and how to start it again, from a fresh line with no colour or
+// style left over, as the lost Shells' marker does: a dim heading with when, as the Restored marker has it, then the
+// shell, the working directory with `~` for home, and why, in red.
+function failedToStartBlock ({ shell, workingDirectory, reason }: FailedShellStart) {
+  const home = homedir()
+  const directory =
+    workingDirectory === home || workingDirectory.startsWith(`${home}/`) ? `~${workingDirectory.slice(home.length)}` : workingDirectory
+  return [
+    '\x1b[0m',
+    `\x1b[2m── Shell failed to start · ${savedAtFormat.format(Date.now())} ──\x1b[0m`,
+    `\x1b[31m${shell} in ${directory}: ${reason}\x1b[0m`,
+    '\x1b[2mPress Enter to try again.\x1b[0m',
+    '',
+  ].join('\r\n')
 }
 
 // Blind Spot runs from a copy of the app's own executable run as Node, named so Activity Monitor shows it as Blind Spot:
@@ -150,6 +166,7 @@ app.whenReady().then(async () => {
     onQuit: () => core.settings().shell.onQuit,
     restoredOutput: (paneId) => restoredOutput(paneId),
     lostShellsMarker: () => `\x1b[0m\r\n${restoredMarker(Date.now())}\r\n`,
+    failedToStartBlock,
   })
   const palettePositionFile = createPalettePositionFile(dataDirectory)
   const clock: Clock = {
@@ -652,8 +669,9 @@ app.whenReady().then(async () => {
 
   function mainWindowRequested (page: WebContents, request: MainWindowRequest) {
     switch (request.type) {
+      // Through the core, which keeps a Failed Pane's typing from Blind Spot.
       case 'writeToPane':
-        return shellHost.write(request.paneId, request.data)
+        return core.paneTyped(request.paneId, request.data)
       case 'resizePane':
         return shellHost.resize(request.paneId, request.size)
       // A closing window's late report is dropped by the ShellHost.

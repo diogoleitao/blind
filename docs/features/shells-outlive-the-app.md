@@ -23,6 +23,8 @@ The issue holds which of the two happened and when, the version and commit of bl
 
 Blind Spot ending again before blind quits shows a notification instead of the box.
 
+A single Shell failing to start doesn't end Blind Spot: its Pane becomes a [Failed Pane](tabs-and-panes.md#when-a-shell-fails-to-start) and every other Shell runs on. Blind Spot's log gets a line for it, with the Pane, the shell, its directory, how many Shells and open files Blind Spot had, and why.
+
 ## Quit and End Shells
 
 Quit and End Shells, in the [Command Palette](command-palette.md) and the [Menu Bar Icon](menu-bar-icon.md)'s menu, quits blind and ends every Shell, naming the programs it ends first. It has no shortcut by default; bind one in the [keyboard shortcuts file](../configuration/keyboard-shortcuts.md) as `quitAndEndShells`.

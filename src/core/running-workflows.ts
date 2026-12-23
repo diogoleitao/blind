@@ -49,20 +49,22 @@ export interface RunningWorkflows {
 export const noRunningWorkflows: RunningWorkflows = { nextId: 1, workflows: [] }
 
 // What a running Workflow reads of core: the time, a Tab's focused Pane, absent once the Tab closes or its Session is not
-// open, and a Pane's running program and the Program Title Rename Tab would suggest from it, absent once the Pane closes.
+// open, and a Pane's running program and the Program Title Rename Tab would suggest from it, and whether it's a Failed
+// Pane, absent once the Pane closes.
 export interface RunningWorkflowSource {
   now(): number;
   tab(tabId: TabId): { focusedPaneId: PaneId } | undefined;
-  pane(paneId: PaneId): { runningProgram?: string; suggestedProgramTitle?: string } | undefined;
+  pane(paneId: PaneId): { runningProgram?: string; suggestedProgramTitle?: string; failed?: true } | undefined;
 }
 
 // What core feeds the running Workflows: a Workflow to start in a Tab with its values filled in, a Pane that printed, a
-// Pane whose running program or Program Title changed, any change of core's state, the wake time come, or an Action
-// Step's action carried out.
+// Pane whose running program or Program Title changed, a Pane whose Shell failed to start, any change of core's state,
+// the wake time come, or an Action Step's action carried out.
 export type RunningWorkflowInput =
   | { type: 'start'; workflow: Workflow; values: Record<string, string>; tabId: TabId; inNewTab: boolean }
   | { type: 'output'; paneId: PaneId }
   | { type: 'programChanged'; paneId: PaneId }
+  | { type: 'shellFailedToStart'; paneId: PaneId }
   | { type: 'stateChanged' }
   | { type: 'timePassed' }
   | { type: 'actionTaken'; id: number }
@@ -73,7 +75,7 @@ export type RunningWorkflowInput =
 export type RunningWorkflowAction =
   | { type: 'typeText'; paneId: PaneId; text: string }
   | { type: 'runActionStep'; id: number; tabId: TabId; action: ActionStepAction; text?: string }
-  | { type: 'timedOut'; workflow: string; step: number }
+  | { type: 'stopped'; workflow: string; step: number }
 
 // The running Workflows after an input, what core carries out, and when core next feeds `timePassed`: absent while no
 // wait can fall due.
@@ -121,6 +123,7 @@ export function runningWorkflowsAfter (
       )
       break
     case 'programChanged':
+    case 'shellFailedToStart':
       workflows = eachOnPane(running.workflows, (run) =>
         run.wait.paneId === input.paneId ? takeStepIfReady(run, turn) : run
       )
@@ -177,13 +180,15 @@ function hasLostItsPane (run: WaitingOnPane, turn: Turn) {
 // the first in a new Tab also waits for the Shell to be idle at its prompt: to have printed, and to run no program. An
 // Action Step runs at once, then waits for core to carry out its action; but Rename Tab with no text waits until the
 // Pane waited on has a Program Title to suggest, then takes that one. While another Workflow's action waits to be
-// carried out, which may close the Pane, the Step is left to be checked once it is.
+// carried out, which may close the Pane, the Step is left to be checked once it is. A Step waiting on a Failed Pane
+// stops its Workflow, telling the user, so nothing types into it: typing Enter there would start its Shell again.
 function takeStepIfReady (waiting: WaitingOnPane, turn: Turn): RunningWorkflow | undefined {
   if (turn.acting) return { ...waiting, wait: { ...waiting.wait, unchecked: true } }
   const { unchecked: _checked, ...wait } = waiting.wait
   const run = { ...waiting, wait }
   if (hasLostItsPane(run, turn)) return undefined
   const pane = turn.source.pane(wait.paneId)!
+  if (pane.failed) return stop(run, turn)
   const step = stepOf(run)
   if ('action' in step) {
     const takesProgramTitle = step.action === 'renameTab' && step.text === undefined
@@ -205,8 +210,14 @@ function takeStepIfReady (waiting: WaitingOnPane, turn: Turn): RunningWorkflow |
 // A Step's wait is limited to 30 seconds, counted on its own. Passing it stops the Workflow, telling the user.
 function hasTimedOut (run: WaitingOnPane, turn: Turn) {
   if (turn.now < run.wait.since + waitLimitMilliseconds) return false
-  turn.actions.push({ type: 'timedOut', workflow: run.workflow.name, step: run.step + 1 })
+  stop(run, turn)
   return true
+}
+
+// The Workflow stops at its Step, telling the user.
+function stop (run: RunningWorkflow, turn: Turn): undefined {
+  turn.actions.push({ type: 'stopped', workflow: run.workflow.name, step: run.step + 1 })
+  return undefined
 }
 
 // The earliest time a wait's limit, or a Type Step's quiet wait still to come, falls due.

@@ -29,6 +29,14 @@ Rename Tab fixes a Tab's title until you clear it with Clear Tab Title, after wh
 
 New Tabs start at the Session's Root directory, or the Current Pane's directory when the Session has none; see [Sessions](sessions.md#names-and-root-directories). New Panes start in the split Pane's directory.
 
+## When a Shell fails to start
+
+A Pane whose Shell fails to start stays where it is, as a Failed Pane, and every other Pane goes on. It shows a block saying so, with when, the shell and the directory it was started in, and why, such as `posix_openpt failed: Device not configured`. It raises [Activity](activity.md).
+
+Press Enter in it to start its Shell again, in the Pane's directory with the shell [`shell.program`](../configuration/settings.md#shellprogram) names then. Any other key does nothing. A try that fails adds another block below; one that works leaves the blocks in place, with the Shell below them.
+
+A Failed Pane also gets a fresh Shell when its Closed Session reopens, when blind restarts Blind Spot, and on [Restore](restore.md).
+
 ## Closing
 
 Closing a Pane whose Shell runs a program, such as vim or claude, asks first, naming the program it ends. A Tab closes with its last Pane.

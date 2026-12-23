@@ -17,6 +17,8 @@ Claude Code 2.1.295 and later needs no setup: it reports when it finishes or wai
 
 Any other program can raise Activity with a desktop notification (OSC 9, 99 or 777).
 
+A Pane whose Shell fails to start raises Activity too; see [Tabs and Panes](tabs-and-panes.md#when-a-shell-fails-to-start).
+
 A program keeps raising Activity while no window shows its Pane, in a Closed Session or after blind quits; see [Shells that outlive the app](shells-outlive-the-app.md).
 
 ## Activity Sidebar

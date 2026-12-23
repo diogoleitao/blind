@@ -74,7 +74,7 @@ Rename Tab with no text waits until the program in the focused Pane has set a ti
 
 ## Time limit
 
-A wait longer than 30 seconds stops the Workflow, and a Banner names the Workflow and the number of the Step it stopped at, such as `PR review stopped at Step 2`.
+A wait longer than 30 seconds stops the Workflow, and a Banner names the Workflow and the number of the Step it stopped at, such as `PR review stopped at Step 2`. So does a Step waiting on a Pane whose Shell fails to start, at once: a Workflow never types into a [Failed Pane](tabs-and-panes.md#when-a-shell-fails-to-start), so it never starts its Shell again.
 
 ## Settings
 

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ShellOnQuit } from '../core/config'
 import type { Build, SavedScrollback, ShellEvent } from '../core/ports'
 import { createBlindSpotShellHost } from '../main/blind-spot-shell-host'
-import { createBlindSpot, type EndReason, type KeptForNextApp, type Pty } from './blind-spot'
+import { createBlindSpot, type EndReason, type KeptForNextApp, type Pty, type ShellStartFailure } from './blind-spot'
 import { protocolVersion, receiveMessages, sendMessage } from './protocol'
 import { serveBlindSpot } from './server'
 
@@ -16,6 +16,8 @@ interface FakePty extends Pty {
   shell: string;
   written: string[];
   killed: boolean;
+  // As last resized, absent until it is.
+  size?: { cols: number; rows: number };
   output(data: string): void;
   exit(): void;
 }
@@ -30,7 +32,9 @@ function createFakePty (shell: string, pid: number): FakePty {
     written: [],
     killed: false,
     write: (data) => pty.written.push(data),
-    resize: () => {},
+    resize: (cols, rows) => {
+      pty.size = { cols, rows }
+    },
     kill: () => {
       pty.killed = true
       pty.exit()
@@ -70,6 +74,10 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
   let keptOnDisk: KeptForNextApp | undefined
   // How many launches from now start nothing, as though Blind Spot failed to start.
   let launchesFailing = 0
+  // What starting each of these shells throws, as node-pty does when it can't start one.
+  const failingShells = new Map<string, unknown>()
+  // Each failure to start a Shell Blind Spot logged.
+  const failures: ShellStartFailure[] = []
 
   function launch () {
     if (launchesFailing > 0) {
@@ -80,6 +88,7 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
     launched.push(instance)
     const blindSpot = createBlindSpot({
       spawnShell: ({ shell }) => {
+        if (failingShells.has(shell)) throw failingShells.get(shell)
         const pty = createFakePty(shell, ptys.length + 1)
         ptys.push(pty)
         return pty
@@ -89,6 +98,7 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
         return inspected.get(pid)?.workingDirectory
       },
       runningProgramOf: async (pid) => inspected.get(pid)?.runningProgram,
+      shellFailedToStart: (failure) => failures.push(failure),
       save: (kept) => {
         instance.saved.push(kept.scrollback)
         keptOnDisk = kept
@@ -126,6 +136,7 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
       onQuit: () => onQuit,
       restoredOutput: (paneId) => restored[paneId],
       lostShellsMarker: () => '-- lost --',
+      failedToStartBlock: ({ shell, workingDirectory, reason }) => `[${shell} in ${workingDirectory}: ${reason}]`,
       launchTimeoutMilliseconds: 200,
     })
     host.subscribe((event) => events.push(event))
@@ -146,9 +157,21 @@ function createWorld ({ firstConnectionWaitMilliseconds }: { firstConnectionWait
     launchesFailing = count
   }
 
+  // Starting the shell throws what's given from now.
+  const failToStart = (shell: string, thrown: unknown) => {
+    failingShells.set(shell, thrown)
+  }
+  // Starting the shell works again from now.
+  const letStart = (shell: string) => {
+    failingShells.delete(shell)
+  }
+
   const world = {
     socketPath,
     ptys,
+    failures,
+    failToStart,
+    letStart,
     inspected,
     inspections: 0,
     // The Build each Blind Spot launched from now runs.
@@ -594,6 +617,102 @@ describe('Blind Spot', () => {
     // The app asked for it to end, so it isn't lost.
     expect(lost).toEqual([])
     expect(events).not.toContainEqual({ type: 'shellsLost' })
+  })
+})
+
+describe('A Shell that fails to start', () => {
+  it("leaves Blind Spot and its other Shells running, telling the app why and logging it with Blind Spot's Shells", async () => {
+    const world = createWorld()
+    const { host, events } = world.app()
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    world.failToStart('/bin/fish', new Error('posix_openpt failed: Device not configured'))
+
+    host.start('pane-2', { workingDirectory: '/Users/me/api', shell: '/bin/fish' })
+
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({
+        type: 'shellFailedToStart',
+        paneId: 'pane-2',
+        reason: 'posix_openpt failed: Device not configured',
+      })
+    )
+    expect(world.failures).toEqual([
+      {
+        paneId: 'pane-2',
+        shell: '/bin/fish',
+        workingDirectory: '/Users/me/api',
+        runningShells: 1,
+        reason: 'posix_openpt failed: Device not configured',
+      },
+    ])
+    const window = await attachWindow(host, 'pane-1')
+    world.ptys[0].output('still running')
+    await vi.waitFor(() => expect(window.received('pane-1')).toEqual(['still running']))
+    expect(world.launched).toHaveLength(1)
+    expect(world.launched[0].endedFor).toBeUndefined()
+  })
+
+  it('leaves a Shell it was to replace ended, and tells the app the Pane has none, giving what was thrown as why', async () => {
+    const world = createWorld()
+    const { host, events, reported } = world.app()
+    await host.connect()
+    host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    world.failToStart('/bin/fish', 'out of ptys')
+
+    host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+
+    await vi.waitFor(() => expect(reported('pane-1')).toHaveLength(1))
+    expect(world.ptys[0].killed).toBe(true)
+    expect(reported('pane-1')).toEqual([{ type: 'shellFailedToStart', paneId: 'pane-1', reason: 'out of ptys' }])
+    expect(world.failures).toEqual([expect.objectContaining({ paneId: 'pane-1', runningShells: 0, reason: 'out of ptys' })])
+    expect(events).not.toContainEqual({ type: 'shellExited', paneId: 'pane-1' })
+  })
+
+  it("shows the Pane's window why, after what it showed before, as it does a window that shows the Pane later", async () => {
+    const world = createWorld()
+    const { host, reported } = world.app({ restored: { 'pane-1': 'saved before\r\n' } })
+    await host.connect()
+    world.failToStart('/bin/fish', new Error('posix_spawnp failed: No such file or directory'))
+
+    host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+    const window = await attachWindow(host, 'pane-1')
+    await vi.waitFor(() => expect(reported('pane-1')).toHaveLength(1))
+
+    const failed = '[/bin/fish in /Users/me: posix_spawnp failed: No such file or directory]'
+    expect(window.received('pane-1')).toEqual(['saved before\r\n', failed])
+    host.windowClosed(window)
+    const later = await attachWindow(host, 'pane-1')
+    expect(later.received('pane-1')).toEqual([`saved before\r\n${failed}`])
+  })
+
+  it("adds a block for each retry that fails, and follows a fresh Shell below them in the Pane's window, at its size", async () => {
+    const world = createWorld()
+    const { host, reported } = world.app()
+    await host.connect()
+    world.failToStart('/bin/fish', new Error('one'))
+    host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+    const window = await attachWindow(host, 'pane-1')
+    host.resize('pane-1', { cols: 120, rows: 40 })
+    await vi.waitFor(() => expect(reported('pane-1')).toHaveLength(1))
+
+    world.failToStart('/bin/fish', new Error('two'))
+    host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+    await vi.waitFor(() => expect(reported('pane-1')).toHaveLength(2))
+    world.letStart('/bin/fish')
+    host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    world.ptys[0].output('$ ')
+
+    const blocks = ['[/bin/fish in /Users/me: one]', '[/bin/fish in /Users/me: two]']
+    await vi.waitFor(() => expect(window.received('pane-1')).toEqual([...blocks, '$ ']))
+    expect(world.ptys[0].size).toEqual({ cols: 120, rows: 40 })
+    // Its headless terminal starts from the blocks, for a window that shows the Pane later.
+    host.windowClosed(window)
+    const later = await attachWindow(host, 'pane-1')
+    expect(await screenOf(later.received('pane-1').join(''))).toBe(`${blocks.join('')}$`)
   })
 })
 

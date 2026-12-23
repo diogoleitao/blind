@@ -37,6 +37,14 @@ export interface BlindSpotShellHost extends ShellHost {
   close(): void;
 }
 
+// A Shell that failed to start, as its Pane's window tells of it: the shell and working directory it was started with,
+// and why it failed.
+export interface FailedShellStart {
+  shell: string;
+  workingDirectory: string;
+  reason: string;
+}
+
 export interface BlindSpotShellHostOptions {
   socketPath: string;
   // Starts Blind Spot, which listens on the socket shortly after.
@@ -48,6 +56,8 @@ export interface BlindSpotShellHostOptions {
   restoredOutput(paneId: PaneId): string | undefined;
   // What a window showing a Pane is sent when the Shells are lost, before the fresh Shell's output.
   lostShellsMarker(): string;
+  // What a Pane's window shows when its Shell fails to start, below what it showed before.
+  failedToStartBlock(failure: FailedShellStart): string;
   // Blind Spot ended without being asked, with the Shells it ran then; told before `shellsLost` is emitted. The app
   // closing, and ending a Blind Spot of another version, are asked for.
   blindSpotLost(shells: number): void;
@@ -56,8 +66,23 @@ export interface BlindSpotShellHostOptions {
 }
 
 // Where the app sends a Pane's output: nowhere yet, before a window shows it; to that window; or nowhere, its window
-// closed, or the Pane kept from before the app started.
-type PaneWindow = { state: 'awaited' } | { state: 'attached'; window: ShellWindow } | { state: 'windowless' }
+// closed, or the Pane kept from before the app started. A Pane whose Shell failed to start has no output, only the
+// window showing it, if any, which follows a fresh Shell started in it.
+type PaneWindow =
+  | { state: 'awaited' }
+  | { state: 'attached'; window: ShellWindow }
+  | { state: 'windowless' }
+  | { state: 'failed'; window?: ShellWindow }
+
+// What the app last started a Pane's Shell with; what its window shows before the Shell's output: a restored Pane's
+// saved output, then a block for each time its Shell failed to start since; and the size the window showing it last
+// gave.
+interface PaneStart {
+  shell: string;
+  workingDirectory: string;
+  shownBefore?: string;
+  size?: TerminalSize;
+}
 
 const retryMilliseconds = 50
 
@@ -92,6 +117,7 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   const { socketPath, launch, launchTimeoutMilliseconds = 5_000 } = options
   const listeners: ((event: ShellEvent) => void)[] = []
   const panes = new Map<PaneId, PaneWindow>()
+  const starts = new Map<PaneId, PaneStart>()
   const attaching = new Map<PaneId, () => void>()
   const scrollbackReports = new Map<number, () => void>()
   let lastRequestId = 0
@@ -129,9 +155,34 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
       scrollbackReports.delete(message.requestId)
     }
     if (message.type === 'report') {
-      if (message.report.type === 'shellExited') panes.delete(message.report.paneId)
+      if (message.report.type === 'shellExited') forget(message.report.paneId)
+      if (message.report.type === 'shellFailedToStart') failedToStart(message.report.paneId, message.report.reason)
       emit(message.report)
     }
+  }
+
+  // For a fresh Shell started in a Failed Pane the window shows.
+  function rememberSize (paneId: PaneId, size: TerminalSize) {
+    const start = starts.get(paneId)
+    if (start) start.size = size
+  }
+
+  function forget (paneId: PaneId) {
+    panes.delete(paneId)
+    starts.delete(paneId)
+  }
+
+  // The Pane has no Shell. The window showing it, if any, shows why below what it showed, as a window that shows it
+  // later does.
+  function failedToStart (paneId: PaneId, reason: string) {
+    const start = starts.get(paneId)
+    if (!start) return
+    const block = options.failedToStartBlock({ shell: start.shell, workingDirectory: start.workingDirectory, reason })
+    start.shownBefore = `${start.shownBefore ?? ''}${block}`
+    const pane = panes.get(paneId)
+    const window = pane?.state === 'attached' ? pane.window : undefined
+    window?.paneData(paneId, block)
+    panes.set(paneId, { state: 'failed', window })
   }
 
   // The window shows the Pane from now: Blind Spot sends its output here, held or replayed output first.
@@ -223,14 +274,16 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   // the fresh Shells, tried until one is reached; the fresh Shells' messages wait for it. Each window keeps what the lost
   // Shells printed, marked off as a restored Pane's output is, and follows the fresh Shell the core starts in each Pane
   // it showed. Should the connection alone have broken, the Blind Spot reached again ends each Shell a fresh one takes
-  // the place of.
+  // the place of. A Pane whose Shell failed to start had none to lose, and stays as it is.
   async function lost () {
     socket = undefined
-    options.blindSpotLost(panes.size)
+    const failed = [...panes].filter(([, pane]) => pane.state === 'failed')
+    options.blindSpotLost(panes.size - failed.length)
     const attached = [...panes].flatMap(([paneId, pane]) =>
       pane.state === 'attached' ? [{ paneId, window: pane.window }] : []
     )
     panes.clear()
+    for (const [paneId, pane] of failed) panes.set(paneId, pane)
     for (const settle of [...attaching.values(), ...scrollbackReports.values()]) settle()
     attaching.clear()
     scrollbackReports.clear()
@@ -254,27 +307,40 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     shellsFromBefore: () => fromBefore,
     savedScrollback: () => saved,
     blindSpotBuild: () => blindSpotBuild,
+    // A Pane whose Shell failed to start keeps what its window showed, the fresh Shell's output following it there, at
+    // the window's size.
     start (paneId, { workingDirectory, shell = options.loginShell }) {
+      const pane = panes.get(paneId)
+      const failed = pane?.state === 'failed' ? pane : undefined
+      const { shownBefore, size } = starts.get(paneId) ?? {}
+      const restoredOutput = failed ? shownBefore : options.restoredOutput(paneId)
+      starts.set(paneId, { shell, workingDirectory, shownBefore: restoredOutput, size })
       panes.set(paneId, { state: 'awaited' })
-      send({
-        type: 'start',
-        paneId,
-        workingDirectory,
-        shell,
-        scrollbackLines: options.scrollbackLines(),
-        restoredOutput: options.restoredOutput(paneId),
-      })
+      send({ type: 'start', paneId, workingDirectory, shell, scrollbackLines: options.scrollbackLines(), restoredOutput })
+      if (!failed?.window) return
+      if (size) send({ type: 'resize', paneId, ...size })
+      attachTo(failed.window, paneId)
     },
+    // A Pane whose Shell failed to start has none to stop.
     stop (paneId) {
+      if (panes.get(paneId)?.state === 'failed') return forget(paneId)
       send({ type: 'stop', paneId })
     },
     subscribe (listener) {
       listeners.push(listener)
     },
-    attach (window, paneId, { cols, rows }) {
-      const restored = panes.get(paneId)?.state === 'windowless' ? undefined : options.restoredOutput(paneId)
-      if (restored !== undefined) window.paneData(paneId, restored)
-      send({ type: 'resize', paneId, cols, rows })
+    // A Pane whose Shell failed to start has nothing more to show.
+    attach (window, paneId, size) {
+      const pane = panes.get(paneId)
+      const start = starts.get(paneId)
+      rememberSize(paneId, size)
+      const shownBefore = start ? start.shownBefore : options.restoredOutput(paneId)
+      if (pane?.state !== 'windowless' && shownBefore !== undefined) window.paneData(paneId, shownBefore)
+      if (pane?.state === 'failed') {
+        panes.set(paneId, { state: 'failed', window })
+        return Promise.resolve()
+      }
+      send({ type: 'resize', paneId, ...size })
       return attachTo(window, paneId)
     },
     report (window, report) {
@@ -283,7 +349,8 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
       else emit(report)
     },
     windowClosed (window) {
-      for (const [paneId] of panes) {
+      for (const [paneId, pane] of panes) {
+        if (pane.state === 'failed' && pane.window === window) panes.set(paneId, { state: 'failed' })
         if (!shows(window, paneId)) continue
         panes.set(paneId, { state: 'windowless' })
         send({ type: 'windowClosed', paneId })
@@ -307,8 +374,9 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     write (paneId, data) {
       send({ type: 'write', paneId, data })
     },
-    resize (paneId, { cols, rows }) {
-      send({ type: 'resize', paneId, cols, rows })
+    resize (paneId, size) {
+      rememberSize(paneId, size)
+      send({ type: 'resize', paneId, ...size })
     },
     clearScreen (paneId) {
       send({ type: 'clearScreen', paneId })

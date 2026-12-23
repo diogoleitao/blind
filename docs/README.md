@@ -15,7 +15,7 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 - [Sessions](features/sessions.md): one Session per project, named or not, cycled through in the Session Switcher, closed and reopened, or deleted.
 - [Shells that outlive the app](features/shells-outlive-the-app.md): quit blind and every program keeps running, held by Blind Spot, except in a Session with neither a name nor a Root directory.
 - [Restore](features/restore.md): every Session comes back with its Tabs, splits, working directories and scrollback.
-- [Tabs and Panes](features/tabs-and-panes.md): Tabs, nested splits, titles, start directories and closing.
+- [Tabs and Panes](features/tabs-and-panes.md): Tabs, nested splits, titles, start directories, Shells that fail to start, and closing.
 - [Hidden Tabs](features/hidden-tabs.md): take a Tab out of the Tab bar without closing it.
 - [Command Palette](features/command-palette.md): search every Session, Tab, Pane, Workflow and action with `Cmd+K`, and change settings with Open Settings, `Cmd+,`.
 - [Workflows](features/workflows.md): start a fixed list of Steps you set up for something you do regularly, filling in values as it starts, and create one from an example, import one, or open one for editing.

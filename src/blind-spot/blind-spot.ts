@@ -24,6 +24,16 @@ export interface ShellStart {
   rows: number;
 }
 
+// A Shell that failed to start, for the log: its Pane, what it was started with, how many Shells Blind Spot ran then, and
+// why it failed.
+export interface ShellStartFailure {
+  paneId: PaneId;
+  shell: string;
+  workingDirectory: string;
+  runningShells: number;
+  reason: string;
+}
+
 // Why Blind Spot has nothing left to do: an app asked for every Shell to end, no app is connected and no Shell runs, or
 // the app that started it didn't connect within the first-connection wait.
 export type EndReason = 'shutdown' | 'idle' | 'no app connected in time'
@@ -35,6 +45,8 @@ export interface BlindSpotDependencies {
   workingDirectoryOf(pid: number): Promise<string | undefined>;
   // The program in the Shell's foreground, or undefined while the Shell itself is, idle at a prompt.
   runningProgramOf(pid: number): Promise<string | undefined>;
+  // Logs a Shell that failed to start.
+  shellFailedToStart(failure: ShellStartFailure): void;
   // Keeps what Blind Spot keeps for the next app where a launching app finds it, even once Blind Spot is gone, e.g.
   // once it ended with no Shell left, or after an OS restart.
   save(kept: KeptForNextApp): void;
@@ -204,16 +216,30 @@ export function createBlindSpot (dependencies: BlindSpotDependencies): BlindSpot
     running.headless.watch(true)
   }
 
+  // The Shell's node-pty error names the step that failed and its errno.
+  function startFailed (paneId: PaneId, shell: string, workingDirectory: string, error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error)
+    dependencies.shellFailedToStart({ paneId, shell, workingDirectory, runningShells: shells.size, reason })
+    send({ type: 'report', report: { type: 'shellFailedToStart', paneId, reason } })
+  }
+
   // With no app connected, it starts with no window to wait for. A Shell already in the Pane, which an app that lost
-  // touch with Blind Spot counts as gone, ends.
+  // touch with Blind Spot counts as gone, ends, unheard of. A Shell that fails to start leaves nothing of the Pane here,
+  // which the app is told of; every other Shell runs on.
   function start ({ paneId, workingDirectory, shell, scrollbackLines, restoredOutput }: Extract<AppMessage, { type: 'start' }>) {
     const replaced = shells.get(paneId)
     if (replaced) {
       cancelScrollbackReport(replaced)
+      shells.delete(paneId)
       replaced.pty.kill()
       replaced.headless.dispose()
     }
-    const pty = dependencies.spawnShell({ shell, workingDirectory, ...startingSize })
+    let pty: Pty
+    try {
+      pty = dependencies.spawnShell({ shell, workingDirectory, ...startingSize })
+    } catch (error) {
+      return startFailed(paneId, shell, workingDirectory, error)
+    }
     const headless = createHeadlessPane({
       ...startingSize,
       scrollbackLines,

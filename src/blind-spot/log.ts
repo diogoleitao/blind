@@ -5,7 +5,7 @@ import { constants } from 'node:os'
 import { format, inspect } from 'node:util'
 import type { Build } from '../core/ports'
 import { timestampOf } from '../core/timestamp'
-import type { EndReason } from './blind-spot'
+import type { EndReason, ShellStartFailure } from './blind-spot'
 
 // The signals Blind Spot ends on, each named in its end line.
 export const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
@@ -33,6 +33,13 @@ export function createLog ({ console, now, exit }: { console: Console; now: () =
     started ({ pid, build, protocolVersion }: { pid: number; build: Build; protocolVersion: number }) {
       const { version, commit, dev } = build
       console.log(`Blind Spot started: pid=${pid} build=${version} ${commit}${dev ? ' dev' : ''} protocol=${protocolVersion}`)
+    },
+    // `fds` is how many files Blind Spot's process has open, which with `runningShells` tells running out of ptys or
+    // files from any other cause.
+    shellFailedToStart ({ paneId, shell, workingDirectory, runningShells, fds, reason }: ShellStartFailure & { fds: number }) {
+      console.error(
+        `Shell failed to start: pane=${paneId} shell=${shell} cwd=${workingDirectory} shells=${runningShells} fds=${fds}: ${reason}`
+      )
     },
     // Writes why Blind Spot ended, then exits: with 1 for an error, with 128 and the signal's number for a signal, as a
     // shell reports it, and otherwise with 0.

@@ -63,6 +63,8 @@ export function createFakeShellHost ({ fromBefore = [], saved = {}, blindSpotBui
       emit({ type: 'programStatus', paneId, report }),
     reportScrollback: (paneId: PaneId, scrollback: string) => emit({ type: 'scrollback', paneId, scrollback }),
     exit: (paneId: PaneId) => emit({ type: 'shellExited', paneId }),
+    failToStart: (paneId: PaneId, reason = 'posix_openpt failed: Device not configured') =>
+      emit({ type: 'shellFailedToStart', paneId, reason }),
     changeWorkingDirectory: (paneId: PaneId, workingDirectory: string) =>
       emit({ type: 'workingDirectoryChanged', paneId, workingDirectory }),
     changeRunningProgram: (paneId: PaneId, runningProgram: string | undefined) =>

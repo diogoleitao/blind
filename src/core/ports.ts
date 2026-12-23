@@ -3,6 +3,9 @@ import type { CoreState, PaneId } from './state'
 
 export type ShellEvent =
   | { type: 'shellExited'; paneId: PaneId }
+  // The Pane's Shell couldn't be started, for the reason given, e.g. node-pty's error naming the step that failed and
+  // its errno. Only ever in answer to the app starting one, so always heard at once.
+  | { type: 'shellFailedToStart'; paneId: PaneId; reason: string }
   | { type: 'workingDirectoryChanged'; paneId: PaneId; workingDirectory: string }
   // `runningProgram` is undefined while the Shell is idle at a prompt.
   | { type: 'runningProgramChanged'; paneId: PaneId; runningProgram: string | undefined }
@@ -23,7 +26,10 @@ export type ShellEvent =
 
 // What a Pane whose Shell runs on reports besides its output and its scrollback: how its Shell changed, and what of its
 // program's asks for the user's attention. A Shell can miss these while no app is there, for the next to take.
-export type PaneReport = Exclude<ShellEvent, { type: 'shellExited' | 'shellsLost' | 'output' | 'scrollback' }>
+export type PaneReport = Exclude<
+  ShellEvent,
+  { type: 'shellExited' | 'shellFailedToStart' | 'shellsLost' | 'output' | 'scrollback' }
+>
 
 // A Shell the app started before it last quit that ran on once it was gone, with what its Pane reported meanwhile, in
 // order. One that has exited since leaves its Pane for a fresh Shell, which follows what it reported, such as its last

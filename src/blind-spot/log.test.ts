@@ -64,6 +64,24 @@ describe("Blind Spot's log", () => {
     ])
   })
 
+  it("writes a Shell that failed to start: its Pane, shell and working directory, Blind Spot's Shells and fds, then why", () => {
+    vi.stubEnv('TZ', 'UTC')
+    const { log, written } = createWorld()
+
+    log.shellFailedToStart({
+      paneId: 'pane-12',
+      shell: '/bin/zsh',
+      workingDirectory: '/Users/me/api',
+      runningShells: 7,
+      fds: 213,
+      reason: 'posix_openpt failed: Device not configured',
+    })
+
+    expect(written).toEqual([
+      '2026-12-23T11:49:14.212+00:00 Shell failed to start: pane=pane-12 shell=/bin/zsh cwd=/Users/me/api shells=7 fds=213: posix_openpt failed: Device not configured\n',
+    ])
+  })
+
   it.each([
     ['shutdown', 0],
     ['idle', 0],

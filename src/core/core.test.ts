@@ -2887,6 +2887,89 @@ describe('a Shell exiting', () => {
   })
 })
 
+describe('a Failed Pane', () => {
+  it('stays in its Tab, in an Open Session as in a Closed one', () => {
+    const { core, shellHost, tabId, left } = startWithThreePanes()
+    const closed = startWithClosedSession()
+
+    shellHost.failToStart(left)
+    closed.shellHost.failToStart(closed.left)
+
+    expect(tabView(core, tabId).panes.map(({ paneId }) => paneId)).toContain(left)
+    expect(sessionWithPane(closed.core.state(), closed.left)).toMatchObject({ id: closed.sessionId, status: 'closed' })
+  })
+
+  it('raises Activity, cleared as it becomes the Current Pane', () => {
+    const { core, shellHost, tabId, left } = startWithThreePanes()
+
+    shellHost.failToStart(left)
+    expect(tabView(core, tabId).activity).toBe(true)
+
+    focusPane(core, left)
+    expect(tabView(core, tabId).activity).toBe(false)
+  })
+
+  it("starts its Shell again on Enter, with the shell program setting as it is and the Pane's working directory", () => {
+    const { core, shellHost, left } = startWithThreePanes()
+    shellHost.changeWorkingDirectory(left, '/Users/me/api')
+    shellHost.failToStart(left)
+    core.settingsChanged('{ "shell": { "program": "/bin/fish" } }')
+    shellHost.started.length = 0
+
+    core.paneTyped(left, 'ls')
+    expect(shellHost.started).toEqual([])
+    core.paneTyped(left, 'x\r')
+
+    expect(shellHost.started).toEqual([{ paneId: left, workingDirectory: '/Users/me/api', shell: '/bin/fish' }])
+    expect(shellHost.written).toEqual([])
+    core.paneTyped(left, 'ls')
+    expect(shellHost.written).toEqual([{ paneId: left, data: 'ls' }])
+  })
+
+  it('has no running Shell, so what it would report and typing that is not Enter reach nothing', () => {
+    const { core, shellHost, left } = startWithThreePanes()
+    shellHost.failToStart(left)
+
+    shellHost.changeRunningProgram(left, 'vim')
+    core.paneTyped(left, 'q')
+
+    expect(panesIn(core.state()).find((pane) => pane.id === left)?.runningProgram).toBeUndefined()
+    expect(shellHost.written).toEqual([])
+    expect(shellHost.started.filter(({ paneId }) => paneId === left)).toHaveLength(1)
+  })
+
+  it('gets a fresh Shell when the Shells are lost', () => {
+    const { shellHost, left } = startWithThreePanes()
+    shellHost.failToStart(left)
+    shellHost.started.length = 0
+
+    shellHost.lose()
+
+    expect(shellHost.started.map(({ paneId }) => paneId)).toContain(left)
+  })
+
+  it('gets a fresh Shell when its Closed Session reopens', () => {
+    const { core, shellHost, sessionId, left } = startWithClosedSession()
+    shellHost.failToStart(left)
+    shellHost.started.length = 0
+
+    reopenSession(core, sessionId)
+
+    expect(shellHost.started.map(({ paneId }) => paneId)).toContain(left)
+  })
+
+  it('is saved as any other Pane is, and gets a fresh Shell on Restore', () => {
+    const before = startWithThreePanes()
+    const saved = before.core.state()
+    before.shellHost.failToStart(before.left)
+
+    const after = startCore(before.stateStore)
+
+    expect(after.core.state()).toEqual(saved)
+    expect(after.shellHost.started.map(({ paneId }) => paneId)).toContain(before.left)
+  })
+})
+
 describe('Restore', () => {
   // An `api` Session with two Tabs, the first split in two, and an Unnamed Session, each Pane somewhere of its own.
   function startWithWork () {
@@ -7934,6 +8017,42 @@ describe('Workflows', () => {
       shellHost.print(pane)
       clock.advance(1_000)
 
+      expect(shellHost.written).toEqual([])
+    })
+  })
+
+  describe('on a Failed Pane', () => {
+    it('stops a Workflow whose Step waits on a Pane whose Shell fails to start, naming it and its Step in a Banner', () => {
+      const { core, shellHost, clock, windowMessages, sessionId } = startWithWorkflows(
+        undefined,
+        workflowFile('Test', 'npm test')
+      )
+      startWorkflow(core, 'Test')
+      const pane = newestPane(core)
+
+      shellHost.failToStart(pane)
+
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'Test stopped at Step 1' } },
+      ])
+      clock.advance(60_000)
+      expect(shellHost.written).toEqual([])
+      expect(shellHost.started.filter(({ paneId }) => paneId === pane)).toHaveLength(1)
+    })
+
+    it('stops one started in a Tab whose focused Pane is a Failed Pane, typing nothing into it', () => {
+      const { core, shellHost, clock, windowMessages, sessionId, firstPane } = startWithWorkflows(
+        '{ "workflow": { "tab": "current" } }',
+        workflowFile('Test', 'npm test')
+      )
+      shellHost.failToStart(firstPane)
+
+      startWorkflow(core, 'Test')
+      clock.advance(1_000)
+
+      expect(toldWindows(windowMessages)).toEqual([
+        { sessionId, message: { type: 'showBanner', text: 'Test stopped at Step 1' } },
+      ])
       expect(shellHost.written).toEqual([])
     })
   })

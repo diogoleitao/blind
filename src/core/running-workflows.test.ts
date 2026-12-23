@@ -10,11 +10,12 @@ import {
 import type { Step, Workflow } from './workflows'
 
 // What the fake source reports: the time, each open Tab's focused Pane, and each open Pane's running program and the
-// Program Title Rename Tab would suggest from it. Tests change it between inputs, as core's state changes.
+// Program Title Rename Tab would suggest from it, or that it's a Failed Pane. Tests change it between inputs, as core's
+// state changes.
 interface World {
   now: number;
   tabs: Record<string, { focusedPaneId: string }>;
-  panes: Record<string, { runningProgram?: string; suggestedProgramTitle?: string }>;
+  panes: Record<string, { runningProgram?: string; suggestedProgramTitle?: string; failed?: true }>;
 }
 
 // A source reading the world as it is at each call.
@@ -148,11 +149,11 @@ describe('runningWorkflowsAfter', () => {
       run.advanceTo(29_999)
       expect(run.actions).toEqual([])
       run.advanceTo(30_000)
-      expect(run.actions).toEqual([{ type: 'timedOut', workflow: 'Test', step: 1 }])
+      expect(run.actions).toEqual([{ type: 'stopped', workflow: 'Test', step: 1 }])
       run.feed({ type: 'output', paneId: 'pane-1' })
       run.advanceTo(31_000)
 
-      expect(run.actions).toEqual([{ type: 'timedOut', workflow: 'Test', step: 1 }])
+      expect(run.actions).toEqual([{ type: 'stopped', workflow: 'Test', step: 1 }])
       expect(run.running()).toBe(0)
       expect(run.wakeAt()).toBeUndefined()
     })
@@ -171,7 +172,51 @@ describe('runningWorkflowsAfter', () => {
         run.feed({ type: 'output', paneId: 'pane-1' })
       }
 
-      expect(run.actions).toEqual([typed('pane-1', 'npm ci\r'), { type: 'timedOut', workflow: 'Build', step: 2 }])
+      expect(run.actions).toEqual([typed('pane-1', 'npm ci\r'), { type: 'stopped', workflow: 'Build', step: 2 }])
+    })
+  })
+
+  describe('a Failed Pane', () => {
+    it('stops a Workflow at once when the Pane its Step waits on fails to start its Shell, naming it and its Step', () => {
+      const world = oneTab()
+      const run = runner(world)
+      run.feed(start(workflowOf('Test', { type: 'npm test' })))
+
+      world.panes['pane-1'] = { failed: true }
+      run.feed({ type: 'shellFailedToStart', paneId: 'pane-1' })
+
+      expect(run.actions).toEqual([{ type: 'stopped', workflow: 'Test', step: 1 }])
+      expect(run.running()).toBe(0)
+      expect(run.wakeAt()).toBeUndefined()
+    })
+
+    it('leaves a Workflow waiting on another Pane running', () => {
+      const world = oneTab()
+      world.tabs['tab-2'] = { focusedPaneId: 'pane-2' }
+      world.panes['pane-2'] = {}
+      const run = runner(world)
+      run.feed(start(workflowOf('Test', { type: 'npm test' })))
+
+      world.panes['pane-2'] = { failed: true }
+      run.feed({ type: 'shellFailedToStart', paneId: 'pane-2' })
+
+      expect(run.actions).toEqual([])
+      expect(run.running()).toBe(1)
+    })
+
+    it.each([
+      ['Type', { type: 'npm test' }],
+      ['Action', { action: 'renameTab', text: 'tests' }],
+    ] as const)('stops a Workflow whose %s Step begins on a Failed Pane, never acting on it', (_kind, step) => {
+      const world = oneTab()
+      world.now = 1_000
+      world.panes['pane-1'] = { failed: true }
+      const run = runner(world)
+
+      run.feed(start(workflowOf('Test', step), { inNewTab: false }))
+
+      expect(run.actions).toEqual([{ type: 'stopped', workflow: 'Test', step: 1 }])
+      expect(run.running()).toBe(0)
     })
   })
 
@@ -270,7 +315,7 @@ describe('runningWorkflowsAfter', () => {
       expect(run.actions).toEqual([])
       run.advanceTo(30_000)
 
-      expect(run.actions).toEqual([{ type: 'timedOut', workflow: 'Edit', step: 1 }])
+      expect(run.actions).toEqual([{ type: 'stopped', workflow: 'Edit', step: 1 }])
       expect(run.running()).toBe(0)
     })
   })

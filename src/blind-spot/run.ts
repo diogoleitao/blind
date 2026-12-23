@@ -1,7 +1,7 @@
 // Runs Blind Spot once its log is set up: holds the Shells and serves the app on the socket, keeping what it keeps for
 // the next app in the file given.
 import { execFile } from 'node:child_process'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { promisify } from 'node:util'
 import { build } from '../shared/build'
@@ -47,6 +47,7 @@ export async function runBlindSpot ({ log, socketPath, keptFile }: { log: Log; s
     spawnShell,
     workingDirectoryOf,
     runningProgramOf,
+    shellFailedToStart: (failure) => log.shellFailedToStart({ ...failure, fds: readdirSync('/dev/fd').length }),
     // Gone once an app has taken it all.
     save: (kept) => {
       if (Object.keys(kept.scrollback).length === 0 && kept.exited.length === 0) rmSync(keptFile, { force: true })

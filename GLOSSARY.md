@@ -26,8 +26,12 @@ Making a Tab a Hidden Tab. Unlike closing it, nothing ends.
 _Avoid_: Close, minimise, archive, stash
 
 **Pane**:
-A rectangular region of a Tab that hosts one Shell. Panes come from splitting another Pane vertically or horizontally, and splits nest without limit.
+A rectangular region of a Tab that hosts one Shell, or none while it is a Failed Pane. Panes come from splitting another Pane vertically or horizontally, and splits nest without limit.
 _Avoid_: Split, Session (iTerm2's meaning)
+
+**Failed Pane**:
+A Pane whose Shell failed to start. It shows why, and it starts its Shell again when the user presses Enter in it.
+_Avoid_: Dead Pane, Empty Pane, Broken Pane
 
 **Shell**:
 The process running inside a Pane. It keeps running after the app quits, unless the user has chosen for quitting to end it, until its Pane or Tab is closed, its Session is deleted, or the OS restarts.
@@ -125,7 +129,7 @@ _Avoid_: Dashboard, Session list, picker
 ### Attention
 
 **Activity**:
-A Pane's standing request for the user's attention, raised when the program in its Shell asks for it and cleared when the Pane becomes the Current Pane or the program says it no longer needs the user. A Tab or Session has Activity while any of its Panes does.
+A Pane's standing request for the user's attention, raised when the program in its Shell asks for it, or when its Shell fails to start, and cleared when the Pane becomes the Current Pane or the program says it no longer needs the user. A Tab or Session has Activity while any of its Panes does.
 _Avoid_: Unread, alert, output
 
 **Activity Sidebar**:

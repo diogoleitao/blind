@@ -368,6 +368,9 @@ export interface Core {
   deleteConfirmed(sessionId: SessionId): void;
   // Closes the Pane and stops its Shell, as Close Pane does without asking.
   closePaneConfirmed(paneId: PaneId): void;
+  // The user typed into the Pane's terminal, which goes to its Shell. In a Failed Pane, typing that holds Enter starts
+  // its Shell again, in its working directory with the shell setting's program, and anything else is dropped.
+  paneTyped(paneId: PaneId, data: string): void;
   // Runs the action the key is bound to on the Session whose window it was pressed in, answering whether one was, so
   // the Pane's terminal gets the key only when none was. Cmd and the key left of 1 always work the Session Switcher.
   keyPressed(sessionId: SessionId, keyPress: KeyPress): boolean;
@@ -414,6 +417,9 @@ export function createCore ({
   // The Panes whose Shell is running: started, or kept running from before the app last quit, and neither stopped nor
   // exited. Not part of the snapshot: the ShellHost says which Shells outlived the app.
   const runningShells = new Set<PaneId>()
+  // The Failed Panes: those whose Shell failed to start and hasn't been started since. Not part of the snapshot: Restore
+  // starts a fresh Shell in every Pane.
+  const failedPanes = new Set<PaneId>()
   // Set while the app, launching, takes what its Panes reported while it was gone.
   let takingMissedReports = false
   let settings: Settings = defaultSettings
@@ -464,7 +470,13 @@ export function createCore ({
     },
     pane (paneId) {
       const pane = findPane(paneId)
-      return pane && { runningProgram: pane.runningProgram, suggestedProgramTitle: programTitleSuggestedFrom(pane) }
+      return (
+        pane && {
+          runningProgram: pane.runningProgram,
+          suggestedProgramTitle: programTitleSuggestedFrom(pane),
+          ...(failedPanes.has(paneId) ? { failed: true as const } : {}),
+        }
+      )
     },
   }
   // The Workflow waiting for the user to confirm it runs in the Current Tab, in that Tab, with its values; absent
@@ -775,10 +787,15 @@ export function createCore ({
     return tab.panes.some((pane) => thinking.has(pane.id)) ? { thinking: true as const } : {}
   }
 
-  // Only a Pane whose Shell is running, in an Open or a Closed Session, and that isn't the Current Pane gets Activity: a
-  // stopped Shell can still report on its way out.
+  // Only a Pane whose Shell is running, in an Open or a Closed Session, and that isn't the Current Pane gets Activity
+  // from what its Shell reports: a stopped Shell can still report on its way out.
   function canRaiseActivity (paneId: PaneId) {
-    return runningShells.has(paneId) && findSessionWithPane(paneId) !== undefined && paneId !== currentPaneId()
+    return runningShells.has(paneId) && canHoldActivity(paneId)
+  }
+
+  // A Pane in an Open or a Closed Session that isn't the Current Pane, as a Failed Pane, which has no Shell, can be.
+  function canHoldActivity (paneId: PaneId) {
+    return findSessionWithPane(paneId) !== undefined && paneId !== currentPaneId()
   }
 
   // A Pane left with no reason for Activity has none. A Pane gaining Activity plays the Activity sound.
@@ -1024,15 +1041,29 @@ export function createCore ({
     return directory.split('/').filter(Boolean).at(-1) ?? '/'
   }
 
-  // Runs the shell setting's program, so a change to it reaches only the Shells started after it.
+  // Runs the shell setting's program, so a change to it reaches only the Shells started after it. A Failed Pane is one
+  // no longer.
   function startShell ({ id, workingDirectory }: Pane) {
     shellHost.start(id, { workingDirectory, shell: settings.shell.program })
     runningShells.add(id)
+    failedPanes.delete(id)
   }
 
+  // A Failed Pane has no Shell to stop, but the ShellHost forgets it.
   function stopShell (paneId: PaneId) {
     shellHost.stop(paneId)
     runningShells.delete(paneId)
+    failedPanes.delete(paneId)
+  }
+
+  // Whether the Pane has a Shell running, or is a Failed Pane, either of which closing it stops.
+  function hasShellToStop (paneId: PaneId) {
+    return runningShells.has(paneId) || failedPanes.has(paneId)
+  }
+
+  // The Pane with no running program, nor the Program Title that program set.
+  function withoutProgram ({ runningProgram: _stopped, programTitle: _gone, ...pane }: Pane): Pane {
+    return pane
   }
 
   // A new Pane whose Shell starts in `workingDirectory`.
@@ -1051,7 +1082,7 @@ export function createCore ({
         ...tab,
         panes: tab.panes.map((pane) => {
           if (runningShells.has(pane.id)) return pane
-          const { runningProgram: _stopped, programTitle: _gone, ...fresh } = pane
+          const fresh = withoutProgram(pane)
           startShell(fresh)
           return fresh
         }),
@@ -1256,7 +1287,7 @@ export function createCore ({
   function deleteSession (session: Session) {
     const wasCurrent = removeSessions([session])
     for (const paneId of paneIdsOf(session)) {
-      if (runningShells.has(paneId)) stopShell(paneId)
+      if (hasShellToStop(paneId)) stopShell(paneId)
     }
     if (session.status !== 'open') return
     emit({ type: 'closeWindow', sessionId: session.id })
@@ -1292,7 +1323,7 @@ export function createCore ({
     const deleted = sessionsDeletedOnQuit()
     const wasCurrent = removeSessions(deleted)
     for (const paneId of deleted.flatMap(paneIdsOf)) {
-      if (runningShells.has(paneId)) stopShell(paneId)
+      if (hasShellToStop(paneId)) stopShell(paneId)
     }
     if (wasCurrent) setState({ ...state, currentSessionId: mostRecentlyUsedOpenSession()?.id })
   }
@@ -1816,11 +1847,25 @@ export function createCore ({
     if (wasRunning && findSessionWithPane(paneId)?.status === 'open') removePaneFromSession(paneId)
   }
 
+  // The Pane becomes a Failed Pane, in an Open Session as in a Closed one: it stays where it is, running nothing, until
+  // the user's Enter in it starts its Shell again. It raises Activity as a notification does, and a Workflow waiting on
+  // it stops. A Pane whose Shell was stopped meanwhile, e.g. as it closed, is left alone.
+  function shellFailedToStart (paneId: PaneId) {
+    if (!runningShells.delete(paneId)) return
+    failedPanes.add(paneId)
+    forgetThinking((other) => other === paneId)
+    const pane = findPane(paneId)
+    if (pane && (pane.runningProgram !== undefined || pane.programTitle !== undefined)) updatePane(paneId, withoutProgram)
+    if (canHoldActivity(paneId)) updatePaneActivity(paneId, (activity) => ({ ...activity, notified: true }))
+    changeRunningWorkflows({ type: 'shellFailedToStart', paneId })
+  }
+
   // A Closed Session's Shells keep running and reporting as an Open Session's do. A stopped Shell can still report on
   // its way out, which changes nothing.
   function shellEventReceived (event: ShellEvent) {
     if (event.type === 'shellsLost') return shellsLost()
     if (event.type === 'shellExited') return shellExited(event.paneId)
+    if (event.type === 'shellFailedToStart') return shellFailedToStart(event.paneId)
     if (event.type === 'notification') return notificationReceived(event.paneId)
     if (event.type === 'programStatus') return programStatusReported(event.paneId, event.report)
     if (event.type === 'scrollback') return scrollbackReported(event.paneId, event.scrollback)
@@ -1923,7 +1968,7 @@ export function createCore ({
         if (tab) runActionStep(action.action, tab, action.text)
         return changeRunningWorkflows({ type: 'actionTaken', id: action.id })
       }
-      case 'timedOut': {
+      case 'stopped': {
         const sessionId = state.currentSessionId
         if (sessionId === undefined) return
         return sendToWindow(sessionId, { type: 'showBanner', text: workflowStoppedBannerText(action.workflow, action.step) })
@@ -2397,6 +2442,12 @@ export function createCore ({
     closePaneConfirmed: command((paneId) => {
       if (findPane(paneId)) closePaneNow(paneId)
     }),
+    // Not a command, so that typing keeps a run of Session cycling going.
+    paneTyped (paneId, data) {
+      if (!failedPanes.has(paneId)) return shellHost.write(paneId, data)
+      const pane = findPane(paneId)
+      if (pane && data.includes('\r')) startShell(pane)
+    },
     // Not a command itself, so that cycling Sessions by shortcut keeps its run of presses going.
     keyPressed (sessionId, keyPress) {
       if (isSessionCycleKey(keyPress)) {
