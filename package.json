@@ -36,7 +36,7 @@
     "neostandard": "^0.14.2",
     "node-addon-api": "^8.9.2",
     "node-gyp": "^13.2.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
