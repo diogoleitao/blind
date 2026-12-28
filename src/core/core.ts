@@ -1623,6 +1623,11 @@ export function createCore ({
     })
   }
 
+  // The Tabs the Command Palette's `tt ` and `hh ` list from, as the commandPalette.tabSearchScope setting scopes them.
+  function tabsInTabSearchScope () {
+    return tabsInScope(settings.commandPalette.tabSearchScope)
+  }
+
   // Whether the Tab is the Current Tab: the focused Tab of the Current Session.
   function isCurrentTab (session: Session, tab: Tab) {
     return session.id === state.currentSessionId && tab.id === session.focusedTabId
@@ -1686,7 +1691,8 @@ export function createCore ({
   // offered.
   const paletteScopes: Record<string, (search: string) => PaletteResult[]> = {
     'ss ': searchSessions,
-    'tt ': (search) => searchResults(tabResults(tabsInScope(settings.commandPalette.tabSearchScope)), search),
+    'tt ': (search) => searchResults(tabResults(tabsInTabSearchScope()), search),
+    'hh ': (search) => searchResults(tabResults(tabsInTabSearchScope().filter(({ tab }) => tab.hidden)), search),
     'pp ': (search) => searchResults(paneResults(tabsInScope(settings.commandPalette.paneSearchScope)), search),
     'wf ': (search) => searchResults(workflowResults(), search),
   }
@@ -2243,7 +2249,7 @@ export function createCore ({
   // Each lists the results that match the text, in the order they're offered.
   const paletteSearches: PaletteSearches = {
     // Every Session, Open and Closed, the Tabs and Panes of Open Sessions, and every App Action it offers. `ss `, `tt `,
-    // `pp ` and `wf ` narrow it to Sessions, Tabs, Panes or Workflows.
+    // `hh `, `pp ` and `wf ` narrow it to Sessions, Tabs, Hidden Tabs, Panes or Workflows.
     everything: (_search, text) => searchPalette(text),
     // The built-in Themes, the Default Theme first, then the Theme files' by name.
     themes: (_search, text) => {

@@ -24,7 +24,7 @@ Hold Cmd and press `` ` `` (`§` on an ISO keyboard) to open the Session Switche
 
 ## 5. Jump with the Command Palette
 
-With more than a few Sessions, jumping is quicker than cycling. Press `Cmd+K` and type part of a Session's name. Start the query with `ss` to search only Sessions, Open Sessions listed before Closed ones. See [Searching only Sessions, Tabs or Panes](../features/command-palette.md#searching-only-sessions-tabs-or-panes).
+With more than a few Sessions, jumping is quicker than cycling. Press `Cmd+K` and type part of a Session's name. Start the query with `ss` to search only Sessions, Open Sessions listed before Closed ones. See [Searching only Sessions, Tabs, Hidden Tabs, Panes or Workflows](../features/command-palette.md#searching-only-sessions-tabs-hidden-tabs-panes-or-workflows).
 
 The [Menu Bar Icon](../features/menu-bar-icon.md) lists every Session too, one click away.
 

@@ -5229,6 +5229,17 @@ describe('the Command Palette', () => {
     return { ...started, web, api, old, unnamed }
   }
 
+  // The palette Sessions with two Hidden Tabs: web's vim, and api's api, api keeping a new Tab shown.
+  function startWithHiddenPaletteTabs () {
+    const started = startWithPaletteSessions()
+    const { core, web, api } = started
+    runAppAction(core, 'hideTab', web)
+    runAppAction(core, 'newTab', api)
+    runAppAction(core, 'focusTab1', api)
+    runAppAction(core, 'hideTab', api)
+    return started
+  }
+
   it('narrows to every Session with `ss `, the Open ones in cycle order and then the Closed ones, marking them', () => {
     const { core, web, api, old } = startWithPaletteSessions()
 
@@ -5331,6 +5342,21 @@ describe('the Command Palette', () => {
       choosePaletteResult(core, searchPalette(core, 'tt ')[row])
       expect(focusedTabId(core)).toBe(tab.id)
     }
+  })
+
+  it('narrows to the Hidden Tabs of Open Sessions with `hh `, by their titles, Session by Session in cycle order', () => {
+    const { core } = startWithHiddenPaletteTabs()
+
+    expect(searchPalette(core, 'hh ')).toEqual([
+      paletteRow({ label: 'api', detail: 'api', kind: 'Tab', hiddenTab: true }),
+      paletteRow({ label: 'vim', detail: 'web', kind: 'Tab', hiddenTab: true }),
+    ])
+    expect(summarize(searchPalette(core, 'hh v'))).toEqual(['tab vim'])
+
+    const vim = core.state().sessions[0].tabs[1]
+    choosePaletteResult(core, searchPalette(core, 'hh vim')[0])
+    expect(focusedTabId(core)).toBe(vim.id)
+    expect(summarize(searchPalette(core, 'hh '))).toEqual(['tab api'])
   })
 
   it('narrows to the Panes of Open Sessions with `pp `, by running program or folder name, with their directories', () => {
@@ -5701,6 +5727,17 @@ describe('the Command Palette', () => {
       expect(summarize(searchPalette(core, 'tt '))).toEqual(['tab web', 'tab vim'])
       expect(summarize(searchPalette(core, 'tt v'))).toEqual(['tab vim'])
       expect(summarize(searchPalette(core, 'me'))).toContain('tab me')
+    })
+
+    it('set to currentSession, narrows with `hh ` to the Hidden Tabs of the Current Session alone', () => {
+      const { core } = startWithHiddenPaletteTabs()
+      core.settingsChanged('{ "commandPalette": { "tabSearchScope": "currentSession" } }')
+
+      expect(summarize(searchPalette(core, 'hh '))).toEqual([])
+
+      runAppAction(core, 'nextSession')
+      runAppAction(core, 'nextSession')
+      expect(summarize(searchPalette(core, 'hh '))).toEqual(['tab vim'])
     })
 
     it('rejects anything else, currentTab included, keeping all', () => {

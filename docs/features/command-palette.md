@@ -2,17 +2,17 @@
 
 `Cmd+K` opens the Command Palette, which fuzzy-searches every Session, Tab, Pane and [Workflow](workflows.md), and every action. Choose a Session, Tab or Pane to jump to it, a Workflow to start it, or an action to run it. Every action blind has is here, including those with no shortcut. `Cmd+K` again closes it, whatever it is showing, without choosing anything.
 
-## Searching only Sessions, Tabs, Panes or Workflows
+## Searching only Sessions, Tabs, Hidden Tabs, Panes or Workflows
 
-Start the query with `ss`, `tt`, `pp` or `wf` to search only Sessions, Tabs, Panes or Workflows.
+Start the query with `ss`, `tt`, `hh`, `pp` or `wf` to search only Sessions, Tabs, [Hidden Tabs](hidden-tabs.md), Panes or Workflows.
 
 - `ss` lists Open Sessions before Closed ones.
-- `tt` and `pp` search every Open Session.
+- `tt`, `hh` and `pp` search every Open Session, unless their [settings](#settings) narrow them to the Current Session.
 - `wf` lists nothing while you have no Workflow.
 
 ## Nesting
 
-Before you type, the Command Palette lists only Sessions and actions, leaving Tabs and Panes to a search. It can instead list every Tab, then every Pane, after the Sessions, or list each Open Session's Tabs under it and each Tab's Panes under the Tab. Searching, and the `ss`, `tt` and `pp` prefixes, list them flat either way.
+Before you type, the Command Palette lists only Sessions and actions, leaving Tabs and Panes to a search. It can instead list every Tab, then every Pane, after the Sessions, or list each Open Session's Tabs under it and each Tab's Panes under the Tab. Searching, and the `ss`, `tt`, `hh` and `pp` prefixes, list them flat either way.
 
 ## Kind markers
 
@@ -40,7 +40,7 @@ Drag the Command Palette by its edge to move it up or down. Every Session's wind
 ## Settings
 
 - [`commandPalette.sessionSearchOrder`](../configuration/settings.md#commandpalettesessionsearchorder): whether `ss` lists Open Sessions before Closed ones.
-- [`commandPalette.tabSearchScope`](../configuration/settings.md#commandpalettetabsearchscope): whose Tabs `tt` searches.
+- [`commandPalette.tabSearchScope`](../configuration/settings.md#commandpalettetabsearchscope): whose Tabs `tt` searches, and whose Hidden Tabs `hh` searches.
 - [`commandPalette.paneSearchScope`](../configuration/settings.md#commandpalettepanesearchscope): whose Panes `pp` searches.
 - [`commandPalette.nesting`](../configuration/settings.md#commandpalettenesting): how the Command Palette lists Tabs and Panes before you type.
 - [`commandPalette.kindMarkers`](../configuration/settings.md#commandpalettekindmarkers): whether Sessions, Tabs and Panes are marked with Ⓢ, Ⓣ and Ⓟ, and Workflows with Ⓦ.
