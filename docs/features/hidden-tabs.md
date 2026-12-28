@@ -14,7 +14,7 @@ Hidden Tabs stay hidden through [Restore](restore.md).
 
 ## Bringing a Tab back
 
-Choose a Hidden Tab, or one of its Panes, in the Command Palette or the Activity Sidebar. It comes back as the rightmost Tab. Start the Command Palette's query with `hh` to [search only Hidden Tabs](command-palette.md#searching-only-sessions-tabs-hidden-tabs-panes-or-workflows).
+Choose a Hidden Tab, or one of its Panes, in the Command Palette or the Activity Sidebar. It comes back as the rightmost Tab, or at its place among the other Tabs when [`hiddenTab.returnPosition`](../configuration/settings.md#hiddentabreturnposition) is `original`. Start the Command Palette's query with `hh` to [search only Hidden Tabs](command-palette.md#searching-only-sessions-tabs-hidden-tabs-panes-or-workflows).
 
 ## Settings
 
