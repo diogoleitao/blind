@@ -4533,16 +4533,23 @@ describe("a Session's Root directory", () => {
     expect(core.state().sessions.map((session) => session.name)).toEqual(['api', 'api 2', 'api 3'])
   })
 
+  // Only a Closed Session can be left without Tabs, and a Closed Session has no window, so production sends no key press
+  // for it. The key press here guards the App Action runner's check that an App Action needing a Tab does nothing
+  // without one.
   it("can't be set on a Session without Tabs, which stays unnamed", () => {
     const { core, shellHost } = startWithKeyboardShortcuts('{ "setSessionRoot": "Cmd+Shift+R" }')
-    const closed = core.state().sessions[0]
+    core.settingsChanged(keepingWithoutNameOrRoot)
+    const closed = core.state().sessions[0].id
+    const session = () => core.state().sessions.find(({ id }) => id === closed)!
     runAppAction(core, 'newSession')
-    shellHost.exit(closed.tabs[0].panes[0].id)
+    shellHost.exit(session().tabs[0].panes[0].id)
+    expect(session().status).toBe('closed')
+    expect(session().tabs).toEqual([])
 
-    core.keyPressed(closed.id, press('R', 'KeyR', 'meta', 'shift'))
+    core.keyPressed(closed, press('R', 'KeyR', 'meta', 'shift'))
 
-    expect(core.state().sessions[0].rootDirectory).toBeUndefined()
-    expect(core.state().sessions[0].name).toBeUndefined()
+    expect(session().rootDirectory).toBeUndefined()
+    expect(session().name).toBeUndefined()
   })
 
   it('once set at the filesystem root, names an Unnamed Session `/`', () => {
