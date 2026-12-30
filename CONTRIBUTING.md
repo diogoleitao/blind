@@ -24,9 +24,9 @@ The `CI` workflow, `.github/workflows/ci.yml`, runs the same checks as the `pre-
 
 `protocolVersion` in `src/blind-spot/protocol.ts` names the messages the app and Blind Spot exchange. An app that finds a Blind Spot of another version ends it, and every Shell with it, and starts its own.
 
-Raise it with any change to a message's shape or meaning, the types it uses from `src/core` included, such as a new `ShellEvent` that reaches `PaneReport`. A message gaining an optional field is the one exception: it leaves the version as it is, and the app then hears none of that field from an older Blind Spot of the same version.
+Raise it with any change to a message's shape or meaning, the types it uses from `src/core` included, such as a new `ShellEvent` that reaches `PaneReport`. Two changes are the exception and leave the version as it is: a message gaining an optional field, and a message losing one. Blind Spot's Build can be older than the app's, and an app or Blind Spot of the same version copes with either. The app hears none of an added field from an older Blind Spot. An app or Blind Spot that still knows a removed field already handles its absence, because the field is optional. A removal that changes meaning, such as the field's information now travelling in another message, or an older app or Blind Spot acting wrongly on its absence, owes a bump as any change of meaning does.
 
-`hello`, `shutdown`, and `welcome`'s `type`, `version` and `build` never change, except to gain optional fields, so that any app can tell any Blind Spot's version and end it. `welcome`'s Shells and scrollback only travel between matching versions, so they change as any other message does.
+`hello`, `shutdown`, and `welcome`'s `type`, `version` and `build` never change, except to gain or lose optional fields, so that any app can tell any Blind Spot's version and end it. `type` and `version`, which let any app tell any Blind Spot's version and end it, are required, and the check below holds them. `welcome`'s Shells and scrollback only travel between matching versions, so they change as any other message does.
 
 Both mistakes cost something. A missed bump leaves a new app talking to an older Blind Spot whose messages no longer match. A needless bump makes the app end the running Blind Spot on install, and every Shell with it.
 
@@ -35,11 +35,13 @@ Both mistakes cost something. A missed bump leaves a new app talking to an older
 - The current version's copy: every message as of the version stated next to it. A new message, a new required field, a field's type changed or a required field made optional fails until the version is raised and the copy rewritten, and raising the version without rewriting the copy fails too.
 - The cross-version copy: `hello`, `shutdown`, and `welcome`'s `type`, `version` and `build`. Never replace it: those same changes to these fail whatever the version.
 
-To bump, raise `protocolVersion`, then rewrite the current version's copy in place, with the new version next to it and every type spelled out in full, importing nothing. Only the current version's copy is kept.
+To bump, raise `protocolVersion`, then rewrite the current version's copy in place, with the new version next to it and every type spelled out in full, importing nothing, dropping any removed optional field it kept. Only the current version's copy is kept.
 
 An added optional field passes the check without a bump, but add it to the current version's copy in the same change, leaving the version as it is: a field missing from the copy goes unchecked from then on, so a later change to its type would pass too.
 
-Two changes get no check, so the rule alone carries them. A change of meaning that keeps the shape: record it by raising the version and writing a new copy identical to the last except for its version. A removed optional field: it owes a bump, and the copy loses the field with it.
+A removed optional field passes the check the same way, leaving the version as it is. Keep it in the current version's copy, and in the cross-version copy where it applies, with a comment saying it was removed: an app or Blind Spot of the same version may still send it, so re-adding it with another type then fails, where a field taken out of the copy would let that through. The current version's copy drops it at the next bump. The cross-version copy keeps it for good, as an older Blind Spot of any version may still send it. Removing `welcome`'s `build` as a whole also takes `build` out of the keys `LiveWelcome` picks, or the check fails to compile.
+
+One change gets no check, so the rule alone carries it: a change of meaning that keeps the shape, a removal that changes meaning included. Record it by raising the version and writing a new copy identical to the last except for its version and any removed optional field it kept.
 
 The copies are written by hand rather than generated because TypeScript 7's native compiler offers no stable JavaScript API to resolve the types into a snapshot.
 

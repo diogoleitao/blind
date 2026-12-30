@@ -4,7 +4,8 @@ import type { AppMessage, BlindSpotMessage, protocolVersion } from './protocol'
 // shape can't go without the bump it owes. Every type is spelled out in full, importing nothing, so a change to a type
 // the messages use from `src/core` shows too. See "Blind Spot's protocol version" in CONTRIBUTING.md.
 
-// The current version's copy: every message as of the version next to it. A bump rewrites both in place.
+// The current version's copy: every message as of the version next to it, keeping any optional field removed since,
+// marked as removed. A bump rewrites both in place, dropping those.
 
 type CurrentVersion = 4
 
@@ -62,7 +63,7 @@ type CurrentVersionMessages =
 
 // The cross-version copy, never replaced: what any app and any Blind Spot exchange whatever their versions, so the app
 // can tell a Blind Spot's version and end it. `welcome`'s Shells and scrollback stay out, as they only travel between
-// matching versions.
+// matching versions. It keeps for good any optional field removed from these, marked as removed.
 
 type CrossVersionHello = { type: 'hello'; version: number; onQuit: 'keepRunning' | 'end' }
 
@@ -70,10 +71,11 @@ type CrossVersionShutdown = { type: 'shutdown' }
 
 type CrossVersionWelcome = { type: 'welcome'; version: number; build?: { version: string; commit: string; dev?: true } }
 
-// Fails to typecheck unless `From` is assignable to `To`. Checked both ways, it lets a message gain an optional field
-// and fails on a new message, a new required field, a field's type changed, or a required field made optional. It
-// misses a removed optional field. Each pair is spelled out because one parameter constrained by the other both ways
-// is a circular constraint.
+// Fails to typecheck unless `From` is assignable to `To`. Checked both ways, it fails on a new message, a new required
+// field, a field's type changed, or a required field made optional. It lets a message gain or lose an optional field on
+// purpose, as neither owes a bump by its shape alone. A removed optional field stays in the copies, so re-adding it
+// with another type fails. Each pair is spelled out because one parameter constrained by the other both ways is a
+// circular constraint.
 type Assignable<From extends To, To> = From
 
 type LiveMessages = AppMessage | BlindSpotMessage
