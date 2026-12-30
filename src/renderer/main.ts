@@ -1213,8 +1213,9 @@ function quitKeys (confirm: string) {
   return keys
 }
 
-// Takes the keyboard, over everything else in the window, until answered.
+// Takes the keyboard, over everything else in the window, a notice included, until answered.
 function openQuitDialog (asked: QuitPrompt) {
+  hideNotice()
   dismissPalette()
   closeActivitySidebar()
   closeOverview()
@@ -1266,6 +1267,62 @@ quitDialog.addEventListener('mousedown', (event) => {
 })
 quitBackdrop.addEventListener('mousedown', (event) => event.preventDefault())
 
+const noticeDialog = document.getElementById('notice-dialog')!
+const noticeBackdrop = document.getElementById('notice-backdrop')!
+
+// Says the text in a dialog that looks as the quit confirmation does and takes the keyboard, over everything else in
+// the window, until dismissed with OK: Return, Escape or a click. One shown again replaces it. The quit confirmation,
+// when up, keeps the keyboard, and the notice isn't shown.
+function openNotice (text: string) {
+  if (!quitDialog.hidden) return
+  dismissPalette()
+  closeActivitySidebar()
+  closeOverview()
+  closeFind()
+  const title = document.createElement('div')
+  title.className = 'quit-title'
+  title.textContent = text
+  const keys = document.createElement('div')
+  keys.className = 'import-keys'
+  const ok = document.createElement('span')
+  ok.className = 'import-key'
+  const kbd = document.createElement('kbd')
+  kbd.textContent = '⏎'
+  ok.append(kbd, 'OK')
+  ok.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    dismissNotice()
+  })
+  keys.append(ok)
+  noticeDialog.replaceChildren(title, keys)
+  noticeDialog.hidden = false
+  noticeBackdrop.hidden = false
+  noticeDialog.focus()
+}
+
+function hideNotice () {
+  noticeDialog.hidden = true
+  noticeBackdrop.hidden = true
+}
+
+// The focused Pane's terminal takes the keyboard back.
+function dismissNotice () {
+  if (noticeDialog.hidden) return
+  hideNotice()
+  if (focusedPaneId) terminals.get(focusedPaneId)?.terminal.focus()
+}
+
+noticeDialog.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== 'Escape') return
+  event.preventDefault()
+  dismissNotice()
+})
+// Clicks inside keep the keyboard with the dialog; the backdrop takes every other click in the window.
+noticeDialog.addEventListener('mousedown', (event) => {
+  if (event.target === noticeDialog) event.preventDefault()
+})
+noticeBackdrop.addEventListener('mousedown', (event) => event.preventDefault())
+
 // A message type with no case fails the typecheck, so every one the window can be sent is handled.
 function handleWindowMessage (message: WindowMessage) {
   switch (message.type) {
@@ -1297,6 +1354,8 @@ function handleWindowMessage (message: WindowMessage) {
       return showBanner('Copied!', { overPalette: true })
     case 'showBanner':
       return showBanner(message.text)
+    case 'showNotice':
+      return openNotice(message.text)
     case 'paneData':
       return writeToTerminal(message.paneId, message.data)
     case 'paste':

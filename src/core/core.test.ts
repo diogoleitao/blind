@@ -8503,14 +8503,16 @@ describe('Check for Updates', () => {
     expect(effects).toEqual([])
   })
 
-  it('shows the Banner Blind is up to date over the Current Session, once GitHub says so', () => {
+  const upToDate = { type: 'showNotice', text: 'Blind is up to date' }
+
+  it('says Blind is up to date in a dialog over the Current Session, once GitHub says so', () => {
     const { core, windowMessages } = startCore()
     const sessionId = core.state().currentSessionId!
     chooseAction(core, 'Check for Updates')
 
     core.upToDate()
 
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'showBanner', text: 'Blind is up to date' } }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: upToDate }])
   })
 
   it('shows the app first when it was hidden meanwhile, as when checking from the Menu Bar Icon', () => {
@@ -8523,7 +8525,7 @@ describe('Check for Updates', () => {
     core.upToDate()
 
     expect(effects).toEqual([{ type: 'showApp', sessionId }])
-    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'showBanner', text: 'Blind is up to date' } }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: upToDate }])
   })
 
   describe('installing the Update', () => {
@@ -8569,7 +8571,7 @@ describe('Check for Updates', () => {
       return { ...started, api, web, updateTab }
     }
 
-    const alreadyInstalling = { type: 'showBanner', text: 'An Update is already being installed' }
+    const alreadyInstalling = { type: 'showNotice', text: 'An Update is already being installed' }
 
     it('while the update Tab is open, makes it the Current Tab and says an Update is already being installed, checking nothing', () => {
       const { core, effects, windowMessages, web, updateTab } = startInstalling()

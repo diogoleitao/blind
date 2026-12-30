@@ -281,11 +281,11 @@ export function shortSha (commit: string) {
   return commit.slice(0, 7)
 }
 
-// The Banner's text once GitHub says the running Build is the latest commit on `main`.
-const upToDateBannerText = 'Blind is up to date'
+// What the dialog says once GitHub says the running Build is the latest commit on `main`.
+const upToDateNotice = 'Blind is up to date'
 
-// The Banner's text when Check for Updates finds the update Tab still open.
-const alreadyInstallingBannerText = 'An Update is already being installed'
+// What the dialog says when Check for Updates finds the update Tab still open.
+const alreadyInstallingNotice = 'An Update is already being installed'
 
 // What the Banner names the update Tab's typing by, should its Shell not reach its prompt in time, as it names a
 // Workflow that stopped.
@@ -342,8 +342,8 @@ export interface Core {
   quitRequested(): void;
   // Asked from outside, e.g. after a new copy of Blind is installed, so always confirmed, as quitting is.
   restartRequested(): void;
-  // GitHub says the running Build is the latest commit on `main`: shows the Banner saying Blind is up to date over the
-  // Current Session, showing the app first as the Hotkey does.
+  // GitHub says the running Build is the latest commit on `main`: says Blind is up to date in a dialog over the Current
+  // Session, showing the app first as the Hotkey does.
   upToDate(): void;
   // The user chose to install the Update GitHub has: opens the update Tab in the Current Session as the Current Tab,
   // showing the app first as the Hotkey does, and runs the install script in it once its Shell is idle at its prompt.
@@ -1383,12 +1383,12 @@ export function createCore ({
     return sessions.toSorted(compareInCycleOrder).map((session) => ({ label: labelOf(session), programs: programsOf(session) }))
   }
 
-  // Shows the app as the Hotkey does, opening a new Session with no Open Session, then the Banner over the Current
-  // Session's window.
-  function showBannerOverCurrentSession (text: string) {
+  // Shows the app as the Hotkey does, opening a new Session with no Open Session, then says the text in a dialog over
+  // the Current Session's window, which stays until the user dismisses it.
+  function showNoticeOverCurrentSession (text: string) {
     if (state.currentSessionId === undefined) addSession()
     showAppIfHidden()
-    sendToWindow(state.currentSessionId!, { type: 'showBanner', text })
+    sendToWindow(state.currentSessionId!, { type: 'showNotice', text })
   }
 
   // Opens the update Tab as New Tab opens one, or with no Open Session, opens a new Session as the Hotkey does, whose
@@ -1409,15 +1409,15 @@ export function createCore ({
 
   // Asks for the check, naming every Session running programs, as Quit and End Shells does, since an Update with another
   // Blind Spot protocol version ends every Shell. A dev run, made from no commit on GitHub, checks nothing. While the
-  // update Tab is open, nothing is checked: it becomes the Current Tab, its Session reopened first when closed, and the
-  // Banner says an Update is already being installed.
+  // update Tab is open, nothing is checked: it becomes the Current Tab, its Session reopened first when closed, and a
+  // dialog says an Update is already being installed.
   function checkForUpdates () {
     if (build.dev) return
     const session = state.sessions.find((candidate) => candidate.tabs.some((tab) => tab.update))
     if (session) {
       if (session.status === 'closed') reopenSession(session.id)
       jumpToTab(session.tabs.find((tab) => tab.update)!.id)
-      return showBannerOverCurrentSession(alreadyInstallingBannerText)
+      return showNoticeOverCurrentSession(alreadyInstallingNotice)
     }
     const running = labelledWithPrograms(state.sessions).filter((session) => session.programs.length > 0)
     emit({ type: 'checkForUpdates', ...(running.length > 0 ? { running } : {}) })
@@ -2442,7 +2442,7 @@ export function createCore ({
     }),
     quitRequested: command(() => confirmQuit({})),
     restartRequested: command(() => confirmQuit({ restart: true })),
-    upToDate: command(() => showBannerOverCurrentSession(upToDateBannerText)),
+    upToDate: command(() => showNoticeOverCurrentSession(upToDateNotice)),
     installUpdate: command(installUpdate),
     quitConfirmed: command(({ endShells = settings.shell.onQuit === 'end' } = {}) => {
       deleteSessionsOnQuit()

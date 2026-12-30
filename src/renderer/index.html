@@ -509,17 +509,22 @@
         font: 11px ui-monospace, monospace;
       }
       /* The quit confirmation sits where the Command Palette would, in its colours, its text where the palette's starts.
-         The backdrop behind it takes every click meant for the window. */
-      #quit-backdrop {
+         The backdrop behind it takes every click meant for the window. A notice, such as Blind being up to date, looks
+         the same, with its text as the title and OK alone below it. */
+      #quit-backdrop,
+      #notice-backdrop {
         position: fixed;
         inset: 0;
         z-index: 2;
       }
       #quit-backdrop[hidden],
-      #quit-dialog[hidden] {
+      #quit-dialog[hidden],
+      #notice-backdrop[hidden],
+      #notice-dialog[hidden] {
         display: none;
       }
-      #quit-dialog {
+      #quit-dialog,
+      #notice-dialog {
         position: fixed;
         top: 20%;
         left: 50%;
@@ -540,6 +545,9 @@
         color: var(--palette-text);
         outline: none;
         cursor: default;
+      }
+      #notice-dialog {
+        grid-template-rows: auto auto;
       }
       .quit-title {
         font-size: 15px;
@@ -830,6 +838,8 @@
     </div>
     <div id="quit-backdrop" hidden></div>
     <div id="quit-dialog" tabindex="-1" hidden></div>
+    <div id="notice-backdrop" hidden></div>
+    <div id="notice-dialog" tabindex="-1" hidden></div>
     <div id="activity-sidebar-backdrop" hidden></div>
     <ul id="activity-sidebar" tabindex="-1"></ul>
     <div id="overview-backdrop" hidden></div>

@@ -6,7 +6,7 @@ A dev run, from `npm run dev` or [`blind dev`](../blind-command/dev.md), offers 
 
 ## What it finds
 
-- **Up to date**: the Banner `Blind is up to date` shows, and nothing else happens.
+- **Up to date**: a dialog says `Blind is up to date`, where the quit confirmation shows, until you dismiss it with Return, Escape or a click on OK. Nothing else happens.
 - **An Update is available**: a box names the commit you're running, `main`'s commit, and how many commits apart they are, with **Install…** and **Not now**. Not now changes nothing.
 - **The check failed**: a box says why, with **OK**. Being offline, reaching GitHub's limit on requests made without signing in (the box says when to try again), and a Build whose commit isn't an older commit on `main`, such as one built from a commit not yet pushed, all fail the check.
 
@@ -24,7 +24,7 @@ Then it asks blind to restart into the new copy, which you confirm as you confir
 
 When any step fails, the folder is still removed and `/Applications/Blind.app` is left as it was. The Tab stays open with the output and asks `Report this failure? [y/N]`. `y` opens a new issue on blind's repository in your browser, filled in with the end of the output, the commit it was building, the Build you're running, and the versions of macOS, `node` and `npm`, with your home folder shown as `~`. Nothing is sent until you submit it there. Enter or `n` opens nothing.
 
-While the update Tab is open, including after blind restarts meanwhile or while its Session is closed, Check for Updates checks nothing: it makes that Tab the Current Tab, and the Banner says an Update is already being installed. Close the Tab to check again. A Tab whose Shell has ended and started afresh, such as after quitting ended the Shells, is no longer the update Tab.
+While the update Tab is open, including after blind restarts meanwhile or while its Session is closed, Check for Updates checks nothing: it makes that Tab the Current Tab, and a dialog like the up to date one says an Update is already being installed. Close the Tab to check again. A Tab whose Shell has ended and started afresh, such as after quitting ended the Shells, is no longer the update Tab.
 
 The check doesn't pin the commit it found: a commit that reaches `main` between the check and the clone is installed too, unwarned if it changes Blind Spot's protocol version. A notification then says the Shells ended as blind restarts.
 

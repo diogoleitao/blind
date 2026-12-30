@@ -71,6 +71,9 @@ export type CoreWindowMessage =
   | { type: 'showCopyBanner' }
   // Shows a Banner with the text, e.g. naming a Workflow that stopped.
   | { type: 'showBanner'; text: string }
+  // Says the text in a dialog that takes the keyboard, as the quit confirmation does, until the user dismisses it with
+  // OK, e.g. that Blind is up to date.
+  | { type: 'showNotice'; text: string }
 
 // What a Session's window asks of the core, always for its own Session, which the core is given beside the request.
 export type CoreWindowRequest =
