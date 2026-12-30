@@ -1,6 +1,6 @@
 # Command Palette
 
-`Cmd+K` opens the Command Palette, which fuzzy-searches every Session, Tab, Pane and [Workflow](workflows.md), and every action. Choose a Session, Tab or Pane to jump to it, a Workflow to start it, or an action to run it. Every action blind has is here, including those with no shortcut. `Cmd+K` again closes it, whatever it is showing, without choosing anything.
+`Cmd+K` opens the Command Palette, which fuzzy-searches every Session, Tab, Pane and [Workflow](workflows.md), and every action. Choose a Session, Tab or Pane to jump to it, a Workflow to start it, or an action to run it. Every action blind has is here, including those with no shortcut, such as [Check for Updates](check-for-updates.md), which a dev run leaves out. `Cmd+K` again closes it, whatever it is showing, without choosing anything.
 
 ## Searching only Sessions, Tabs, Hidden Tabs, Panes or Workflows
 

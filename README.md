@@ -25,6 +25,7 @@ Terminal windows get buried under everything else, and each project's tabs and s
 - [**Settings and keyboard shortcuts files**](docs/configuration/settings-file.md): every setting in `~/.config/blind/settings.jsonc` and every shortcut in `~/.config/blind/keyboard-shortcuts.jsonc`, with editor autocomplete, applied as you save; settings can also be changed from the Command Palette with Open Settings, `Cmd+,`.
 - [**Menu Bar Icon**](docs/features/menu-bar-icon.md): your Open and Closed Sessions, one click away.
 - [**Show Build**](docs/features/show-build.md): the version and commit blind and Blind Spot are running.
+- [**Check for Updates**](docs/features/check-for-updates.md): finds newer commits on GitHub's `main`, and builds and installs them in a new Tab, warning first when that ends every Shell.
 
 What blind can't do yet is in [Limitations](docs/features/limitations.md).
 
@@ -37,6 +38,8 @@ npm run install-app
 Builds `Blind.app` and the `blind` command from the last commit and copies the app to `/Applications`, replacing any previous copy. It refuses to run while the repo has uncommitted changes, untracked files included; `blind install` stashes them for the build. Quit a running Blind and open it again to use the new copy, or use `blind install`, which does both.
 
 From the terminal: [`blind install`](docs/blind-command/install.md) builds and installs the last commit with uncommitted changes stashed, and restarts a running Blind into the new copy.
+
+In the app: [Check for Updates](docs/features/check-for-updates.md) finds out whether GitHub's `main` has commits newer than the installed app's, and builds and installs them from a throwaway clone in a new Tab.
 
 The installed app records the Build it was made from: its `Info.plist` names the commit's full SHA under `BlindCommit`, beside the version in `CFBundleShortVersionString`, and `Blind.app/Contents/Resources/version` holds the version on its first line and the full SHA on its second.
 

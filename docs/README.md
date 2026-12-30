@@ -25,6 +25,7 @@ What blind can do, how to set it up the way you like, and how to use it day to d
 - [Appearance](features/appearance.md): Themes, importing them from other terminals, and see-through windows.
 - [Menu Bar Icon](features/menu-bar-icon.md): every Session one click away from the menu bar.
 - [Show Build](features/show-build.md): the version and commit blind and Blind Spot are running.
+- [Check for Updates](features/check-for-updates.md): find out whether `main` on GitHub has newer commits, and build and install them in a new Tab.
 - [Limitations](features/limitations.md): what blind can't do yet.
 
 ## Configuration

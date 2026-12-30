@@ -80,5 +80,6 @@ Cmd and the key left of 1, `` Cmd+` `` on an ANSI keyboard and `Cmd+§` on an IS
 | `openSettingsJson` | Open Settings (JSON) | unbound |
 | `openKeyboardShortcutsJson` | Open Keyboard Shortcuts (JSON) | unbound |
 | `showBuild` | Show Build | unbound |
+| `checkForUpdates` | Check for Updates | unbound |
 | `quit` | Quit Blind | unbound |
 | `quitAndEndShells` | Quit and End Shells | unbound |

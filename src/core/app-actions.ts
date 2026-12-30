@@ -89,6 +89,7 @@ export const appActions = [
     needs: 'nothing',
   },
   { name: 'showBuild', label: 'Show Build', shortcut: null, needs: 'tab' },
+  { name: 'checkForUpdates', label: 'Check for Updates', shortcut: null, menuBar: true, needs: 'nothing' },
   { name: 'quit', label: 'Quit Blind', shortcut: null, menuBar: true, needs: 'nothing' },
   { name: 'quitAndEndShells', label: 'Quit and End Shells', shortcut: null, menuBar: true, needs: 'nothing' },
 ] as const satisfies readonly AppActionDefinition[]

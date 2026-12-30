@@ -82,6 +82,10 @@ _Avoid_: Resume, reattach
 The version of Blind, and the commit, a running copy of Blind was made from. Blind Spot has a Build of its own, which can be older than the app's.
 _Avoid_: Release, About, build info
 
+**Update**:
+A Build newer than the running one, made from the latest commit on Blind's GitHub repository, which Check for Updates finds and installs.
+_Avoid_: Upgrade, Release, new version
+
 **Blind Spot**:
 The background process, shipped inside the app, that runs the Shells so they outlive the app. It has a Build of its own.
 _Avoid_: Daemon, server, Shell host

@@ -30,6 +30,9 @@ export interface Tab {
   title?: string;
   // Set while the Tab is a Hidden Tab, left out of the Tab bar until it next becomes the Current Tab.
   hidden?: true;
+  // Set on the update Tab, opened to install an Update, for as long as it stays open, across restarts as its Shell runs
+  // on.
+  update?: true;
   // In layout order: left to right and top to bottom through the splits.
   panes: Pane[];
   layout: Layout;

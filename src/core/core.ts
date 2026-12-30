@@ -227,6 +227,11 @@ export type Effect =
   // Writes an imported Workflow file to the workflows folder, never over one already there. Failing to write it is told
   // with why.
   | { type: 'writeWorkflowFile'; fileName: string; text: string }
+  // Asks GitHub whether an Update is available, then answers with `upToDate`, or tells the user the check failed, or
+  // offers to install the Update, answered with `installUpdate`. It names, each by its label with its programs, every
+  // Session running programs, which an Update with another Blind Spot protocol version ends; left out when it names
+  // none.
+  | { type: 'checkForUpdates'; running?: QuitSession[] }
 
 const menuBarIconLabels: Record<MenuBarIcon, string> = {
   monochrome: 'Monochrome',
@@ -272,9 +277,19 @@ function saysThinking (title: string) {
 }
 
 // A commit's SHA as git abbreviates it, e.g. `45e9d74`.
-function shortSha (commit: string) {
+export function shortSha (commit: string) {
   return commit.slice(0, 7)
 }
+
+// The Banner's text once GitHub says the running Build is the latest commit on `main`.
+const upToDateBannerText = 'Blind is up to date'
+
+// The Banner's text when Check for Updates finds the update Tab still open.
+const alreadyInstallingBannerText = 'An Update is already being installed'
+
+// What the Banner names the update Tab's typing by, should its Shell not reach its prompt in time, as it names a
+// Workflow that stopped.
+const installUpdateWorkflowName = 'Install Update'
 
 // How each App Action runs: on a Tab when it needs one, with the text it's given when it takes text.
 type AppActionRunners = {
@@ -302,6 +317,8 @@ export interface CoreDependencies {
   homeDirectory: string;
   // The app's own Build.
   build: Build;
+  // The path of the script, carried in the app, that the update Tab runs to install an Update.
+  updateScript: string;
   // Where the user last dragged the Command Palette, as saved; absent when none was saved.
   palettePosition?: number;
 }
@@ -325,6 +342,12 @@ export interface Core {
   quitRequested(): void;
   // Asked from outside, e.g. after a new copy of Blind is installed, so always confirmed, as quitting is.
   restartRequested(): void;
+  // GitHub says the running Build is the latest commit on `main`: shows the Banner saying Blind is up to date over the
+  // Current Session, showing the app first as the Hotkey does.
+  upToDate(): void;
+  // The user chose to install the Update GitHub has: opens the update Tab in the Current Session as the Current Tab,
+  // showing the app first as the Hotkey does, and runs the install script in it once its Shell is idle at its prompt.
+  installUpdate(): void;
   // Deletes the Sessions quitting deletes and saves. The Shells run on unless `endShells` says, which defaults to what
   // the shell.onQuit setting says, e.g. when the app is told to stop.
   quitConfirmed(options?: { endShells?: boolean }): void;
@@ -398,6 +421,7 @@ export function createCore ({
   clock,
   homeDirectory,
   build,
+  updateScript,
   palettePosition: savedPalettePosition,
 }: CoreDependencies): Core {
   let state: CoreState = { sessions: [] }
@@ -1076,16 +1100,23 @@ export function createCore ({
   function restartShells (session: Session): Session {
     return {
       ...session,
-      tabs: session.tabs.map((tab) => ({
-        ...tab,
-        panes: tab.panes.map((pane) => {
+      tabs: session.tabs.map((tab) => {
+        const panes = tab.panes.map((pane) => {
           if (runningShells.has(pane.id)) return pane
           const fresh = withoutProgram(pane)
           startShell(fresh)
           return fresh
-        }),
-      })),
+        })
+        const restarted = panes.some((pane, index) => pane !== tab.panes[index])
+        return restarted ? withoutUpdateMark({ ...tab, panes }) : { ...tab, panes }
+      }),
     }
+  }
+
+  // A Tab given a fresh Shell is no longer the update Tab, as nothing installs in it any more: the install script ran
+  // in the Shell that ended.
+  function withoutUpdateMark ({ update: _ended, ...tab }: Tab): Tab {
+    return tab
   }
 
   // Brings back the saved Sessions, starting Shells for the Open ones' Panes whose Shells didn't run on since the app
@@ -1332,21 +1363,64 @@ export function createCore ({
   function confirmQuit ({ restart, andEndShells }: { restart?: true; andEndShells?: true }) {
     const endShells = andEndShells || settings.shell.onQuit === 'end'
     const deleted = sessionsDeletedOnQuit()
-    const named = (sessions: Session[]) =>
-      sessions.toSorted(compareInCycleOrder).map((session) => ({ label: labelOf(session), programs: programsOf(session) }))
-    const running = named(
+    const running = labelledWithPrograms(
       state.sessions.filter(
         (session) => !deleted.includes(session) && (andEndShells || session.status === 'closed')
       )
     ).filter((session) => session.programs.length > 0)
     const lists = {
-      ...(deleted.length > 0 ? { deleted: named(deleted) } : {}),
+      ...(deleted.length > 0 ? { deleted: labelledWithPrograms(deleted) } : {}),
       ...(endShells && running.length > 0 ? { [andEndShells ? 'running' : 'runningClosed']: running } : {}),
     }
     const options = endShells ? { endShells: true as const } : {}
     if (!restart && Object.keys(lists).length === 0) return emit({ type: 'saveForQuit', ...options })
     if (state.currentSessionId !== undefined) showAppIfHidden()
     emit({ type: 'confirmQuit', ...(restart ? { restart } : {}), ...options, ...lists })
+  }
+
+  // The Sessions as the quit confirmation names them: each by its label with the programs running in it, in cycle order.
+  function labelledWithPrograms (sessions: Session[]): QuitSession[] {
+    return sessions.toSorted(compareInCycleOrder).map((session) => ({ label: labelOf(session), programs: programsOf(session) }))
+  }
+
+  // Shows the app as the Hotkey does, opening a new Session with no Open Session, then the Banner over the Current
+  // Session's window.
+  function showBannerOverCurrentSession (text: string) {
+    if (state.currentSessionId === undefined) addSession()
+    showAppIfHidden()
+    sendToWindow(state.currentSessionId!, { type: 'showBanner', text })
+  }
+
+  // Opens the update Tab as New Tab opens one, or with no Open Session, opens a new Session as the Hotkey does, whose
+  // only Tab it is. Then types the install script into it as a Workflow in a new Tab types its first Step, once the Shell
+  // is idle at its prompt, so typing that comes before is never lost. The script is given the running Build, and the
+  // Shell exits once it succeeds, closing the Tab; a failure leaves the Tab open with its output.
+  function installUpdate () {
+    if (state.currentSessionId === undefined) addSession()
+    else openNewTab(state.currentSessionId)
+    showAppIfHidden()
+    const sessionId = state.currentSessionId!
+    const tab = focusedTabOf(sessionId)!
+    updateTab(tab.id, (tab) => ({ ...tab, update: true }))
+    const command = [updateScript, build.version, build.commit].map((word) => `'${word}'`).join(' ')
+    const workflow: Workflow = { name: installUpdateWorkflowName, steps: [{ type: `/bin/bash ${command} && exit` }] }
+    changeRunningWorkflows({ type: 'start', workflow, values: {}, tabId: tab.id, inNewTab: true })
+  }
+
+  // Asks for the check, naming every Session running programs, as Quit and End Shells does, since an Update with another
+  // Blind Spot protocol version ends every Shell. A dev run, made from no commit on GitHub, checks nothing. While the
+  // update Tab is open, nothing is checked: it becomes the Current Tab, its Session reopened first when closed, and the
+  // Banner says an Update is already being installed.
+  function checkForUpdates () {
+    if (build.dev) return
+    const session = state.sessions.find((candidate) => candidate.tabs.some((tab) => tab.update))
+    if (session) {
+      if (session.status === 'closed') reopenSession(session.id)
+      jumpToTab(session.tabs.find((tab) => tab.update)!.id)
+      return showBannerOverCurrentSession(alreadyInstallingBannerText)
+    }
+    const running = labelledWithPrograms(state.sessions).filter((session) => session.programs.length > 0)
+    emit({ type: 'checkForUpdates', ...(running.length > 0 ? { running } : {}) })
   }
 
   // The smallest label number no Unnamed Session holds, starting at 1.
@@ -1832,11 +1906,12 @@ export function createCore ({
     }))
   }
 
-  // Quit and End Shells is left out while quitting ends the Shells anyway, and Run Workflow and Edit Workflow while
-  // there's no Workflow.
+  // Quit and End Shells is left out while quitting ends the Shells anyway, Run Workflow and Edit Workflow while there's
+  // no Workflow, and Check for Updates in a dev run, which isn't made from a commit on GitHub.
   function offeredActions<Action extends PaletteAction> (actions: readonly Action[]) {
     return actions.filter((action) => {
       if (action === 'quitAndEndShells') return settings.shell.onQuit === 'keepRunning'
+      if (action === 'checkForUpdates') return !build.dev
       if (action === 'runWorkflow' || action === 'editWorkflow') return workflows.length > 0
       return true
     })
@@ -2072,6 +2147,7 @@ export function createCore ({
     openSettingsJson: () => emit({ type: 'openSettingsFile' }),
     openKeyboardShortcutsJson: () => emit({ type: 'openKeyboardShortcutsFile' }),
     showBuild: (tab) => pickInPalette(tab, { type: 'build' }),
+    checkForUpdates,
     quit: () => confirmQuit({}),
     quitAndEndShells: () => confirmQuit({ andEndShells: true }),
   }
@@ -2366,6 +2442,8 @@ export function createCore ({
     }),
     quitRequested: command(() => confirmQuit({})),
     restartRequested: command(() => confirmQuit({ restart: true })),
+    upToDate: command(() => showBannerOverCurrentSession(upToDateBannerText)),
+    installUpdate: command(installUpdate),
     quitConfirmed: command(({ endShells = settings.shell.onQuit === 'end' } = {}) => {
       deleteSessionsOnQuit()
       if (endShells) [...runningShells].forEach(stopShell)
@@ -2449,7 +2527,10 @@ export function createCore ({
     paneTyped (paneId, data) {
       if (!failedPanes.has(paneId)) return shellHost.write(paneId, data)
       const pane = findPane(paneId)
-      if (pane && data.includes('\r')) startShell(pane)
+      if (!pane || !data.includes('\r')) return
+      startShell(pane)
+      const tab = sessionWithPane(state, paneId)!.tabs.find((candidate) => hasPane(candidate, paneId))!
+      if (tab.update) updateTab(tab.id, withoutUpdateMark)
     },
     // Not a command itself, so that cycling Sessions by shortcut keeps its run of presses going.
     keyPressed (sessionId, keyPress) {

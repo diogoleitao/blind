@@ -17,6 +17,9 @@ import { newWorkflowText } from './workflows'
 // The Build of the app every test core runs as, unless a test says otherwise.
 const appBuild: Build = { version: '1.0.0', commit: '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' }
 
+// The script installing an Update that every test core's app carries.
+const updateScript = '/Applications/Blind.app/Contents/Resources/resources/install-update.sh'
+
 // Passing the state store of an earlier core relaunches the app from what that core saved. A settings file's text is read
 // before starting, as the app does. `atLogin` starts the app as the launch at login does. `shells` are the Shells the
 // app finds still running as it starts, the scrollback saved while it was gone, and Blind Spot's Build, the app's own
@@ -30,7 +33,7 @@ function startCore (
 ) {
   const shellHost = createFakeShellHost({ blindSpotBuild: build, ...shells })
   const clock = createControllableClock(1_000)
-  const core = createCore({ shellHost, stateStore, clock, homeDirectory: '/Users/me', build })
+  const core = createCore({ shellHost, stateStore, clock, homeDirectory: '/Users/me', build, updateScript })
   shellHosts.set(core, shellHost)
   const effects: unknown[] = []
   core.onEffect((effect) => effects.push(effect))
@@ -2773,6 +2776,7 @@ describe("a Session's window", () => {
       clock: createControllableClock(1_000),
       homeDirectory: '/Users/me',
       build: appBuild,
+      updateScript,
       palettePosition: 0.3,
     })
     const windowMessages = recordWindowMessages(core)
@@ -5847,6 +5851,7 @@ describe('the Command Palette', () => {
       'action Open Settings (JSON)',
       'action Open Keyboard Shortcuts (JSON)',
       'action Show Build',
+      'action Check for Updates',
       'action Quit Blind',
       'action Quit and End Shells',
     ])
@@ -6229,13 +6234,14 @@ describe("the menu bar icon's menu", () => {
     expect(effects).toEqual([{ type: 'showApp', sessionId: session.id }])
   })
 
-  it('offers New Session, Open Settings (JSON), Open Keyboard Shortcuts (JSON), Quit Blind and Quit and End Shells after the Sessions, under their Command Palette labels', () => {
+  it('offers New Session, Open Settings (JSON), Open Keyboard Shortcuts (JSON), Check for Updates, Quit Blind and Quit and End Shells after the Sessions, under their Command Palette labels', () => {
     const { core } = startCore()
 
     expect(core.menuBar().actions.map((action) => action.label)).toEqual([
       'New Session',
       'Open Settings (JSON)',
       'Open Keyboard Shortcuts (JSON)',
+      'Check for Updates',
       'Quit Blind',
       'Quit and End Shells',
     ])
@@ -8416,6 +8422,240 @@ describe('Workflows', () => {
       enterInPalette(core)
 
       expect(effects).toEqual([{ type: 'pickWorkflowImport', sessionId }])
+    })
+  })
+})
+
+describe('Check for Updates', () => {
+  const devBuild: Build = { ...appBuild, dev: true }
+
+  it('is offered by the Command Palette and the Menu Bar Icon, before quitting', () => {
+    const { core } = startCore()
+
+    expect(actionLabels(core).slice(-3)).toEqual(['Check for Updates', 'Quit Blind', 'Quit and End Shells'])
+    expect(core.menuBar().actions.map((action) => action.label).slice(-3)).toEqual([
+      'Check for Updates',
+      'Quit Blind',
+      'Quit and End Shells',
+    ])
+  })
+
+  it('is offered by neither in a dev run', () => {
+    const { core } = startCore(undefined, undefined, false, undefined, devBuild)
+
+    expect(actionLabels(core)).not.toContain('Check for Updates')
+    expect(core.menuBar().actions.map((action) => action.action)).not.toContain('checkForUpdates')
+  })
+
+  it('asks for the check, naming every Session running programs, Open and Closed, in cycle order', () => {
+    const { core, shellHost, effects } = startCore(undefined, keepingWithoutNameOrRoot)
+    const api = core.state().sessions[0].id
+    renameSession(core, api, 'api')
+    shellHost.changeRunningProgram(paneIdsIn(core, api)[0], 'vim')
+    runAppAction(core, 'newSession')
+    const web = core.state().sessions[1].id
+    renameSession(core, web, 'web')
+    shellHost.changeRunningProgram(paneIdsIn(core, web)[0], 'claude')
+    runAppAction(core, 'closeSession')
+    runAppAction(core, 'newSession')
+    effects.length = 0
+
+    chooseAction(core, 'Check for Updates')
+
+    expect(effects).toEqual([
+      {
+        type: 'checkForUpdates',
+        running: [
+          { label: 'api', programs: [{ program: 'vim', count: 1 }] },
+          { label: 'web', programs: [{ program: 'claude', count: 1 }] },
+        ],
+      },
+    ])
+  })
+
+  it('asks for the check naming none when no program runs, also from the Menu Bar Icon', () => {
+    const { core, effects } = startCore()
+
+    core.menuBarActionChosen('checkForUpdates')
+
+    expect(effects).toEqual([{ type: 'checkForUpdates' }])
+  })
+
+  it('has no shortcut by default, and takes one from the keyboard shortcuts file', () => {
+    const { core, effects } = startCore()
+    const sessionId = core.state().sessions[0].id
+
+    expect(core.keyPressed(sessionId, press('u', 'KeyU', 'meta', 'alt'))).toBe(false)
+    core.keyboardShortcutsChanged('{ "checkForUpdates": "Cmd+Alt+U" }')
+    core.keyPressed(sessionId, press('u', 'KeyU', 'meta', 'alt'))
+
+    expect(effects).toEqual([{ type: 'checkForUpdates' }])
+  })
+
+  it('does nothing in a dev run, even bound to a key', () => {
+    const { core, effects } = startCore(undefined, undefined, false, undefined, devBuild)
+    const sessionId = core.state().sessions[0].id
+    core.keyboardShortcutsChanged('{ "checkForUpdates": "Cmd+Alt+U" }')
+
+    core.keyPressed(sessionId, press('u', 'KeyU', 'meta', 'alt'))
+    core.menuBarActionChosen('checkForUpdates')
+
+    expect(effects).toEqual([])
+  })
+
+  it('shows the Banner Blind is up to date over the Current Session, once GitHub says so', () => {
+    const { core, windowMessages } = startCore()
+    const sessionId = core.state().currentSessionId!
+    chooseAction(core, 'Check for Updates')
+
+    core.upToDate()
+
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'showBanner', text: 'Blind is up to date' } }])
+  })
+
+  it('shows the app first when it was hidden meanwhile, as when checking from the Menu Bar Icon', () => {
+    const { core, effects, windowMessages } = startCore()
+    const sessionId = core.state().currentSessionId!
+    core.hotkeyPressed()
+    core.menuBarActionChosen('checkForUpdates')
+    effects.length = 0
+
+    core.upToDate()
+
+    expect(effects).toEqual([{ type: 'showApp', sessionId }])
+    expect(toldWindows(windowMessages)).toEqual([{ sessionId, message: { type: 'showBanner', text: 'Blind is up to date' } }])
+  })
+
+  describe('installing the Update', () => {
+    // The Shell of the update Tab typing its command, as the running Build's own install script runs it, exiting once
+    // it succeeds.
+    const installCommand =
+      `/bin/bash '${updateScript}' '1.0.0' '45e9d74b1c0a8f3e2d6b9a7c5e4f3d2c1b0a9e8f' && exit\r`
+
+    it('opens a new Tab in the Current Session as the Current Tab, and types the install script into it once its Shell is idle and quiet', () => {
+      const { core, shellHost, clock } = startCore()
+      runAppAction(core, 'newSession')
+      const sessionId = core.state().currentSessionId!
+      chooseAction(core, 'Check for Updates')
+
+      core.installUpdate()
+
+      const session = core.state().sessions.find((candidate) => candidate.id === sessionId)!
+      expect(session.tabs).toHaveLength(2)
+      expect(session.focusedTabId).toBe(session.tabs[1].id)
+      const pane = session.tabs[1].panes[0].id
+      expect(shellHost.written).toEqual([])
+      shellHost.print(pane)
+      clock.advance(500)
+      expect(shellHost.written).toEqual([{ paneId: pane, data: installCommand }])
+    })
+
+    // A core whose update Tab, in Session `web`, is a Hidden Tab, with Session `api` the Current Session.
+    function startInstalling () {
+      const started = startCore()
+      const { core } = started
+      const api = core.state().currentSessionId!
+      renameSession(core, api, 'api')
+      runAppAction(core, 'newSession')
+      const web = core.state().currentSessionId!
+      renameSession(core, web, 'web')
+      chooseAction(core, 'Check for Updates')
+      core.installUpdate()
+      const updateTab = focusedTabId(core)
+      runAppAction(core, 'hideTab')
+      chooseSession(core, api)
+      started.effects.length = 0
+      started.windowMessages.length = 0
+      return { ...started, api, web, updateTab }
+    }
+
+    const alreadyInstalling = { type: 'showBanner', text: 'An Update is already being installed' }
+
+    it('while the update Tab is open, makes it the Current Tab and says an Update is already being installed, checking nothing', () => {
+      const { core, effects, windowMessages, web, updateTab } = startInstalling()
+
+      chooseAction(core, 'Check for Updates')
+
+      expect(effects).toEqual([{ type: 'showSession', sessionId: web }])
+      expect(core.state().currentSessionId).toBe(web)
+      expect(focusedTabId(core)).toBe(updateTab)
+      expect(toldWindows(windowMessages)).toEqual([{ sessionId: web, message: alreadyInstalling }])
+    })
+
+    it('knows the update Tab again after the app restarts, its Shell still running', () => {
+      const { core, stateStore, web, updateTab } = startInstalling()
+      const updatePane = core.state().sessions[1].tabs.find((tab) => tab.id === updateTab)!.panes[0].id
+      const fromBefore = idsIn(core.state()).filter((id) => id.startsWith('pane-')).map((paneId) => ({ paneId, missed: [] }))
+      core.quitConfirmed()
+
+      const relaunched = startCore(stateStore, undefined, false, { fromBefore })
+      relaunched.effects.length = 0
+      relaunched.core.menuBarActionChosen('checkForUpdates')
+
+      expect(relaunched.effects).toEqual([{ type: 'showSession', sessionId: web }])
+      expect(focusedTabId(relaunched.core)).toBe(updateTab)
+      expect(relaunched.core.state().sessions[1].tabs.find((tab) => tab.id === updateTab)!.panes[0].id).toBe(updatePane)
+    })
+
+    it('checks again once the update Tab has a fresh Shell, as after quitting ended the Shells', () => {
+      const { core, stateStore } = startInstalling()
+      core.quitConfirmed({ endShells: true })
+
+      const relaunched = startCore(stateStore)
+      relaunched.effects.length = 0
+      relaunched.core.menuBarActionChosen('checkForUpdates')
+
+      expect(relaunched.effects).toEqual([{ type: 'checkForUpdates' }])
+    })
+
+    it('stays the update Tab while its Session is closed, its Shell running on', () => {
+      const { core, effects, web, updateTab } = startInstalling()
+      chooseSession(core, web)
+      runAppAction(core, 'closeSession')
+      effects.length = 0
+
+      chooseAction(core, 'Check for Updates')
+
+      expect(effects).not.toContainEqual({ type: 'checkForUpdates' })
+      expect(core.state().currentSessionId).toBe(web)
+      expect(focusedTabId(core)).toBe(updateTab)
+    })
+
+    it('checks again once every Shell was lost, the update Tab with them', () => {
+      const { core, shellHost, effects } = startInstalling()
+      shellHost.lose()
+      effects.length = 0
+
+      chooseAction(core, 'Check for Updates')
+
+      expect(effects).toEqual([{ type: 'checkForUpdates' }])
+    })
+
+    it('with no Open Session, opens a new Session whose only Tab is the update Tab, showing the app', () => {
+      const { core, shellHost, clock, effects } = startCore(undefined, keepingWithoutNameOrRoot)
+      runAppAction(core, 'closeSession')
+      effects.length = 0
+
+      core.installUpdate()
+
+      const session = core.state().sessions.find((candidate) => candidate.id === core.state().currentSessionId)!
+      expect(session.status).toBe('open')
+      expect(session.tabs).toHaveLength(1)
+      expect(effects).toEqual([{ type: 'showApp', sessionId: session.id }])
+      const pane = session.tabs[0].panes[0].id
+      shellHost.print(pane)
+      clock.advance(500)
+      expect(shellHost.written).toEqual([{ paneId: pane, data: installCommand }])
+    })
+
+    it('checks again once the update Tab has closed', () => {
+      const { core, shellHost, effects, updateTab } = startInstalling()
+      const updatePane = core.state().sessions[1].tabs.find((tab) => tab.id === updateTab)!.panes[0].id
+
+      shellHost.exit(updatePane)
+      chooseAction(core, 'Check for Updates')
+
+      expect(effects).toEqual([{ type: 'checkForUpdates' }])
     })
   })
 })

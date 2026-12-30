@@ -10,12 +10,14 @@ import {
   globalShortcut,
   ipcMain,
   Menu,
+  net,
   Notification,
   powerMonitor,
   screen,
   shell,
   type WebContents,
 } from 'electron'
+import { protocolVersion } from '../blind-spot/protocol'
 import { blurDismissal, blurIssueUrl, shouldWarnBlurUnavailable } from '../core/blur-warning'
 import { minimumBlurRadius } from '../core/config'
 import { createCore, type Effect } from '../core/core'
@@ -46,6 +48,7 @@ import { createMenuBarIcon } from './menu-bar-icon'
 import { createPalettePositionFile } from './palette-position-file'
 import { createQuit } from './quit'
 import { createThemeFiles, readThemeSource } from './theme-files'
+import { createUpdateCheck } from './update-check'
 import { createWorkflowFiles } from './workflow-files'
 import { loadWindowEffects } from './window-effects'
 
@@ -183,7 +186,19 @@ app.whenReady().then(async () => {
     clock,
     homeDirectory: homedir(),
     build,
+    // The installed app carries `resources/` outside its archive.
+    updateScript: join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'resources', 'install-update.sh'),
     palettePosition: palettePositionFile.read(),
+  })
+  // Through Chromium's network stack, which follows the system's proxy settings.
+  const updateCheck = createUpdateCheck({
+    fetch: (url, init) => net.fetch(url, init),
+    build,
+    protocolVersion,
+    ask: async (box) => (await ask(box)).response,
+    upToDate: () => core.upToDate(),
+    installUpdate: () => core.installUpdate(),
+    now: () => new Date(),
   })
   const settingsFile = createSettingsFile(configDirectory)
   const keyboardShortcutsFile = createKeyboardShortcutsFile(configDirectory)
@@ -393,6 +408,7 @@ app.whenReady().then(async () => {
       )
     }
     if (effect.type === 'writeWorkflowFile') writeWorkflowFile(effect)
+    if (effect.type === 'checkForUpdates') updateCheck.check(effect.running)
   })
 
   // The schema is written too, in case the folder went since launch, so the new file's `$schema` finds it. A file that

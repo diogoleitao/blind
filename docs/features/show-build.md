@@ -6,4 +6,6 @@ Blind Spot, which holds the Shells (see [Shells that outlive the app](shells-out
 
 Enter, or a click, copies the version or the commit's full SHA and shows `Copied!`, leaving the list open.
 
+[Check for Updates](check-for-updates.md) asks GitHub whether `main` has commits newer than this Build, and installs them.
+
 From the terminal: [`blind install`](../blind-command/install.md) builds the last commit, installs it and restarts a running Blind into it, so Show Build then lists that commit.
