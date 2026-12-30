@@ -77,14 +77,12 @@ type PaneWindow =
   | { state: 'windowless' }
   | { state: 'failed'; window?: ShellWindow }
 
-// What the app last started a Pane's Shell with; what its window shows before the Shell's output: a restored Pane's
-// saved output, then a block for each time its Shell failed to start since; and the size the window showing it last
-// gave.
+// What the app last started a Pane's Shell with; and what its window shows before the Shell's output: a restored Pane's
+// saved output, then a block for each time its Shell failed to start since.
 interface PaneStart {
   shell: string;
   workingDirectory: string;
   shownBefore?: string;
-  size?: TerminalSize;
 }
 
 const retryMilliseconds = 50
@@ -121,6 +119,8 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
   const listeners: ((event: ShellEvent) => void)[] = []
   const panes = new Map<PaneId, PaneWindow>()
   const starts = new Map<PaneId, PaneStart>()
+  // The size the window showing each Pane last gave, for a fresh Shell started in it while the window shows it.
+  const sizes = new Map<PaneId, TerminalSize>()
   const attaching = new Map<PaneId, () => void>()
   const scrollbackReports = new Map<number, () => void>()
   let lastRequestId = 0
@@ -167,15 +167,17 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     }
   }
 
-  // For a fresh Shell started in a Failed Pane the window shows.
-  function rememberSize (paneId: PaneId, size: TerminalSize) {
-    const start = starts.get(paneId)
-    if (start) start.size = size
-  }
-
   function forget (paneId: PaneId) {
     panes.delete(paneId)
     starts.delete(paneId)
+    sizes.delete(paneId)
+  }
+
+  // A fresh Shell starts at Blind Spot's starting size; it takes the size of the window showing its Pane before the
+  // window sees its output.
+  function resizeToWindow (paneId: PaneId) {
+    const size = sizes.get(paneId)
+    if (size) send({ type: 'resize', paneId, ...size })
   }
 
   // The Pane has no Shell. The window showing it, if any, shows why below what it showed, as a window that shows it
@@ -307,7 +309,10 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     const marker = options.lostShellsMarker()
     for (const { paneId, window } of attached) window.paneData(paneId, marker)
     emit({ type: 'shellsLost' })
-    for (const { paneId, window } of attached) attachTo(window, paneId)
+    for (const { paneId, window } of attached) {
+      resizeToWindow(paneId)
+      attachTo(window, paneId)
+    }
     const { reached, welcome } = await establish(Infinity)
     connected(reached, welcome)
   }
@@ -329,13 +334,12 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     start (paneId, { workingDirectory, shell = options.loginShell }) {
       const pane = panes.get(paneId)
       const failed = pane?.state === 'failed' ? pane : undefined
-      const { shownBefore, size } = starts.get(paneId) ?? {}
-      const restoredOutput = failed ? shownBefore : options.restoredOutput(paneId)
-      starts.set(paneId, { shell, workingDirectory, shownBefore: restoredOutput, size })
+      const restoredOutput = failed ? starts.get(paneId)?.shownBefore : options.restoredOutput(paneId)
+      starts.set(paneId, { shell, workingDirectory, shownBefore: restoredOutput })
       panes.set(paneId, { state: 'awaited' })
       send({ type: 'start', paneId, workingDirectory, shell, scrollbackLines: options.scrollbackLines(), restoredOutput })
       if (!failed?.window) return
-      if (size) send({ type: 'resize', paneId, ...size })
+      resizeToWindow(paneId)
       attachTo(failed.window, paneId)
     },
     // A Pane whose Shell failed to start has none to stop.
@@ -350,7 +354,7 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
     attach (window, paneId, size) {
       const pane = panes.get(paneId)
       const start = starts.get(paneId)
-      rememberSize(paneId, size)
+      sizes.set(paneId, size)
       const shownBefore = start ? start.shownBefore : options.restoredOutput(paneId)
       if (pane?.state !== 'windowless' && shownBefore !== undefined) window.paneData(paneId, shownBefore)
       if (pane?.state === 'failed') {
@@ -392,7 +396,7 @@ export function createBlindSpotShellHost (options: BlindSpotShellHostOptions): B
       send({ type: 'write', paneId, data })
     },
     resize (paneId, size) {
-      rememberSize(paneId, size)
+      sizes.set(paneId, size)
       send({ type: 'resize', paneId, ...size })
     },
     clearScreen (paneId) {

@@ -604,6 +604,106 @@ describe('Blind Spot', () => {
     await vi.waitFor(() => expect(second.received('pane-2')).toEqual(['two', '-- lost --', 'fresh two']))
   })
 
+  it("starts each fresh Shell at its window's size when the Shells are lost", async () => {
+    const world = createWorld()
+    const { host } = world.app()
+    await host.connect()
+    // As the core does, a fresh Shell for each Pane once the Shells are lost.
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+    })
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    await host.attach(createWindow(), 'pane-1', { cols: 180, rows: 50 })
+
+    world.crash()
+
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+    await vi.waitFor(() => expect(world.ptys[1].size).toEqual({ cols: 180, rows: 50 }))
+  })
+
+  it("starts a fresh Shell at its window's size in a Pane kept from before the app started, when the Shells are lost", async () => {
+    const world = createWorld()
+    const first = world.app()
+    await first.host.connect()
+    first.host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    first.host.close()
+    const { host } = world.app()
+    await host.connect()
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+    })
+    await host.attach(createWindow(), 'pane-1', { cols: 180, rows: 50 })
+
+    world.crash()
+
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+    await vi.waitFor(() => expect(world.ptys[1].size).toEqual({ cols: 180, rows: 50 }))
+  })
+
+  it("starts a fresh Shell at the size its window last gave, when the Shells are lost after the window's terminal resized", async () => {
+    const world = createWorld()
+    const { host } = world.app()
+    await host.connect()
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+    })
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    await host.attach(createWindow(), 'pane-1', { cols: 180, rows: 50 })
+    host.resize('pane-1', { cols: 120, rows: 40 })
+
+    world.crash()
+
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+    await vi.waitFor(() => expect(world.ptys[1].size).toEqual({ cols: 120, rows: 40 }))
+  })
+
+  it('starts a fresh Shell at the size its window gave while no Blind Spot was reached, when the Shells are lost', async () => {
+    const world = createWorld()
+    const { host, events } = world.app()
+    await host.connect()
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+    })
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    await host.attach(createWindow(), 'pane-1', { cols: 180, rows: 50 })
+    world.failLaunches(2)
+
+    world.crash()
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'shellsLost' }))
+    host.resize('pane-1', { cols: 120, rows: 40 })
+
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2), { timeout: 5_000 })
+    await vi.waitFor(() => expect(world.ptys[1].size).toEqual({ cols: 120, rows: 40 }))
+  })
+
+  it("leaves a windowless Pane's fresh Shell for the window that shows it later, at that window's size, when the Shells are lost", async () => {
+    const world = createWorld()
+    const { host } = world.app()
+    await host.connect()
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me' })
+    })
+    host.start('pane-1', { workingDirectory: '/Users/me' })
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    const closed = createWindow()
+    await host.attach(closed, 'pane-1', { cols: 180, rows: 50 })
+    host.windowClosed(closed)
+
+    world.crash()
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(2))
+    world.ptys[1].output('fresh')
+    const later = createWindow()
+    await host.attach(later, 'pane-1', { cols: 100, rows: 30 })
+
+    expect(closed.received('pane-1')).toEqual([])
+    expect(world.ptys[1].size).toEqual({ cols: 100, rows: 30 })
+    expect(await screenOf(later.received('pane-1').join(''))).toBe('fresh')
+  })
+
   it('tries again when a Blind Spot closes before it welcomes, e.g. as it ends, rather than taking it for another version', async () => {
     const world = createWorld()
     // A Blind Spot just ending: it takes one connection, closes it, and goes.
@@ -848,6 +948,28 @@ describe('A Shell that fails to start', () => {
     host.windowClosed(window)
     const later = await attachWindow(host, 'pane-1')
     expect(await screenOf(later.received('pane-1').join(''))).toBe(`${blocks.join('')}$`)
+  })
+
+  it("keeps what its window shows when the Shells are lost, and follows the fresh Shell there at the window's size", async () => {
+    const world = createWorld()
+    const { host, reported } = world.app()
+    await host.connect()
+    host.subscribe((event) => {
+      if (event.type === 'shellsLost') host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+    })
+    world.failToStart('/bin/fish', new Error('one'))
+    host.start('pane-1', { workingDirectory: '/Users/me', shell: '/bin/fish' })
+    const window = createWindow()
+    await host.attach(window, 'pane-1', { cols: 120, rows: 40 })
+    await vi.waitFor(() => expect(reported('pane-1')).toHaveLength(1))
+    world.letStart('/bin/fish')
+
+    world.crash()
+    await vi.waitFor(() => expect(world.ptys).toHaveLength(1))
+    world.ptys[0].output('$ ')
+
+    await vi.waitFor(() => expect(window.received('pane-1')).toEqual(['[/bin/fish in /Users/me: one]', '$ ']))
+    expect(world.ptys[0].size).toEqual({ cols: 120, rows: 40 })
   })
 })
 
